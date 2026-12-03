@@ -43,9 +43,11 @@ Click either image below to try the live browser demo:
 
 No account is required. No RDT-operated audio-transcription service is required. The browser UI has no build step. The included Python backend is an optional, separate process for Apple Silicon Macs.
 
-> **Current browser build:** **Build R76** (currently published on `main`; product version remains `v0.2.0-dev.11`). This is a development build, not a claim that every browser, device, and model combination has been exhaustively tested.
+> **Current browser build:** **Build r96** (published from tracked `site/` on `main`; product version `0.2.0-dev.12`; source identity `dev12-alpha-r96-parallel-save-mic-timing-20261203`). This is a development build, not a claim that every browser, device, and model combination has been exhaustively tested. See the [R96 release notes](docs/rdt-voice-r96-release-notes.md) for verified scope and limitations.
 
 > **Which page is current?** The public app at `https://rolandoristech.github.io/rdt-voice/` is published from the tracked `site/` directory by GitHub Actions. The repository root contains project documentation and supporting files; it is not the Pages publishing source. The older `rdt-voice.html` file is deliberately preserved as a historical version and is not the current app.
+
+The maintainer's canonical local authoring source is `$HOME/dev/rdt-voice/alpha_testing`. The tracked production copy is `site/`, synchronized from Alpha with `scripts/sync-rdt-voice-site.sh`; GitHub Pages publishes `site/` only.
 
 ## What it does
 
@@ -77,6 +79,17 @@ python3 -m http.server 5173
 ```
 
 Open `http://localhost:5173/`. The current app entry point is `site/index.html`. The existing `rdt-voice.html` is intentionally retained unchanged as an earlier historical version. Do not double-click an HTML file and open it as a `file://` URL; browser permissions and origin behavior are less predictable that way.
+
+### Maintainer preview — canonical Alpha source
+
+On the maintainer's Mac, serve the canonical authoring directory directly:
+
+```bash
+cd "$HOME/dev/rdt-voice/alpha_testing"
+python3 -m http.server 5174
+```
+
+Then open `http://localhost:5174/`. This previews canonical Alpha directly; it does not modify or synchronize the production `site/` copy. Use `scripts/sync-rdt-voice-site.sh` from the repository checkout when intentionally preparing a production source update.
 
 ### Option C — use RDT Connect (optional desktop app)
 

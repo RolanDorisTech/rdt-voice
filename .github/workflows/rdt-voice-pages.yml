@@ -3,18 +3,8 @@ name: RDT Voice GitHub Pages
 on:
   push:
     branches: [main]
-    paths:
-      - 'site/**'
-      - 'scripts/validate-rdt-voice-pages.py'
-      - 'scripts/sync-rdt-voice-site.sh'
-      - '.github/workflows/rdt-voice-pages.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'site/**'
-      - 'scripts/validate-rdt-voice-pages.py'
-      - 'scripts/sync-rdt-voice-site.sh'
-      - '.github/workflows/rdt-voice-pages.yml'
   workflow_dispatch:
 
 permissions:

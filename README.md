@@ -38,14 +38,14 @@ Click either image below to try the live browser demo:
 **Record in your browser. Transcribe on your device or send audio to a Whisper backend you control. Export captions, transcripts, YouTube chapters, and description drafts.**
 
 - 🚀 **[Try RDT Voice](https://rolandoristech.github.io/rdt-voice/)**
-- ⬇️ **[View the current app source](index.html)** · [Download the complete repository ZIP](https://github.com/RolanDorisTech/rdt-voice/archive/refs/heads/main.zip)
+- ⬇️ **[View the current app source](site/index.html)** · [Download the complete repository ZIP](https://github.com/RolanDorisTech/rdt-voice/archive/refs/heads/main.zip)
 - 🧰 **[Apple Silicon backend setup guide](backend/README-APPLE-SILICON.md)** · [shared backend guide](backend/README.md) · [server source](backend/apple/server.py) · [requirements](backend/requirements.txt)
 
 No account is required. No RDT-operated audio-transcription service is required. The browser UI has no build step. The included Python backend is an optional, separate process for Apple Silicon Macs.
 
 > **Current browser build:** **Build R76** (currently published on `main`; product version remains `v0.2.0-dev.11`). This is a development build, not a claim that every browser, device, and model combination has been exhaustively tested.
 
-> **Which page is current?** The public app is served from the repository root at `https://rolandoristech.github.io/rdt-voice/`. The older `rdt-voice.html` file is deliberately preserved as a historical version and is not the current app.
+> **Which page is current?** The public app at `https://rolandoristech.github.io/rdt-voice/` is published from the tracked `site/` directory by GitHub Actions. The repository root contains project documentation and supporting files; it is not the Pages publishing source. The older `rdt-voice.html` file is deliberately preserved as a historical version and is not the current app.
 
 ## What it does
 
@@ -69,13 +69,14 @@ The complete website bundle includes the app and the companion runtime/localizat
 
 ### Option B — run the page locally
 
-From a folder containing the app and its companion assets, run:
+From the repository checkout, start the local server from the production site directory:
 
 ```bash
+cd site
 python3 -m http.server 5173
 ```
 
-Open `http://localhost:5173/`. The root `index.html` is the current app. The existing `rdt-voice.html` is intentionally retained unchanged as the earlier historical version. Do not double-click an HTML file and open it as a `file://` URL; browser permissions and origin behavior are less predictable that way.
+Open `http://localhost:5173/`. The current app entry point is `site/index.html`. The existing `rdt-voice.html` is intentionally retained unchanged as an earlier historical version. Do not double-click an HTML file and open it as a `file://` URL; browser permissions and origin behavior are less predictable that way.
 
 ### Option C — use RDT Connect (optional desktop app)
 

@@ -43,9 +43,11 @@ Click either image below to try the live browser demo:
 
 No account is required. No RDT-operated audio-transcription service is required. The browser UI has no build step. The included Python backend is an optional, separate process for Apple Silicon Macs.
 
-> **Current browser build:** **Build R76** (currently published on `main`; product version remains `v0.2.0-dev.11`). This is a development build, not a claim that every browser, device, and model combination has been exhaustively tested.
+> **Current browser source build:** **Build r97** (`dev12-alpha-r97-parallel-save-mic-timing-20261203`; product version remains `v0.2.0-dev.12`). The public site reflects this source after the main-branch GitHub Pages deployment succeeds. This build label does not claim exhaustive qualification across every browser, device, or model.
 
 > **Which page is current?** The public app at `https://rolandoristech.github.io/rdt-voice/` is published from the tracked `site/` directory by GitHub Actions. The repository root contains project documentation and supporting files; it is not the Pages publishing source. The older `rdt-voice.html` file is deliberately preserved as a historical version and is not the current app.
+
+**Canonical release source:** `$HOME/dev/rdt-voice/alpha_testing` is the local authoring source. The tracked `site/` directory is its production mirror, maintained by `scripts/sync-rdt-voice-site.sh`. Use `rdt-github-dep` to create an isolated worktree, synchronize and validate `site/`, and prepare a reviewed site-only pull request. Do not edit `site/` independently or publish the repository root.
 
 ## What it does
 

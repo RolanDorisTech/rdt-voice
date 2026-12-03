@@ -16,63 +16,269 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.12</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hcIVUMIE+z4d2EXtVxw7bmD11Aiw/Ohg0IMxnp3Hi7s=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-b/aNFCoKYnEZ57tFzt0iSzvsIPDBCPDdh7Z9tnxsPXg=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
-            <script>/* Registers rdt-coi-sw.js once, then reloads once so the page is served with COOP/COEP.
-   Skips safely (single-thread CPU) when unsupported. Opt out: localStorage rdt_coi_disable = "1". */
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-rNe8M+78CrFsdNLnt34+fooK8SB5q57BWrgeOsZ0jM0=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <script>
+/* Registers the RDT Voice COI worker and reloads only after it controls this page.
+   Opt out: localStorage rdt_coi_disable = "1". */
 (function () {
   var s = window.__rdtCoi = { status: "init", reason: null };
-  function done(st, why) { s.status = st; s.reason = why || null; }
+  var VERSION = "rdt-coi-controller-handshake-20261203";
+  var KEY = "rdt_coi_reloaded_v2";
+  var ACTIVATION_TIMEOUT_MS = 15000;
+  var CONTROLLER_TIMEOUT_MS = 10000;
+
+  function done(status, reason) {
+    s.status = status;
+    s.reason = reason || null;
+  }
+
+  function failure(error) {
+    var reason = error && (error.code || error.message) || String(error);
+    done("failed", String(reason).slice(0, 120));
+  }
+
+  function matchesWorker(worker, expectedScript) {
+    if (!worker) return false;
+    try {
+      var script = new URL(worker.scriptURL);
+      return script.origin === expectedScript.origin &&
+        script.pathname === expectedScript.pathname &&
+        (script.search === "" || script.search === "?coep=require-corp") &&
+        script.hash === "";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function waitForActiveWorker(registration) {
+    return new Promise(function (resolve, reject) {
+      var deadlineTimer = null;
+      var pollTimer = null;
+      var settled = false;
+
+      function finish(error, worker) {
+        if (settled) return;
+        settled = true;
+        if (deadlineTimer !== null) clearTimeout(deadlineTimer);
+        if (pollTimer !== null) clearTimeout(pollTimer);
+        if (error) reject(error);
+        else resolve(worker);
+      }
+
+      function inspect() {
+        var installing = registration.installing;
+        var waiting = registration.waiting;
+        var active = registration.active;
+
+        if (installing && installing.state === "redundant") {
+          finish(new Error("worker-install-became-redundant"));
+          return;
+        }
+
+        if (waiting && waiting.state === "redundant") {
+          finish(new Error("worker-waiting-became-redundant"));
+          return;
+        }
+
+        if (!installing && !waiting && active && active.state === "activated") {
+          finish(null, active);
+          return;
+        }
+
+        pollTimer = setTimeout(inspect, 50);
+      }
+
+      deadlineTimer = setTimeout(function () {
+        finish(new Error("worker-activation-timeout"));
+      }, ACTIVATION_TIMEOUT_MS);
+
+      inspect();
+    });
+  }
+
+  function claimAndWaitForController(active, expectedScript) {
+    return new Promise(function (resolve, reject) {
+      var channel;
+      var acknowledged = false;
+      var settled = false;
+      var timer = null;
+
+      function finish(error, controller) {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        navigator.serviceWorker.removeEventListener(
+          "controllerchange", checkController
+        );
+        if (channel) {
+          try { channel.port1.close(); } catch (closeError) {}
+          try { channel.port2.close(); } catch (closeError) {}
+        }
+        if (error) reject(error);
+        else resolve(controller);
+      }
+
+      function checkController() {
+        var controller = navigator.serviceWorker.controller;
+        if (acknowledged && matchesWorker(controller, expectedScript)) {
+          finish(null, controller);
+        }
+      }
+
+      try {
+        channel = new MessageChannel();
+        channel.port1.onmessage = function (event) {
+          var data = event.data || {};
+          if (data.ok !== true) {
+            finish(new Error(data.reason || "worker-claim-rejected"));
+            return;
+          }
+          if (data.version !== VERSION) {
+            finish(new Error("worker-version-mismatch"));
+            return;
+          }
+          acknowledged = true;
+          checkController();
+        };
+        channel.port1.onmessageerror = function () {
+          finish(new Error("worker-claim-message-error"));
+        };
+      } catch (error) {
+        reject(new Error("message-channel-unavailable"));
+        return;
+      }
+
+      navigator.serviceWorker.addEventListener(
+        "controllerchange", checkController
+      );
+
+      timer = setTimeout(function () {
+        finish(new Error(
+          acknowledged
+            ? "controller-not-acquired-timeout"
+            : "worker-claim-handshake-timeout"
+        ));
+      }, CONTROLLER_TIMEOUT_MS);
+
+      try {
+        active.postMessage({
+          type: "RDT_COI_CLAIM_AND_REPORT",
+          version: VERSION
+        }, [channel.port2]);
+      } catch (error) {
+        finish(new Error("worker-claim-postmessage-failed"));
+        return;
+      }
+
+      checkController();
+    });
+  }
+
   try {
     if (window.crossOriginIsolated) return done("isolated");
-    if (location.protocol !== "https:" || !window.isSecureContext) return done("skipped", "not-https");
-    if (!("serviceWorker" in navigator)) return done("skipped", "no-service-worker");
-    var coep = ("credentialless" in HTMLIFrameElement.prototype) ? "credentialless" : "require-corp"; // Safari/iOS: require-corp
-    try { if (/[?&]nocoi=1/.test(location.search)) localStorage.setItem("rdt_coi_disable", "1"); } catch (e) {}
-    try { if (localStorage.getItem("rdt_coi_disable") === "1") {
-      var expectedScope = new URL("./", document.baseURI).href;
-      var expectedScript = new URL("rdt-coi-sw.js", document.baseURI);
-      navigator.serviceWorker.getRegistrations().then(function (registrations) {
-        var matches = registrations.filter(function (registration) {
-          if (registration.scope !== expectedScope) return false;
-          var workers = [registration.installing, registration.waiting, registration.active].filter(Boolean);
-          return workers.some(function (worker) {
-            try {
-              var script = new URL(worker.scriptURL);
-              return script.origin === expectedScript.origin &&
-                script.pathname === expectedScript.pathname &&
-                (script.search === "" || script.search === "?coep=require-corp") &&
-                script.hash === "";
-            } catch (e) { return false; }
+    if (location.protocol !== "https:" || !window.isSecureContext) {
+      return done("skipped", "not-https");
+    }
+    if (!("serviceWorker" in navigator)) {
+      return done("skipped", "no-service-worker");
+    }
+
+    var coep = ("credentialless" in HTMLIFrameElement.prototype)
+      ? "credentialless" : "require-corp";
+
+    try {
+      if (/[?&]nocoi=1/.test(location.search)) {
+        localStorage.setItem("rdt_coi_disable", "1");
+      }
+    } catch (error) {}
+
+    try {
+      if (localStorage.getItem("rdt_coi_disable") === "1") {
+        var disabledScope = new URL("./", document.baseURI).href;
+        var disabledScript = new URL("rdt-coi-sw.js", document.baseURI);
+
+        navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          var matches = registrations.filter(function (registration) {
+            if (registration.scope !== disabledScope) return false;
+            var workers = [
+              registration.installing,
+              registration.waiting,
+              registration.active
+            ].filter(Boolean);
+
+            return workers.some(function (worker) {
+              return matchesWorker(worker, disabledScript);
+            });
           });
+
+          if (matches.length === 1) {
+            Promise.resolve(matches[0].unregister()).then(function (removed) {
+              done(
+                removed === false ? "failed" : "skipped",
+                removed === false ? "coi-unregister-failed" : "user-disabled"
+              );
+            }, function () {
+              done("failed", "coi-unregister-failed");
+            });
+          } else if (matches.length > 1) {
+            done("failed", "ambiguous-coi-registration");
+          } else {
+            done("skipped", "user-disabled");
+          }
+        }).catch(function () {
+          done("failed", "coi-unregister-failed");
         });
-        if (matches.length === 1) {
-          Promise.resolve(matches[0].unregister()).then(function (removed) {
-            done(removed === false ? "failed" : "skipped",
-              removed === false ? "coi-unregister-failed" : "user-disabled");
-          }, function () {
-            done("failed", "coi-unregister-failed");
-          });
-        } else if (matches.length > 1) {
-          done("failed", "ambiguous-coi-registration");
-        } else {
-          done("skipped", "user-disabled");
+        return;
+      }
+    } catch (error) {}
+
+    var expectedScope = new URL("./", document.baseURI).href;
+    var expectedScript = new URL("rdt-coi-sw.js", document.baseURI);
+    var scriptURL = "rdt-coi-sw.js" +
+      (coep === "require-corp" ? "?coep=require-corp" : "");
+
+    navigator.serviceWorker.register(scriptURL, {
+      scope: expectedScope,
+      updateViaCache: "none"
+    }).then(function (registration) {
+      if (registration.scope !== expectedScope) {
+        throw new Error("unexpected-registration-scope");
+      }
+      return registration.update().then(function () {
+        return waitForActiveWorker(registration);
+      }).then(function (active) {
+        if (!matchesWorker(active, expectedScript)) {
+          throw new Error("active-worker-script-mismatch");
         }
-      }).catch(function () {
-        done("failed", "coi-unregister-failed");
+        return claimAndWaitForController(active, expectedScript);
       });
-      return;
-    } } catch (e) {}
-    var KEY = "rdt_coi_reloaded";
-    var tried = false; try { tried = sessionStorage.getItem(KEY) === "1"; } catch (e) {}
-    if (tried) return done("failed", "still-not-isolated-after-reload");
-    navigator.serviceWorker.register("rdt-coi-sw.js" + (coep === "require-corp" ? "?coep=require-corp" : "")).then(function () {
-      return navigator.serviceWorker.ready;
     }).then(function () {
-      try { sessionStorage.setItem(KEY, "1"); } catch (e) {}
-      done("reloading");
+      var tried = false;
+      try {
+        tried = sessionStorage.getItem(KEY) === "1";
+      } catch (error) {
+        done("failed", "session-storage-unavailable");
+        return;
+      }
+
+      if (tried) {
+        done("failed", "controller-present-but-not-isolated-after-reload");
+        return;
+      }
+
+      try {
+        sessionStorage.setItem(KEY, "1");
+      } catch (error) {
+        done("failed", "session-storage-unavailable");
+        return;
+      }
+
+      done("reloading", "controller-acquired");
       location.reload();
-    }).catch(function (e) { done("failed", String(e && e.message || e).slice(0, 120)); });
-  } catch (e) { done("failed", String(e && e.message || e).slice(0, 120)); }
+    }).catch(failure);
+  } catch (error) {
+    failure(error);
+  }
 })();
 </script>
                 <link rel="icon" id="rdt-dynamic-favicon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cpath%20d%3D%22M17%201H59Q63%201%2063%205V47Q63%2063%2047%2063H5Q1%2063%201%2059V17Q1%201%2017%201Z%22%20fill%3D%22%23101318%22%20stroke%3D%22%2335C6E8%22%20stroke-width%3D%222.2%22%2F%3E%3Ctext%20x%3D%2231%22%20y%3D%2241%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2Csans-serif%22%20font-size%3D%2229%22%20font-weight%3D%22900%22%20fill%3D%22%23F8FAFC%22%20textLength%3D%2255%22%20lengthAdjust%3D%22spacingAndGlyphs%22%3ERDT%3C%2Ftext%3E%3Ccircle%20cx%3D%2247%22%20cy%3D%2217%22%20r%3D%224.4%22%20fill%3D%22%23FACC15%22%20stroke%3D%22%23101318%22%20stroke-width%3D%221.3%22%2F%3E%3C%2Fsvg%3E">
@@ -7475,7 +7681,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev12-alpha-r96-parallel-save-mic-timing-20261203");
+console.info("[RDT Voice] HTML build: dev12-alpha-r97-parallel-save-mic-timing-20261203");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -7984,7 +8190,7 @@ document.documentElement.lang = RDT_LANG;
 // ═══ end RDT i18n runtime ═══
 const BO = "v0.2.0-dev.12";
 document.documentElement.style.setProperty("--rdt-version-chars", String(BO.length));
-const RDT_BUILD = "Build r96";
+const RDT_BUILD = "Build r97";
 const RDT_CONNECT_RELEASES_PAGE = "https://github.com/RolanDorisTech/rdt-voice/releases";
 const RDT_CONNECT_RELEASES_API = "https://api.github.com/repos/RolanDorisTech/rdt-voice/releases?per_page=100";
 let rdtConnectDownloadCacheUrl = "";
@@ -8752,6 +8958,9 @@ function highlightText(text, search){
         const [showEasySetup,setShowEasySetup]=useState(false);
         const [easySetupExiting,setEasySetupExiting]=useState(false);
         const [easySetupDismissed,setEasySetupDismissed]=useState(false);
+        const easySetupAutoOpenedRef=useRef(false);
+        const easySetupManualIntentRef=useRef(false);
+        const easySetupAutoCloseTimerRef=useRef(null);
         const [easySetupPath,setEasySetupPath]=useState(null);
         const [easySetupModel,setEasySetupModel]=useState("");
         const [easySetupBackendUrl,setEasySetupBackendUrl]=useState(RDT_DEFAULT_BACKEND_URL);
@@ -12458,12 +12667,47 @@ useEffect(()=>{
     });
     return ()=>{ cancelled = true; };
   },[]);
+  const hasWorkingSetupBackend =
+    (transcriptionBackend === "server" && serverConnectionState === "connected") ||
+    (transcriptionBackend === "easywhisper" && !!easyWhisperLoadedModel);
+  const hasWorkingSetupBackendRef=useRef(hasWorkingSetupBackend);
+  hasWorkingSetupBackendRef.current=hasWorkingSetupBackend;
   useEffect(()=>{
     if(setupDoneAtMount) return;
     setEasySetupModel(rdtRecommendedEasyWhisperModelId());
-    const t = setTimeout(()=>setShowEasySetup(true), 650);
-    return ()=>clearTimeout(t);
+    const t = setTimeout(()=>{
+      if(easySetupManualIntentRef.current) return;
+      if(hasWorkingSetupBackendRef.current){
+        try{ localStorage.setItem("rdt_first_run_done","1"); }catch(e){}
+        setSetupComplete(true);
+        return;
+      }
+      easySetupAutoOpenedRef.current=true;
+      setShowEasySetup(true);
+    }, 650);
+    return ()=>{
+      clearTimeout(t);
+      if(easySetupAutoCloseTimerRef.current!==null){
+        clearTimeout(easySetupAutoCloseTimerRef.current);
+        easySetupAutoCloseTimerRef.current=null;
+      }
+    };
   },[]);
+  useEffect(()=>{
+    if(!hasWorkingSetupBackend || !easySetupAutoOpenedRef.current || easySetupManualIntentRef.current) return;
+    easySetupAutoOpenedRef.current=false;
+    try{ localStorage.setItem("rdt_first_run_done","1"); }catch(e){}
+    setSetupComplete(true);
+    setEasySetupDismissed(false);
+    if(easySetupAutoCloseTimerRef.current!==null) clearTimeout(easySetupAutoCloseTimerRef.current);
+    setEasySetupExiting(true);
+    easySetupAutoCloseTimerRef.current=setTimeout(()=>{
+      easySetupAutoCloseTimerRef.current=null;
+      if(easySetupManualIntentRef.current){ setEasySetupExiting(false); return; }
+      setEasySetupExiting(false);
+      setShowEasySetup(false);
+    },260);
+  },[hasWorkingSetupBackend]);
 
 
   // Mobile long-press tooltips. Native `title` doesn't fire on touch devices,
@@ -15044,7 +15288,7 @@ useEffect(()=>{
       }else{
         setEasySetupPath(null); setEasySetupChoice(null);
       }
-      setShowEasySetup(true);
+      prepareManualEasySetupOpen(); setShowEasySetup(true);
       return true;
     }
 
@@ -15111,6 +15355,15 @@ useEffect(()=>{
         return {reason:"backend-down", error: (e && e.name === "AbortError") ? "timeout" : ((e && e.message) || "unreachable")};
       }finally{ clearTimeout(to); }
     }
+    function prepareManualEasySetupOpen(){
+      easySetupManualIntentRef.current=true;
+      easySetupAutoOpenedRef.current=false;
+      if(easySetupAutoCloseTimerRef.current!==null){
+        clearTimeout(easySetupAutoCloseTimerRef.current);
+        easySetupAutoCloseTimerRef.current=null;
+        setEasySetupExiting(false);
+      }
+    }
     function closeEasySetup(then){
       setEasySetupExiting(true);
       setTimeout(()=>{
@@ -15120,6 +15373,7 @@ useEffect(()=>{
       }, 260);
     }
     function dismissEasySetup(){
+      prepareManualEasySetupOpen();
       if(pendingTranscriptSetupRef.current && !pendingTranscriptSetupRef.current.targetBackend){ pendingTranscriptSetupRef.current=null; setPendingTranscriptSetupRevision(n=>n+1); }
       setEasySetupDismissed(true);
       closeEasySetup();
@@ -15137,9 +15391,10 @@ useEffect(()=>{
         setEasySetupPath(null);
         setEasySetupChoice(null);
       }
-      setShowEasySetup(true);
+      prepareManualEasySetupOpen(); setShowEasySetup(true);
     }
     function finishEasySetup(msg){
+      prepareManualEasySetupOpen();
       try{ localStorage.setItem("rdt_first_run_done","1"); }catch(e){}
       setSetupComplete(true);
       setEasySetupDismissed(false);
@@ -17437,7 +17692,7 @@ useEffect(()=>{
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev12-alpha-r96-parallel-save-mic-timing-20261203",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev12-alpha-r97-parallel-save-mic-timing-20261203",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
@@ -18752,7 +19007,7 @@ useEffect(()=>{
     }),
     React.createElement("div", {className:"mt-1 pt-2 border-t border-[#333]"},
       React.createElement("button", {
-        onClick:()=>{ setShowModelQuickSwitch(false); setEasySetupPath("easy"); setEasySetupChoice("easy"); setShowEasySetup(true); },
+        onClick:()=>{ setShowModelQuickSwitch(false); setEasySetupPath("easy"); setEasySetupChoice("easy"); prepareManualEasySetupOpen(); setShowEasySetup(true); },
         className:"w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#2A2A2A] transition-colors opacity-70",
         style:{fontSize:"11px", fontFamily:"inherit"}
       },tr("\u2699 More options\u2026"))
@@ -19245,7 +19500,7 @@ useEffect(()=>{
                                                                                                   setEasySetupChoice(null);
                                                                                                   setEasySetupPath(null);
                                                                                                   setShowSettings(false);
-                                                                                                  setShowEasySetup(true);
+                                                                                                  prepareManualEasySetupOpen(); setShowEasySetup(true);
                                                                                                 },
                                                                                                 onKeyDown:(e)=>{ if(e.key==="Enter" || e.key===" "){ e.preventDefault(); e.currentTarget.click(); } },
                                                                                                 style:{cursor:"pointer", transition:"border-color .18s ease, box-shadow .25s ease, background-color .18s ease"}
@@ -20337,7 +20592,7 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     schema:"rdt-easywhisper-diagnostic-report-v1",
                     capturedAt:new Date().toISOString(),
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev12-alpha-r96-parallel-save-mic-timing-20261203",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    app:{htmlBuild:"dev12-alpha-r97-parallel-save-mic-timing-20261203",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
                     storage:null,
                     worker:null,
@@ -21245,7 +21500,7 @@ React.createElement("div", null,
         setEasySetupDismissed(false);
         setEasySetupChoice(null);
         setEasySetupPath(null);
-        setShowEasySetup(true);
+        prepareManualEasySetupOpen(); setShowEasySetup(true);
       },
       className:"rdt-setup-reminder",
       title:tr("Finish EasySetup")

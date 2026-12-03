@@ -1,140 +1,122 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SOURCE="${1:?Usage: sync-rdt-voice-site.sh <canonical-alpha> <site-directory>}"
-DEST="${2:?Usage: sync-rdt-voice-site.sh <canonical-alpha> <site-directory>}"
-
+SOURCE="${1:-$HOME/dev/rdt-voice/alpha_testing}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 VALIDATOR="$SCRIPT_DIR/validate-rdt-voice-pages.py"
+EXPECTED_SOURCE="$(cd "$HOME/dev/rdt-voice/alpha_testing" && pwd -P)"
+EXPECTED_DEST="$REPO_ROOT/site"
 
-test -d "$SOURCE"
-test -f "$VALIDATOR"
-
+[[ -d "$SOURCE" && -f "$VALIDATOR" ]] || {
+  echo "STOP: canonical Alpha or validator missing."
+  exit 2
+}
 SOURCE_REAL="$(cd "$SOURCE" && pwd -P)"
-mkdir -p "$DEST"
-DEST_REAL="$(cd "$DEST" && pwd -P)"
+[[ "$SOURCE_REAL" == "$EXPECTED_SOURCE" ]] || {
+  echo "STOP: only canonical Alpha may be synchronized."
+  exit 2
+}
+mkdir -p "$EXPECTED_DEST"
+DEST_REAL="$(cd "$EXPECTED_DEST" && pwd -P)"
 
-if [[ "$SOURCE_REAL" == "$DEST_REAL" ]]; then
-    echo "STOP: Source and destination resolve to the same directory."
-    exit 2
-fi
-
-if [[ "$(basename "$DEST_REAL")" != "site" ]]; then
-    echo "STOP: Destination must be the tracked site/ directory."
-    exit 2
-fi
-
-inventory() {
-    python3 - "$1" <<'PY'
+inventory_check() {
+  python3 - "$SOURCE_REAL" "$DEST_REAL" "$1" <<'PY_INVENTORY'
 import hashlib
 import sys
 from pathlib import Path
 
-root = Path(sys.argv[1])
-excluded_suffixes = (
-    ".tmp", ".temp", ".swp", ".swo", ".bak", ".orig", ".rej", "~"
-)
+source, destination = map(Path, sys.argv[1:3])
+mode = sys.argv[3]
+excluded_dirs = {
+    ".git", "node_modules", "__pycache__", ".cache",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", "__MACOSX",
+}
+suffixes = (".tmp", ".temp", ".swp", ".swo", ".bak", ".orig", ".rej", "~")
 
-for path in sorted(root.rglob("*")):
-    if not path.is_file():
-        continue
-
-    relative = path.relative_to(root)
-    name = path.name
-
-    if (
-        name == ".DS_Store"
-        or any(p.startswith(".private-browsing-i18n-backup-")
-               for p in relative.parts)
-        or name.endswith(excluded_suffixes)
-        or name.startswith(".#")
-    ):
-        continue
-
-    print(
-        hashlib.sha256(path.read_bytes()).hexdigest(),
-        relative.as_posix(),
-        sep="  "
+def excluded(relative):
+    return any(
+        part == ".DS_Store"
+        or part in excluded_dirs
+        or part.startswith(".private-browsing-i18n-backup-")
+        or part.startswith(".#")
+        or part.endswith(suffixes)
+        for part in relative.parts
     )
-PY
+
+def inventory(root):
+    result = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if excluded(relative):
+            continue
+        if path.is_symlink():
+            raise SystemExit(f"STOP: symlink not permitted: {relative}")
+        if path.is_file():
+            result[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+src, dst = inventory(source), inventory(destination)
+extras = sorted(set(dst) - set(src))
+if extras:
+    print("STOP: destination-only files found; none were deleted:")
+    for name in extras[:25]:
+        print(" ", name)
+    raise SystemExit(2)
+if mode == "parity" and src != dst:
+    missing = sorted(set(src) - set(dst))
+    changed = sorted(name for name in set(src) & set(dst) if src[name] != dst[name])
+    print("Missing:", ", ".join(missing[:12]))
+    print("Changed:", ", ".join(changed[:12]))
+    raise SystemExit("FAIL: source/site SHA-256 parity mismatch.")
+print(f"PASS: {len(src)} canonical deployable files inventoried.")
+PY_INVENTORY
+}
+
+[[ "$DEST_REAL" == "$EXPECTED_DEST" ]] || {
+  echo "STOP: destination must be this repository's site/."
+  exit 2
 }
 
 echo "========== VALIDATE CANONICAL ALPHA =========="
-python3 "$VALIDATOR" "$SOURCE"
+python3 "$VALIDATOR" "$SOURCE_REAL"
 
 echo
-echo "========== CHECK DESTINATION-ONLY FILES =========="
-python3 - "$SOURCE" "$DEST" <<'PY'
-import sys
-from pathlib import Path
-
-excluded_suffixes = (
-    ".tmp", ".temp", ".swp", ".swo", ".bak", ".orig", ".rej", "~"
-)
-
-def inventory(root):
-    result = set()
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(root)
-        name = path.name
-        if (
-            name == ".DS_Store"
-            or any(p.startswith(".private-browsing-i18n-backup-")
-                   for p in relative.parts)
-            or name.endswith(excluded_suffixes)
-            or name.startswith(".#")
-        ):
-            continue
-        result.add(relative.as_posix())
-    return result
-
-source, destination = map(Path, sys.argv[1:])
-extras = sorted(inventory(destination) - inventory(source))
-
-if extras:
-    print("STOP: site/ has files absent from canonical Alpha.")
-    print("Review these before changing the production source:")
-    for name in extras:
-        print(f"  {name}")
-    raise SystemExit(2)
-
-print("PASS: No unexpected destination-only files.")
-PY
+echo "========== CHECK EXISTING PRODUCTION DESTINATION =========="
+python3 "$VALIDATOR" "$DEST_REAL" --require-clean
+inventory_check subset
 
 echo
-echo "========== CHECK DESTINATION METADATA BEFORE SYNC =========="
-python3 "$VALIDATOR" "$DEST" --require-clean
-
-echo
-echo "========== SYNC CANONICAL ALPHA INTO site/ =========="
-echo "Excluded: .DS_Store, private locale backups, temporary and editor files."
-echo "No destructive --delete option is used."
+echo "========== SYNC ALPHA INTO site/ =========="
+echo "No destructive --delete. Unexpected destination-only files stop the sync."
 
 rsync -a --checksum --itemize-changes \
-    --exclude='.DS_Store' \
-    --exclude='.private-browsing-i18n-backup-*' \
-    --exclude='*.tmp' \
-    --exclude='*.temp' \
-    --exclude='*.swp' \
-    --exclude='*.swo' \
-    --exclude='*.bak' \
-    --exclude='*.orig' \
-    --exclude='*.rej' \
-    --exclude='*~' \
-    --exclude='.#*' \
-    "${SOURCE_REAL%/}/" "${DEST_REAL%/}/"
+  --exclude='.DS_Store' \
+  --exclude='.private-browsing-i18n-backup-*/' \
+  --exclude='.git/' \
+  --exclude='node_modules/' \
+  --exclude='__pycache__/' \
+  --exclude='.cache/' \
+  --exclude='.pytest_cache/' \
+  --exclude='.mypy_cache/' \
+  --exclude='.ruff_cache/' \
+  --exclude='__MACOSX/' \
+  --exclude='*.tmp' \
+  --exclude='*.temp' \
+  --exclude='*.swp' \
+  --exclude='*.swo' \
+  --exclude='*.bak' \
+  --exclude='*.orig' \
+  --exclude='*.rej' \
+  --exclude='*~' \
+  --exclude='.#*' \
+  "${SOURCE_REAL%/}/" "${DEST_REAL%/}/"
 
 echo
-echo "========== VALIDATE PUBLISHED SITE =========="
-python3 "$VALIDATOR" "$DEST" --require-clean
+echo "========== VALIDATE CLEAN PRODUCTION SITE =========="
+python3 "$VALIDATOR" "$DEST_REAL" --require-clean
 
 echo
-echo "========== VERIFY EXACT SOURCE/SITE PARITY =========="
-if ! diff -u <(inventory "$SOURCE_REAL") <(inventory "$DEST_REAL"); then
-    echo "FAIL: site/ does not exactly match canonical Alpha."
-    exit 1
-fi
-
-echo "PASS: site/ byte-for-byte matches canonical Alpha."
+echo "========== VERIFY EXACT SHA-256 PARITY =========="
+inventory_check parity
+echo "PASS: site/ exactly matches canonical Alpha's deployable files."

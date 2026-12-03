@@ -10,7 +10,7 @@ The tracked GitHub production source is:
 
 `site/`
 
-The local `rdt-github-dep` command synchronizes Alpha into `site/` using the repository-managed sync script. These are not independently maintained website copies.
+The local `rdt-github-dep` command creates an isolated review worktree and invokes `scripts/sync-rdt-voice-site.sh` to synchronize Alpha into `site/`. It stages `site/` only and offers a reviewed PR; it never auto-merges or deploys. These are not independently maintained website copies.
 
 The duplicate application bundle at the repository root is retired. Unique root assets used by repository documentation remain outside the Pages artifact.
 
@@ -25,17 +25,13 @@ The duplicate application bundle at the repository root is retired. Unique root 
 
 The sync script validates locale JSON, JavaScript syntax, CSP hashes, COI registration parity, and source/destination hashes. It stops on unexpected destination-only files and never silently deletes them.
 
-Pull requests validate but do not deploy. Deployment runs from `main` after merge, or through manual dispatch from `main`.
+Pull requests validate but do not deploy. Deployment runs from `main` after merge, or through manual dispatch selected on `main`. The deploy job alone receives `pages: write` and `id-token: write`, and uploads `site/` only.
 
 Dependabot checks GitHub Actions dependencies weekly.
 
-## First-time Pages configuration
+## Pages configuration and deployment safety
 
-Before merging the migration PR, set:
-
-Repository Settings → Pages → Build and deployment → Source → GitHub Actions.
-
-Do not merge while Pages still uses legacy branch-root publishing.
+The repository Pages API was verified on 2026-12-03 as `build_type=workflow`. Recheck Repository Settings → Pages → Build and deployment → Source before merge and confirm **GitHub Actions**. Do not merge if it has reverted to legacy branch-root publishing.
 
 ## Naming
 

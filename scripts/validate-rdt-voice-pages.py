@@ -1,29 +1,61 @@
+#!/usr/bin/env python3
+import argparse
 import base64
 import hashlib
 import json
 import re
 import subprocess
-import sys
 import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 
-args = list(sys.argv[1:])
-require_clean = "--require-clean" in args
-args = [arg for arg in args if arg != "--require-clean"]
-if len(args) > 1:
-    raise SystemExit("Usage: validate-rdt-voice-pages.py [site-directory] [--require-clean]")
-root = Path(args[0] if args else "site").resolve()
-required = (
-    "index.html", "worker.js", "rdt-coi-register.js", "rdt-coi-sw.js",
-    "models.manifest.json", "pcm-worklet.js",
+ap = argparse.ArgumentParser()
+ap.add_argument("site_directory", nargs="?", default="site")
+ap.add_argument("--require-clean", action="store_true")
+args = ap.parse_args()
+root = Path(args.site_directory).resolve()
+if not root.is_dir():
+    raise SystemExit(f"FAIL: site directory missing: {root}")
+
+EXCLUDED_DIRS = {
+    ".git", "node_modules", "__pycache__", ".cache",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", "__MACOSX",
+}
+EXCLUDED_SUFFIXES = (
+    ".tmp", ".temp", ".swp", ".swo", ".bak", ".orig", ".rej", "~",
 )
-for name in required:
-    if not (root / name).is_file():
-        raise SystemExit(f"FAIL: required site file missing: {name}")
+
+def excluded(relative):
+    return any(
+        part == ".DS_Store"
+        or part in EXCLUDED_DIRS
+        or part.startswith(".private-browsing-i18n-backup-")
+        or part.startswith(".#")
+        or part.endswith(EXCLUDED_SUFFIXES)
+        for part in relative.parts
+    )
+
+entries = list(root.rglob("*"))
+excluded_entries = [
+    p for p in entries if excluded(p.relative_to(root))
+]
+if args.require_clean and excluded_entries:
+    print("FAIL: excluded metadata/backup/cache entries in production site:")
+    for p in excluded_entries[:20]:
+        print(" ", p.relative_to(root).as_posix())
+    raise SystemExit(1)
+print(f"PASS: excluded source-side metadata entries: {len(excluded_entries)}")
+
+for name in (
+    "index.html", "worker.js", "rdt-coi-register.js",
+    "rdt-coi-sw.js", "models.manifest.json", "pcm-worklet.js",
+):
+    p = root / name
+    if not p.is_file() or p.is_symlink():
+        raise SystemExit(f"FAIL: required regular file missing: {name}")
 
 locale_dir = root / "locales"
-locale_files = list(locale_dir.glob("*.json"))
+locale_files = sorted(locale_dir.glob("*.json"))
 dictionaries = {
     p.name[:-5]: p for p in locale_files
     if not p.name.endswith(".patterns.json")
@@ -32,25 +64,33 @@ patterns = {
     p.name[:-len(".patterns.json")]: p for p in locale_files
     if p.name.endswith(".patterns.json")
 }
-if len(locale_files) != 52 or len(dictionaries) != 26 or len(patterns) != 26:
-    raise SystemExit("FAIL: expected 26 dictionaries and 26 pattern arrays.")
-if set(dictionaries) != set(patterns):
-    raise SystemExit("FAIL: locale dictionary/pattern codes differ.")
+if (
+    len(locale_files) != 52
+    or len(dictionaries) != 26
+    or len(patterns) != 26
+    or set(dictionaries) != set(patterns)
+):
+    raise SystemExit("FAIL: expected 26 matching dictionary/pattern pairs.")
 
 for code in sorted(dictionaries):
-    dictionary = json.loads(dictionaries[code].read_text(encoding="utf-8"))
-    pattern_list = json.loads(patterns[code].read_text(encoding="utf-8"))
+    try:
+        dictionary = json.loads(dictionaries[code].read_text(encoding="utf-8"))
+        pattern_list = json.loads(patterns[code].read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise SystemExit(f"FAIL: locale JSON {code}: {exc}")
     if not isinstance(dictionary, dict) or len(dictionary) != 1358:
-        raise SystemExit(f"FAIL: invalid dictionary or key count: {code}")
+        raise SystemExit(f"FAIL: dictionary key count/type: {code}")
     if not isinstance(pattern_list, list):
-        raise SystemExit(f"FAIL: pattern file is not an array: {code}")
+        raise SystemExit(f"FAIL: pattern JSON is not an array: {code}")
 
-json.loads((root / "models.manifest.json").read_text(encoding="utf-8"))
+manifest = json.loads((root / "models.manifest.json").read_text(encoding="utf-8"))
+if not isinstance(manifest, (dict, list)):
+    raise SystemExit("FAIL: model manifest must be an object or array.")
 
-class ScriptParser(HTMLParser):
+class Scripts(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.scripts = []
+        self.items = []
         self.current = None
         self.csp = []
 
@@ -58,9 +98,12 @@ class ScriptParser(HTMLParser):
         values = dict(attrs)
         if tag.lower() == "script":
             if self.current is not None:
-                raise SystemExit("FAIL: nested script start tag.")
+                raise SystemExit("FAIL: nested script tag.")
             self.current = {"attrs": values, "text": []}
-        if tag.lower() == "meta" and values.get("http-equiv", "").lower() == "content-security-policy":
+        if (
+            tag.lower() == "meta"
+            and values.get("http-equiv", "").lower() == "content-security-policy"
+        ):
             self.csp.append(values.get("content", ""))
 
     def handle_data(self, data):
@@ -69,43 +112,60 @@ class ScriptParser(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag.lower() == "script" and self.current is not None:
-            self.scripts.append(self.current)
+            self.items.append(self.current)
             self.current = None
 
 html = (root / "index.html").read_text(encoding="utf-8")
-parser = ScriptParser()
+parser = Scripts()
 parser.feed(html)
-if parser.current is not None or len(parser.scripts) != 6 or len(parser.csp) != 1:
-    raise SystemExit("FAIL: expected six inline scripts and one CSP meta policy.")
-if any("src" in item["attrs"] for item in parser.scripts):
-    raise SystemExit("FAIL: external script tag found in index.html.")
+if parser.current is not None or len(parser.items) != 6 or len(parser.csp) != 1:
+    raise SystemExit("FAIL: expected six inline scripts and one CSP policy.")
+if any("src" in item["attrs"] for item in parser.items):
+    raise SystemExit("FAIL: index.html contains an external script tag.")
 
+inline = ["".join(item["text"]) for item in parser.items]
 registration = (root / "rdt-coi-register.js").read_text(encoding="utf-8")
-if "".join(parser.scripts[0]["text"]).strip() != registration.strip():
-    raise SystemExit("FAIL: first inline registration differs from external source.")
+worker = (root / "rdt-coi-sw.js").read_text(encoding="utf-8")
+if inline[0].strip() != registration.strip():
+    raise SystemExit("FAIL: inline and external COI registration sources differ.")
+
+page_version = re.search(r'\bvar VERSION\s*=\s*["\']([^"\']+)', inline[0])
+worker_version = re.search(
+    r'\bconst RDT_COI_SW_VERSION\s*=\s*["\']([^"\']+)', worker
+)
+if (
+    not page_version or not worker_version
+    or page_version.group(1) != worker_version.group(1)
+    or "RDT_COI_CLAIM_AND_REPORT" not in inline[0]
+    or "RDT_COI_CLAIM_AND_REPORT" not in worker
+    or "controllerchange" not in inline[0]
+):
+    raise SystemExit("FAIL: COI worker handshake parity/version check.")
 
 declared = re.findall(
     r"'(sha256-[A-Za-z0-9+/=]+)'", "\n".join(parser.csp)
 )
 calculated = [
     "sha256-" + base64.b64encode(
-        hashlib.sha256("".join(item["text"]).encode("utf-8")).digest()
+        hashlib.sha256(script.encode("utf-8")).digest()
     ).decode("ascii")
-    for item in parser.scripts
+    for script in inline
 ]
 if len(declared) != 6 or set(declared) != set(calculated):
-    raise SystemExit("FAIL: six CSP hashes do not exactly match inline scripts.")
+    raise SystemExit("FAIL: six CSP hashes do not match the inline scripts.")
 
-checked_js = 0
-for path in sorted(root.rglob("*.js")):
-    if ".DS_Store" in path.parts or any(
-        part.startswith(".private-browsing-i18n-backup-") for part in path.parts
-    ):
+checked = 0
+for p in sorted(root.rglob("*")):
+    relative = p.relative_to(root)
+    if excluded(relative) or not p.is_file():
         continue
-    subprocess.run(["node", "--check", str(path)], check=True)
-    checked_js += 1
+    if p.is_symlink():
+        raise SystemExit(f"FAIL: site symlink not allowed: {relative}")
+    if p.suffix.lower() in {".js", ".mjs", ".cjs"}:
+        subprocess.run(["node", "--check", str(p)], check=True)
+        checked += 1
 
-for item in parser.scripts:
+for item in parser.items:
     suffix = ".mjs" if item["attrs"].get("type", "").lower() == "module" else ".js"
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=suffix, encoding="utf-8"
@@ -114,37 +174,7 @@ for item in parser.scripts:
         stream.flush()
         subprocess.run(["node", "--check", stream.name], check=True)
 
-def is_excluded_metadata(path):
-    relative = path.relative_to(root)
-    name = path.name
-    return (
-        name == ".DS_Store"
-        or any(part.startswith(".private-browsing-i18n-backup-")
-               for part in relative.parts)
-        or name.endswith((".tmp", ".temp", ".swp", ".swo", ".bak",
-                          ".orig", ".rej", "~"))
-        or name.startswith(".#")
-    )
-
-excluded_paths = [
-    path for path in root.rglob("*")
-    if path.is_file() and is_excluded_metadata(path)
-]
-
-if require_clean and excluded_paths:
-    print("FAIL: excluded metadata/backup/temp files exist in the published site:")
-    for path in excluded_paths:
-        print(f"  {path.relative_to(root)}")
-    raise SystemExit(1)
-
-print(
-    f"PASS: excluded {len(excluded_paths)} source-side metadata/backup/temp files."
-    if excluded_paths
-    else "PASS: no excluded metadata/backup/temp files."
-)
-
 print("PASS: required files and model manifest")
-print("PASS: 26 dictionaries, 26 patterns, 1,358 keys each")
-print(f"PASS: {checked_js} external JavaScript files syntax-checked")
-print("PASS: six inline scripts, registration parity and six CSP hashes")
-print("PASS: no private backups or .DS_Store")
+print("PASS: 26 dictionaries and 26 pattern arrays; 1,358 keys each")
+print(f"PASS: {checked} external JavaScript files and six inline scripts")
+print("PASS: inline registration parity, versioned COI handshake and six CSP hashes")

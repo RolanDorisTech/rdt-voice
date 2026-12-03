@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.12</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-b/aNFCoKYnEZ57tFzt0iSzvsIPDBCPDdh7Z9tnxsPXg=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-rNe8M+78CrFsdNLnt34+fooK8SB5q57BWrgeOsZ0jM0=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -7681,7 +7681,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev12-alpha-r96-parallel-save-mic-timing-20261203");
+console.info("[RDT Voice] HTML build: dev12-alpha-r97-parallel-save-mic-timing-20261203");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -8190,7 +8190,7 @@ document.documentElement.lang = RDT_LANG;
 // ═══ end RDT i18n runtime ═══
 const BO = "v0.2.0-dev.12";
 document.documentElement.style.setProperty("--rdt-version-chars", String(BO.length));
-const RDT_BUILD = "Build r96";
+const RDT_BUILD = "Build r97";
 const RDT_CONNECT_RELEASES_PAGE = "https://github.com/RolanDorisTech/rdt-voice/releases";
 const RDT_CONNECT_RELEASES_API = "https://api.github.com/repos/RolanDorisTech/rdt-voice/releases?per_page=100";
 let rdtConnectDownloadCacheUrl = "";
@@ -8958,6 +8958,9 @@ function highlightText(text, search){
         const [showEasySetup,setShowEasySetup]=useState(false);
         const [easySetupExiting,setEasySetupExiting]=useState(false);
         const [easySetupDismissed,setEasySetupDismissed]=useState(false);
+        const easySetupAutoOpenedRef=useRef(false);
+        const easySetupManualIntentRef=useRef(false);
+        const easySetupAutoCloseTimerRef=useRef(null);
         const [easySetupPath,setEasySetupPath]=useState(null);
         const [easySetupModel,setEasySetupModel]=useState("");
         const [easySetupBackendUrl,setEasySetupBackendUrl]=useState(RDT_DEFAULT_BACKEND_URL);
@@ -12664,12 +12667,47 @@ useEffect(()=>{
     });
     return ()=>{ cancelled = true; };
   },[]);
+  const hasWorkingSetupBackend =
+    (transcriptionBackend === "server" && serverConnectionState === "connected") ||
+    (transcriptionBackend === "easywhisper" && !!easyWhisperLoadedModel);
+  const hasWorkingSetupBackendRef=useRef(hasWorkingSetupBackend);
+  hasWorkingSetupBackendRef.current=hasWorkingSetupBackend;
   useEffect(()=>{
     if(setupDoneAtMount) return;
     setEasySetupModel(rdtRecommendedEasyWhisperModelId());
-    const t = setTimeout(()=>setShowEasySetup(true), 650);
-    return ()=>clearTimeout(t);
+    const t = setTimeout(()=>{
+      if(easySetupManualIntentRef.current) return;
+      if(hasWorkingSetupBackendRef.current){
+        try{ localStorage.setItem("rdt_first_run_done","1"); }catch(e){}
+        setSetupComplete(true);
+        return;
+      }
+      easySetupAutoOpenedRef.current=true;
+      setShowEasySetup(true);
+    }, 650);
+    return ()=>{
+      clearTimeout(t);
+      if(easySetupAutoCloseTimerRef.current!==null){
+        clearTimeout(easySetupAutoCloseTimerRef.current);
+        easySetupAutoCloseTimerRef.current=null;
+      }
+    };
   },[]);
+  useEffect(()=>{
+    if(!hasWorkingSetupBackend || !easySetupAutoOpenedRef.current || easySetupManualIntentRef.current) return;
+    easySetupAutoOpenedRef.current=false;
+    try{ localStorage.setItem("rdt_first_run_done","1"); }catch(e){}
+    setSetupComplete(true);
+    setEasySetupDismissed(false);
+    if(easySetupAutoCloseTimerRef.current!==null) clearTimeout(easySetupAutoCloseTimerRef.current);
+    setEasySetupExiting(true);
+    easySetupAutoCloseTimerRef.current=setTimeout(()=>{
+      easySetupAutoCloseTimerRef.current=null;
+      if(easySetupManualIntentRef.current){ setEasySetupExiting(false); return; }
+      setEasySetupExiting(false);
+      setShowEasySetup(false);
+    },260);
+  },[hasWorkingSetupBackend]);
 
 
   // Mobile long-press tooltips. Native `title` doesn't fire on touch devices,
@@ -15250,7 +15288,7 @@ useEffect(()=>{
       }else{
         setEasySetupPath(null); setEasySetupChoice(null);
       }
-      setShowEasySetup(true);
+      prepareManualEasySetupOpen(); setShowEasySetup(true);
       return true;
     }
 
@@ -15317,6 +15355,15 @@ useEffect(()=>{
         return {reason:"backend-down", error: (e && e.name === "AbortError") ? "timeout" : ((e && e.message) || "unreachable")};
       }finally{ clearTimeout(to); }
     }
+    function prepareManualEasySetupOpen(){
+      easySetupManualIntentRef.current=true;
+      easySetupAutoOpenedRef.current=false;
+      if(easySetupAutoCloseTimerRef.current!==null){
+        clearTimeout(easySetupAutoCloseTimerRef.current);
+        easySetupAutoCloseTimerRef.current=null;
+        setEasySetupExiting(false);
+      }
+    }
     function closeEasySetup(then){
       setEasySetupExiting(true);
       setTimeout(()=>{
@@ -15326,6 +15373,7 @@ useEffect(()=>{
       }, 260);
     }
     function dismissEasySetup(){
+      prepareManualEasySetupOpen();
       if(pendingTranscriptSetupRef.current && !pendingTranscriptSetupRef.current.targetBackend){ pendingTranscriptSetupRef.current=null; setPendingTranscriptSetupRevision(n=>n+1); }
       setEasySetupDismissed(true);
       closeEasySetup();
@@ -15343,9 +15391,10 @@ useEffect(()=>{
         setEasySetupPath(null);
         setEasySetupChoice(null);
       }
-      setShowEasySetup(true);
+      prepareManualEasySetupOpen(); setShowEasySetup(true);
     }
     function finishEasySetup(msg){
+      prepareManualEasySetupOpen();
       try{ localStorage.setItem("rdt_first_run_done","1"); }catch(e){}
       setSetupComplete(true);
       setEasySetupDismissed(false);
@@ -17643,7 +17692,7 @@ useEffect(()=>{
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev12-alpha-r96-parallel-save-mic-timing-20261203",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev12-alpha-r97-parallel-save-mic-timing-20261203",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
@@ -18958,7 +19007,7 @@ useEffect(()=>{
     }),
     React.createElement("div", {className:"mt-1 pt-2 border-t border-[#333]"},
       React.createElement("button", {
-        onClick:()=>{ setShowModelQuickSwitch(false); setEasySetupPath("easy"); setEasySetupChoice("easy"); setShowEasySetup(true); },
+        onClick:()=>{ setShowModelQuickSwitch(false); setEasySetupPath("easy"); setEasySetupChoice("easy"); prepareManualEasySetupOpen(); setShowEasySetup(true); },
         className:"w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#2A2A2A] transition-colors opacity-70",
         style:{fontSize:"11px", fontFamily:"inherit"}
       },tr("\u2699 More options\u2026"))
@@ -19451,7 +19500,7 @@ useEffect(()=>{
                                                                                                   setEasySetupChoice(null);
                                                                                                   setEasySetupPath(null);
                                                                                                   setShowSettings(false);
-                                                                                                  setShowEasySetup(true);
+                                                                                                  prepareManualEasySetupOpen(); setShowEasySetup(true);
                                                                                                 },
                                                                                                 onKeyDown:(e)=>{ if(e.key==="Enter" || e.key===" "){ e.preventDefault(); e.currentTarget.click(); } },
                                                                                                 style:{cursor:"pointer", transition:"border-color .18s ease, box-shadow .25s ease, background-color .18s ease"}
@@ -20543,7 +20592,7 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     schema:"rdt-easywhisper-diagnostic-report-v1",
                     capturedAt:new Date().toISOString(),
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev12-alpha-r96-parallel-save-mic-timing-20261203",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    app:{htmlBuild:"dev12-alpha-r97-parallel-save-mic-timing-20261203",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
                     storage:null,
                     worker:null,
@@ -21451,7 +21500,7 @@ React.createElement("div", null,
         setEasySetupDismissed(false);
         setEasySetupChoice(null);
         setEasySetupPath(null);
-        setShowEasySetup(true);
+        prepareManualEasySetupOpen(); setShowEasySetup(true);
       },
       className:"rdt-setup-reminder",
       title:tr("Finish EasySetup")

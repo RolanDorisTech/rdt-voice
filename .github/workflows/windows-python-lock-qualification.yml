@@ -97,7 +97,7 @@ jobs:
           Write-Host 'SCOPE=DEPENDENCY_LOCK_QUALIFICATION_ONLY_NO_INSTALLER_BUILD'
 
       - name: Set up exact native CPython
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13.16'
           architecture: ${{ matrix.python-architecture }}

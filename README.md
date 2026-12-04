@@ -43,7 +43,7 @@ Click either image below to try the live browser demo:
 
 No account is required. No RDT-operated audio-transcription service is required. The browser UI has no build step. The included Python backend is an optional, separate process for Apple Silicon Macs.
 
-> **Current browser build:** **Build r97** (published from tracked `site/` on `main`; product version `0.2.0-dev.12`; source identity `dev12-alpha-r97-parallel-save-mic-timing-20261203`). This is a development build, not a claim that every browser, device, and model combination has been exhaustively tested. See the [R97 release notes](docs/RELEASES.md) for verified scope and limitations.
+> **Current published browser build:** **Build r97** (published from tracked `site/` on `main`; product version `0.2.0-dev.12`; source identity `dev12-alpha-r97-parallel-save-mic-timing-20261203`). **Next candidate:** **Build r98** (`dev12-alpha-r98-safari-dynamic-import-20261204`; worker `2026-12-04-v42-r98-safari-dynamic-import`). R98 is not published; production Safari 27.2 cold-start, warm-start, inference and timing verification remains pending. See the [release notes](docs/RELEASES.md) for verified scope and limitations.
 
 > **Which page is current?** The public app at `https://rolandoristech.github.io/rdt-voice/` is published from the tracked `site/` directory by GitHub Actions. The repository root contains project documentation and supporting files; it is not the Pages publishing source. The older `rdt-voice.html` file is deliberately preserved as a historical version and is not the current app.
 

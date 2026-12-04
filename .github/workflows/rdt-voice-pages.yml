@@ -25,14 +25,40 @@ jobs:
 
       - name: Validate canonical site source
         run: python3 scripts/validate-rdt-voice-pages.py site
+
       - name: Test COI controller handshake
         run: node scripts/test-rdt-coi-controller-contract.cjs site
+
       - name: Prevent Safari worker runtime import regression
         run: node scripts/test-safari-worker-runtime-import.cjs
 
-  deploy:
+      - name: Prevent GitHub Pages artifact visibility race
+        run: node scripts/test-rdt-pages-artifact-job-contract.cjs
+
+  build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload only the production site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -46,17 +72,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v6
-
-      - name: Upload only the production site
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: site
-
       - name: Deploy GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

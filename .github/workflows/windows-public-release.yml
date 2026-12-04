@@ -210,7 +210,7 @@ jobs:
 
       - name: Set up pinned native Python 3.13.16 (ARM64)
         id: setup-python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13.16'
           architecture: 'arm64'
@@ -660,7 +660,7 @@ jobs:
 
       - name: Set up pinned native Python 3.13.16 (x64)
         id: setup-python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13.16'
           architecture: 'x64'

@@ -4,6 +4,15 @@ RDT Voice and RDT Connect are related products in one repository, but they
 are independent release streams. A release of one product does not require
 a version bump or release of the other.
 
+## RDT Voice — Build r98 candidate (2026-12-04)
+- Candidate browser build identity: `dev12-alpha-r98-safari-dynamic-import-20261204`; `RDT_BUILD` is `Build r98`.
+- Product version remains `v0.2.0-dev.12`. R98 is a browser build identifier, not a SemVer change.
+- EasyWhisper now loads the existing Transformers.js 3.7.1 runtime through one awaited dynamic import in `worker.js`, replacing the static cross-origin module import. The pinned ONNX Runtime Web URL, model selection, cache settings, GPU path, and WASM thread configuration are unchanged.
+- Worker diagnostic identity: `2026-12-04-v42-r98-safari-dynamic-import`.
+- All three application/benchmark worker entry points use the versioned URL `worker.js?v=2026-12-04-v42-r98-safari-dynamic-import` so the updated worker asset is requested after deployment rather than reusing the old unversioned worker URL.
+- GitHub Pages validation now runs `scripts/test-safari-worker-runtime-import.cjs`, which prevents the static Transformers.js import from returning and checks the pinned runtime and existing execution configuration.
+- Local source validation, COI controller contract, Safari worker import regression, and worker module syntax checks pass. Production Safari 27.2 cold-start, warm-start, inference, and timing verification remains pending deployment.
+
 ## RDT Voice — Build r97 (2026-12-03)
 
 - Browser build identity: `dev12-alpha-r97-parallel-save-mic-timing-20261203`; `RDT_BUILD` is `Build r97`.

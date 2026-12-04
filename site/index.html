@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.12</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-rNe8M+78CrFsdNLnt34+fooK8SB5q57BWrgeOsZ0jM0=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-9LbISd9H4MZNSVhu0w+/SwLHVAQTWwBsJvjkxURa1kU=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -7681,7 +7681,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev12-alpha-r97-parallel-save-mic-timing-20261203");
+console.info("[RDT Voice] HTML build: dev12-alpha-r98-safari-dynamic-import-20261204");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -8190,7 +8190,7 @@ document.documentElement.lang = RDT_LANG;
 // ═══ end RDT i18n runtime ═══
 const BO = "v0.2.0-dev.12";
 document.documentElement.style.setProperty("--rdt-version-chars", String(BO.length));
-const RDT_BUILD = "Build r97";
+const RDT_BUILD = "Build r98";
 const RDT_CONNECT_RELEASES_PAGE = "https://github.com/RolanDorisTech/rdt-voice/releases";
 const RDT_CONNECT_RELEASES_API = "https://api.github.com/repos/RolanDorisTech/rdt-voice/releases?per_page=100";
 let rdtConnectDownloadCacheUrl = "";
@@ -11849,7 +11849,7 @@ useEffect(()=>{
   useEffect(()=>{
     if(RDT_CONNECT_EASYWHISPER_DISABLED || transcriptionBackend !== "easywhisper") return;
     try{
-      const w = new Worker("worker.js", { type: "module" });
+      const w = new Worker("worker.js?v=2026-12-04-v42-r98-safari-dynamic-import", { type: "module" });
       w.onmessage = (ev)=>handleEasyWhisperWorkerMessage(w,ev);
       w.onerror = (e)=>{
         const msg = "EasyWhisper worker failed: " + (e.message || "could not start (CSP, or page opened via file:// - serve over http(s))");
@@ -11885,7 +11885,7 @@ useEffect(()=>{
       workerPendingRef.current.clear();
       setEasyWhisperLoadedModel("");
       try{
-        const nw = new Worker("worker.js", { type: "module" });
+        const nw = new Worker("worker.js?v=2026-12-04-v42-r98-safari-dynamic-import", { type: "module" });
         nw.onmessage = (ev)=>handleEasyWhisperWorkerMessage(nw,ev);
         nw.onerror = (e)=>{
           const msg = "EasyWhisper worker failed: " + (e.message || "could not start");
@@ -12332,7 +12332,7 @@ useEffect(()=>{
 
       if(RDT_CONNECT_EASYWHISPER_DISABLED) throw new Error("EasyWhisper is disabled in this offline build.");
  mark("worker-bootstrap","Starting an isolated EasyWhisper worker; no application worker is used…");
-      worker=new Worker("worker.js",{type:"module"});
+      worker=new Worker("worker.js?v=2026-12-04-v42-r98-safari-dynamic-import",{type:"module"});
       worker.onmessage=(event)=>{
         const message=event&&event.data||{};
         const entry=pending.get(message.id);
@@ -17692,7 +17692,7 @@ useEffect(()=>{
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev12-alpha-r97-parallel-save-mic-timing-20261203",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev12-alpha-r98-safari-dynamic-import-20261204",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
@@ -20592,7 +20592,7 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     schema:"rdt-easywhisper-diagnostic-report-v1",
                     capturedAt:new Date().toISOString(),
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev12-alpha-r97-parallel-save-mic-timing-20261203",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    app:{htmlBuild:"dev12-alpha-r98-safari-dynamic-import-20261204",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
                     storage:null,
                     worker:null,

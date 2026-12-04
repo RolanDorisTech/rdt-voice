@@ -34,7 +34,8 @@ const TF_DIST = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/di
 
 const ORT_WASM_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0-dev.20250409-89f8206ba4/dist/";
 
-import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/transformers.min.js";
+// Load the runtime after the worker entry starts; avoid a static cross-origin dependency.
+const { pipeline, env } = await import(TF_DIST + "transformers.min.js");
 
 env.backends.onnx.wasm.wasmPaths = ORT_WASM_DIST;
 
@@ -429,7 +430,7 @@ async function rdtPrepareRuntimeForDevice(device, forceLegacyNoSimd = false, rea
   }
 }
 
-const WORKER_VERSION = "2026-12-03-v41-r92-run-history";
+const WORKER_VERSION = "2026-12-04-v42-r98-safari-dynamic-import";
 
 console.info("[RDT worker] version", WORKER_VERSION);
 

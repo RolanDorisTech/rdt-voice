@@ -4,6 +4,16 @@ RDT Voice and RDT Connect are related products in one repository, but they
 are independent release streams. A release of one product does not require
 a version bump or release of the other.
 
+## RDT Voice — Build r97 (2026-12-03)
+
+- Browser build identity: `dev12-alpha-r97-parallel-save-mic-timing-20261203`; `RDT_BUILD` is `Build r97`.
+- Product version remains `v0.2.0-dev.12`. R97 is a browser build identifier, not a SemVer change.
+- The COI registration flow now waits for the activated matching service worker, a versioned claim acknowledgement, and confirmation that the worker controls the page before its guarded reload. The opt-out path lets its asynchronous registration lookup/unregister operation own completion.
+- Easy Setup now avoids interrupting a session that already has a working backend and closes its automatic first-run prompt when a backend becomes ready, while preserving explicit manual interaction.
+- GitHub Pages production source is `site/`, synchronized from canonical local Alpha. Pull requests validate; the main-branch Pages workflow deploys only `site/`.
+- Source validation covers 26 locale dictionaries and 26 pattern arrays, model-manifest JSON, JavaScript syntax, six inline-script CSP hashes, COI registration/worker handshake parity, excluded metadata, and Alpha/site SHA-256 parity.
+- These source checks do not claim live `crossOriginIsolated`, SharedArrayBuffer, ONNX multithreading, mobile inference, or every browser/device combination has passed runtime qualification.
+
 ## RDT Voice — Build R76 (2026-10-28)
 
 - Corrected the public browser build identifier from `Build r75` to `Build R76`.

@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "ກຳລັງຟື້ນຟູຄ່າເລີ່ມຕົ້ນ…",
   "Settings were not reset": "ບໍ່ໄດ້ຣີເຊັດການຕັ້ງຄ່າ",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "ຈົ່ງຈົບການບັນທຶກ ຫຼື ການຖອດຄວາມ ແລະ ບັນທຶກ ຫຼື ລຶບຂໍ້ຄວາມປັດຈຸບັນກ່ອນຣີເຊັດ.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "ໃຫ້ຄວາມສຳຄັນກັບຂໍ້ມູນໃນເຄື່ອງ • ເນັ້ນຄວາມເປັນສ່ວນຕົວ • ເປີດເຜີຍຊອດໂຄດ • ບໍ່ແມ່ນການຄ້າ",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "ໃຫ້ຄວາມສຳຄັນກັບຂໍ້ມູນໃນເຄື່ອງ • ເນັ້ນຄວາມເປັນສ່ວນຕົວ • ເປີດເຜີຍຊອດໂຄດ • ບໍ່ແມ່ນການຄ້າ",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "ບໍ່ສາມາດຣີເຊັດການຕັ້ງຄ່າທັງໝົດໄດ້. ກວດສອບສິດການເກັບຂໍ້ມູນຂອງບຣາວເຊີ ແລ້ວລອງໃໝ່.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "ໄຟລ໌ແນບມີໄວ້ເພື່ອໃຫ້ຄັດລອກ ແລະ ວາງຂໍ້ຄວາມກັບໄຟລ໌ເຂົ້າ AI chatbox ໄດ້ງ່າຍ. (ທົດລອງ)",
   "Automatically delete draft after inactivity": "ລຶບຮ່າງອັດຕະໂນມັດເມື່ອບໍ່ໄດ້ໃຊ້ງານ",

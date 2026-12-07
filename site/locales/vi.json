@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Đang khôi phục mặc định…",
   "Settings were not reset": "Không thể đặt lại cài đặt",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Hãy kết thúc ghi âm hoặc phiên chép lời, sau đó lưu hoặc xóa văn bản hiện tại trước khi đặt lại cài đặt.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Ưu tiên cục bộ • chú trọng quyền riêng tư • có mã nguồn • phi thương mại",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Ưu tiên cục bộ • chú trọng quyền riêng tư • có mã nguồn • phi thương mại",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "Không thể đặt lại toàn bộ cài đặt. Hãy kiểm tra quyền lưu trữ của trình duyệt rồi thử lại.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "tệp đính kèm dùng để dễ dàng sao chép và dán văn bản cùng tệp vào ô chat AI. (thử nghiệm)",
   "Automatically delete draft after inactivity": "Tự động xóa bản nháp sau một khoảng thời gian không hoạt động",

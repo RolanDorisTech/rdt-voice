@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Восстановление настроек по умолчанию…",
   "Settings were not reset": "Настройки не сброшены",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Завершите запись или расшифровку и сохраните либо очистите текущий текст перед сбросом настроек.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Сначала локально • конфиденциальность прежде всего • исходный код доступен • некоммерческий проект",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Сначала локально • конфиденциальность прежде всего • исходный код доступен • некоммерческий проект",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "Не удалось полностью сбросить настройки. Проверьте разрешения браузера на хранение данных и повторите попытку.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "вложения предназначены для удобного копирования и вставки текста и файлов в окно чата с ИИ. (экспериментально)",
   "Automatically delete draft after inactivity": "Автоматически удалять черновик после периода бездействия",

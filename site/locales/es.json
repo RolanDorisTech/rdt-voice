@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Restaurando valores predeterminados…",
   "Settings were not reset": "No se restablecieron los ajustes",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Termina la grabación o transcripción y guarda o borra el texto actual antes de restablecer los ajustes.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Primero local • privacidad prioritaria • código fuente disponible • sin fines comerciales",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Primero local • privacidad prioritaria • código fuente disponible • sin fines comerciales",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "No se pudieron restablecer todos los ajustes. Comprueba los permisos de almacenamiento del navegador e inténtalo de nuevo.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "los adjuntos están pensados para copiar y pegar fácilmente texto y archivos en el cuadro de chat de la IA. (experimental)",
   "Automatically delete draft after inactivity": "Eliminar automáticamente el borrador tras un período de inactividad",

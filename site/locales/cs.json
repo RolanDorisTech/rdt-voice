@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Obnovují se výchozí hodnoty…",
   "Settings were not reset": "Nastavení nebylo obnoveno",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Před obnovením nastavení dokončete nahrávání nebo přepis a uložte či vymažte aktuální přepis.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Nejprve místně • důraz na soukromí • dostupný zdrojový kód • nekomerční",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Nejprve místně • důraz na soukromí • dostupný zdrojový kód • nekomerční",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "Nastavení se nepodařilo úplně resetovat. Zkontrolujte oprávnění úložiště prohlížeče a zkuste to znovu.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "přílohy slouží ke snadnému kopírování a vkládání textu a souborů do AI chatu. (experimentální)",
   "Automatically delete draft after inactivity": "Automaticky mazat koncept po době nečinnosti",

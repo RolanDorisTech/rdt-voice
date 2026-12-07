@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "جارٍ استعادة الإعدادات الافتراضية…",
   "Settings were not reset": "لم تتم إعادة ضبط الإعدادات",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "أكمل التسجيل أو النسخ واحفظ النص الحالي أو امسحه قبل إعادة ضبط الإعدادات.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "محلي أولاً • يركز على الخصوصية • الشفرة متاحة • غير تجاري",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "محلي أولاً • يركز على الخصوصية • الشفرة متاحة • غير تجاري",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "تعذر إعادة ضبط جميع الإعدادات. تحقق من أذونات تخزين المتصفح ثم حاول مرة أخرى.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "المرفقات مخصصة لنسخ النصوص والملفات ولصقها بسهولة في مربع دردشة AI. (تجريبي)",
   "Automatically delete draft after inactivity": "حذف المسودة تلقائيًا بعد فترة من عدم النشاط",

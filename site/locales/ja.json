@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "初期設定に戻しています…",
   "Settings were not reset": "設定はリセットされませんでした",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "設定をリセットする前に録音または文字起こしを終了し、現在のテキストを保存するか消去してください。",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "ローカル優先 • プライバシー重視 • ソース公開 • 非営利",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "ローカル優先 • プライバシー重視 • ソース公開 • 非営利",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "設定を完全にリセットできませんでした。ブラウザーのストレージ権限を確認して、もう一度お試しください。",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "テキストとファイルをAIチャットボックスへ簡単にコピーして貼り付けるための添付ファイルです。 (実験的)",
   "Automatically delete draft after inactivity": "一定時間操作がない場合に下書きを自動削除",

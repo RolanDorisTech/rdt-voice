@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Gjenoppretter standardinnstillinger…",
   "Settings were not reset": "Innstillingene ble ikke tilbakestilt",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Fullfør opptak eller transkripsjon, og lagre eller tøm gjeldende tekst før du tilbakestiller innstillingene.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Lokalt først • personvern i fokus • kildekode tilgjengelig • ikke-kommersiell",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Lokalt først • personvern i fokus • kildekode tilgjengelig • ikke-kommersiell",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "Innstillingene kunne ikke tilbakestilles fullstendig. Kontroller nettleserens lagringstillatelser og prøv igjen.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "vedlegg er ment for enkel kopiering og innliming av tekst og filer i AI-chatboksen. (eksperimentell)",
   "Automatically delete draft after inactivity": "Slett utkast automatisk etter inaktivitet",

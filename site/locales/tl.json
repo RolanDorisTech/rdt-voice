@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Ibinabalik ang mga default…",
   "Settings were not reset": "Hindi na-reset ang mga setting",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Tapusin ang recording o transcription at i-save o burahin ang kasalukuyang teksto bago i-reset ang mga setting.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Lokal muna • prayoridad ang privacy • available ang source • hindi pangkomersyo",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Lokal muna • prayoridad ang privacy • available ang source • hindi pangkomersyo",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "Hindi ganap na ma-reset ang mga setting. Suriin ang mga pahintulot sa storage ng browser at subukan muli.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "ang mga attachment ay para sa madaling pagkopya at pag-paste ng text at mga file sa AI chatbox. (eksperimental)",
   "Automatically delete draft after inactivity": "Awtomatikong burahin ang draft kapag matagal na walang aktibidad",

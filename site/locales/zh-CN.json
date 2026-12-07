@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "正在恢复默认设置…",
   "Settings were not reset": "设置未重置",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "请先结束录音或转录，并保存或清空当前文本，然后再重置设置。",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "本地优先 • 注重隐私 • 源代码开放 • 非商业用途",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "本地优先 • 注重隐私 • 源代码开放 • 非商业用途",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "无法完全重置设置。请检查浏览器存储权限，然后重试。",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "附件用于方便地将文本和文件复制粘贴到 AI 聊天框。（实验功能）",
   "Automatically delete draft after inactivity": "在一段时间无活动后自动删除草稿",

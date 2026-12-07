@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "กำลังกู้คืนค่าเริ่มต้น…",
   "Settings were not reset": "ไม่ได้รีเซ็ตการตั้งค่า",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "โปรดบันทึกหรือ ล้างข้อความปัจจุบัน และจบการบันทึกหรือถอดเสียงก่อนรีเซ็ตการตั้งค่า",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "ให้ความสำคัญกับข้อมูลในเครื่อง • เน้นความเป็นส่วนตัว • เปิดเผยซอร์สโค้ด • ไม่แสวงหากำไร",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "ให้ความสำคัญกับข้อมูลในเครื่อง • เน้นความเป็นส่วนตัว • เปิดเผยซอร์สโค้ด • ไม่แสวงหากำไร",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "ไม่สามารถรีเซ็ตการตั้งค่าทั้งหมดได้ โปรดตรวจสอบสิทธิ์พื้นที่จัดเก็บของเบราว์เซอร์แล้วลองอีกครั้ง",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "ไฟล์แนบมีไว้เพื่อให้ง่ายต่อการคัดลอกและวางข้อความและไฟล์ลงในช่องแชต AI (ทดลอง)",
   "Automatically delete draft after inactivity": "ลบร่างโดยอัตโนมัติหลังไม่มีการใช้งาน",

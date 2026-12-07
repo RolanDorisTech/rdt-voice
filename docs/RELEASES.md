@@ -4,6 +4,56 @@ RDT Voice and RDT Connect are related products in one repository, but they
 are independent release streams. A release of one product does not require
 a version bump or release of the other.
 
+## RDT Voice — Build R99 (2026-12-06)
+
+- Product version: `0.2.0-dev.13`. Browser build: **Build R99**.
+- Canonical Alpha HTML source identity: `dev13-alpha-r99-v63-settings-privacy-i18n-20261206-222358-9fd1c324a5`.
+- Canonical Alpha `index.html` SHA-256: `41b6cf57ddada6bac5d8ddc9ca977a7868783889b4872a682c529516701c1da4`.
+- Intended GitHub tag: `rdt-voice-v0.2.0-dev.13`. This is a development prerelease, not a stable release.
+- RDT Voice and RDT Connect remain independent release streams. This release does not update or qualify the RDT Connect desktop application.
+
+### EasyWhisper and model selection
+
+- Model guidance is localized at render time after asynchronous locale loading, preventing English descriptions from being cached before translations are ready.
+- Tiny's punctuation limitation is presented as a separate orange warning in the Tiny model pill and Settings. The V71 update removes the duplicate warning from the explanatory text above the Easy Setup model list.
+- Model-loading status remains distinct from the model's guidance and limitations.
+
+### Settings, privacy and data controls
+
+- Expanded Settings localization and clearer descriptions for local and browser-based transcription options.
+- Clarified local idle reset, manual Delete All, optional model/cache deletion, browser cache boundaries and the distinction between local browser data and server archives.
+- Added the translated, in-app 18+ confirmation for showing uncensored words and clarified the Hush privacy reminder.
+- Browser storage descriptions distinguish measured recording/cache rows from the estimated remainder; selected server archives remain separate from browser totals.
+- Local idle reset removes RDT Voice-owned browser data within its documented scope. Model/cache removal remains opt-in. Browser-wide website-file cache, application files, external backups and server archives are retained.
+
+### Recording retention
+
+- Recording retention removes eligible recordings and saved History/transcripts associated with the applicable browser tab under the same selected retention period.
+- Newer and undated History entries are preserved. Storage read/write or deletion failures are surfaced rather than reported as successful cleanup.
+- This browser retention behavior does not remove remote/shared server archives. Hush does not run this cleanup.
+
+### Interface and accessibility
+
+- Settings descriptions, checkbox labels, backend choices and folder guidance are selectable.
+- Privacy shortcut scrolling, section heading accents and Desktop RAM focus glow were aligned with the surrounding Settings design.
+- The Colorful waveform animation is triggered when its Settings control enters the visible scroll area.
+- Successful server/model readiness animation waits until the home view is visible and blocking dialogs have closed.
+- Footer separator lines are CSS decorations so translated tagline lengths do not remove them.
+- Privacy, retention and deletion explanations include concise TL;DR summaries.
+
+### Localization and verification
+
+- The production bundle contains 26 locale dictionaries and 26 matching pattern arrays, with 1,532 dictionary keys per locale.
+- V71 changes no locale entries. Locale JSON, key parity, JavaScript syntax and CSP hashes were checked against the synchronized production source.
+- The Pages validator checks the 26 locale dictionaries for matching key counts rather than assuming a historical fixed count.
+- The canonical Alpha source was synchronized to `site/` using `scripts/sync-rdt-voice-site.sh`; its deployable-file SHA-256 inventory matched exactly.
+- The GitHub Pages workflow's source validator, COI controller contract, Safari worker-runtime import regression and Pages artifact-job contract are run as part of release validation.
+
+### Scope and limitations
+
+- This is a browser application release. No native RDT Voice or RDT Connect application build was produced.
+- The owner-side verification described for this release is from the macOS/Safari workflow. This release does not claim Windows or Linux runtime qualification, universal browser compatibility, or measured transcription performance gains.
+
 ## RDT Voice — Build r98 candidate (2026-12-04)
 - Candidate browser build identity: `dev12-alpha-r98-safari-dynamic-import-20261204`; `RDT_BUILD` is `Build r98`.
 - Product version remains `v0.2.0-dev.12`. R98 is a browser build identifier, not a SemVer change.

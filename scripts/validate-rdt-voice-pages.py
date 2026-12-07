@@ -72,16 +72,22 @@ if (
 ):
     raise SystemExit("FAIL: expected 26 matching dictionary/pattern pairs.")
 
+locale_key_counts = []
 for code in sorted(dictionaries):
     try:
         dictionary = json.loads(dictionaries[code].read_text(encoding="utf-8"))
         pattern_list = json.loads(patterns[code].read_text(encoding="utf-8"))
     except Exception as exc:
         raise SystemExit(f"FAIL: locale JSON {code}: {exc}")
-    if not isinstance(dictionary, dict) or len(dictionary) != 1358:
-        raise SystemExit(f"FAIL: dictionary key count/type: {code}")
+    if not isinstance(dictionary, dict) or not dictionary:
+        raise SystemExit(f"FAIL: invalid or empty dictionary: {code}")
+    locale_key_counts.append(len(dictionary))
     if not isinstance(pattern_list, list):
         raise SystemExit(f"FAIL: pattern JSON is not an array: {code}")
+
+if len(set(locale_key_counts)) != 1:
+    raise SystemExit("FAIL: locale dictionaries have inconsistent key counts.")
+locale_key_count = locale_key_counts[0]
 
 manifest = json.loads((root / "models.manifest.json").read_text(encoding="utf-8"))
 if not isinstance(manifest, (dict, list)):
@@ -175,6 +181,6 @@ for item in parser.items:
         subprocess.run(["node", "--check", stream.name], check=True)
 
 print("PASS: required files and model manifest")
-print("PASS: 26 dictionaries and 26 pattern arrays; 1,358 keys each")
+print(f"PASS: 26 dictionaries and 26 pattern arrays; {locale_key_count:,} matching keys each")
 print(f"PASS: {checked} external JavaScript files and six inline scripts")
 print("PASS: inline registration parity, versioned COI handshake and six CSP hashes")

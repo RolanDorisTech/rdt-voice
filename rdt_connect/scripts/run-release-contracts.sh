@@ -51,6 +51,8 @@ PYTHON_TESTS=(
   test-offline-launch-contract.py
   test-no-librispeech-assets.py
   test_macos_build_pipeline_contract.py
+  test_macos_backend_provenance.py
+  test_macos_backend_app_provenance.py
   test_macos_release_identity.py
   test-dmg-guide-source-contract.py
   test-benchmark-mandatory-budget-contract.py
@@ -69,6 +71,13 @@ done
 
 python3 "$ROOT/scripts/test_critical_runtime_regression_sentinel.py"
 
+echo "===== NODE BENCHMARK RUNTIME PARITY CONTRACT ====="
+node "$ROOT/scripts/test-benchmark-runtime-parity.cjs"
+node "$ROOT/scripts/test-benchmark-diagnostics-feedback-contract.cjs"
+echo "===== NATIVE LOCALIZATION / MUTATION CONTRACT ====="
+node "$ROOT/scripts/test-native-localization-contract.cjs"
+echo "===== REMOTE ACCESS CONSUMED-QR UX CONTRACT ====="
+node "$ROOT/scripts/test-remote-access-consumption-ux-contract.cjs"
 echo "===== NODE VERSIONING CONTRACT ====="
 node "$ROOT/scripts/test-build-versioning.cjs"
 node "$ROOT/scripts/test-build-version-sync.cjs"

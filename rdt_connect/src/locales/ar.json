@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "تم الإنشاء في {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "أنشئ رمز QR جديدًا بعد تجهيز الوصول الخاص.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "أنشئ رمز QR قصير الصلاحية بعد تجهيز الوصول الخاص.",
     "msg.generate_qr.b8192405": "إنشاء QR",
+    "msg.regenerate_qr.83b7a2ce": "إعادة إنشاء QR",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "أنشئ رمز QR قصير الصلاحية، وامسحه بهاتفك، ثم وافق على الطلب في الخطوة 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "جهّز هذا النموذج",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "متابعة",
     "msg.open_model_storage_folder.1d43": "فتح",
     "msg.stop_server_to_change_default_folder.1d43": "أوقف الخادم أولاً لتغيير المجلد الافتراضي.",
-    "msg.could_not_open_model_storage_folder.1d43": "تعذّر فتح هذا المجلد: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "تعذّر فتح هذا المجلد: {error}",
+    "msg.remote_server_stopped.1d48": "ابدأ الخادم المحلي لاستخدام الوصول عن بُعد.",
+    "msg.remote_server_starting.1d48": "الخادم المحلي قيد البدء. سيتم فحص الوصول عن بُعد تلقائيًا.",
+    "msg.remote_server_stopping.1d48": "الخادم المحلي قيد الإيقاف.",
+    "msg.remote_checking.1d48": "جارٍ فحص الوصول الخاص عن بُعد…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale غير متاح. ثبّت Tailscale وسجّل الدخول، وسيكتشفه RDT Connect تلقائيًا.",
+    "msg.remote_backend_outdated.1d48": "الخادم قيد التشغيل من إصدار أقدم ولا يمكنه التحقق من الوصول الخاص. أوقف الخادم المحلي ثم ابدأه من جديد.",
+    "msg.remote_route_absent.1d48": "جارٍ إعداد وصول HTTPS الخاص تلقائيًا…",
+    "msg.remote_route_mismatch.1d48": "مسار Tailscale لهذا المنفذ يستخدم نوع اتصال مختلفًا وتُرك دون تغيير. يمكنك إنشاء مسار خاص منفصل.",
+    "msg.remote_route_unhealthy.1d48": "يوجد مسار خاص لكنه لا يستجيب بعد. يواصل RDT Connect الفحص دون تغييره.",
+    "msg.remote_ready.1d48": "وصول HTTPS الخاص تم التحقق منه وهو جاهز.",
+    "msg.remote_route_absent_manual.1d48": "لم يتم إعداد وصول HTTPS الخاص بعد. اختر إعداد الوصول عن بُعد.",
+    "msg.remote_busy_operation.1d48": "انتظر حتى تنتهي العملية الحالية ثم حاول مرة أخرى.",
+    "msg.remote_check_again.1d48": "افحص مجددًا",
+    "msg.remote_pairing_link_retired.1d48": "تم إلغاء رابط الإقران لأن الوصول الخاص تغيّر. أنشئ رمز QR جديدًا.",
+    "msg.remote_qr_unavailable_label.1d48": "إنشاء رمز QR غير متاح. {reason}",
+    "msg.remote_qr_available_label.1d48": "إنشاء رمز QR متاح."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "مستخدم\nأنشئ رمز QR جديدًا أدناه.",
+    "msg.settings_brand_tagline.1d53": "ذكاء اصطناعي محلي بسهولة · تفريغ صوتي خاص على الجهاز",
+    "msg.settings_downloaded_models_aria.1d53": "نماذج RDT Connect التي تم تنزيلها",
+    "msg.settings_delete_models_title.1d53": "سيتم حذف نماذج RDT Connect التي تم تنزيلها وحددتها فقط."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "تثبيت التحديثات تلقائيًا عند إعادة التشغيل",
   "msg.install_verified_updates_on_app_restart.1d30": "عند اختيارك إعادة تشغيل RDT Connect، سيُنزل التحديث المتاح ويتحقق من سلامته قبل إعادة التشغيل. لن يُعاد تشغيل التطبيق تلقائيًا."

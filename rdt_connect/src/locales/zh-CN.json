@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "构建时间：{timestamp}（UTC）",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "私密访问就绪后，生成新的二维码。",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "私密访问就绪后，生成一个短时有效的二维码。",
     "msg.generate_qr.b8192405": "生成二维码",
+    "msg.regenerate_qr.83b7a2ce": "重新生成二维码",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "生成短时有效的二维码，用手机扫描，然后在第 2 步中批准请求。",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "准备使用此模型",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "继续",
     "msg.open_model_storage_folder.1d43": "打开",
     "msg.stop_server_to_change_default_folder.1d43": "请先停止服务器，再更改默认文件夹。",
-    "msg.could_not_open_model_storage_folder.1d43": "无法打开此文件夹：{error}"
+    "msg.could_not_open_model_storage_folder.1d43": "无法打开此文件夹：{error}",
+    "msg.remote_server_stopped.1d48": "请先启动本地服务器以使用远程访问。",
+    "msg.remote_server_starting.1d48": "本地服务器正在启动，将自动检查远程访问。",
+    "msg.remote_server_stopping.1d48": "本地服务器正在停止。",
+    "msg.remote_checking.1d48": "正在检查私有远程访问…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale 不可用。请安装 Tailscale 并登录，RDT Connect 会自动检测。",
+    "msg.remote_backend_outdated.1d48": "正在运行的服务器版本较旧，无法验证私有访问。请停止并重新启动本地服务器。",
+    "msg.remote_route_absent.1d48": "正在自动设置私有 HTTPS 访问…",
+    "msg.remote_route_mismatch.1d48": "此端口的 Tailscale 路由使用了不同的连接类型，已保持不变。您可以创建单独的私有路由。",
+    "msg.remote_route_unhealthy.1d48": "私有路由已存在但暂未响应。RDT Connect 会持续检查，不会更改它。",
+    "msg.remote_ready.1d48": "私有 HTTPS 访问已验证并可用。",
+    "msg.remote_route_absent_manual.1d48": "尚未设置私有 HTTPS 访问。请选择“设置远程访问”。",
+    "msg.remote_busy_operation.1d48": "请等待当前操作完成后重试。",
+    "msg.remote_check_again.1d48": "重新检查",
+    "msg.remote_pairing_link_retired.1d48": "由于私有访问发生变化，配对链接已失效。请重新生成二维码。",
+    "msg.remote_qr_unavailable_label.1d48": "无法生成二维码。{reason}",
+    "msg.remote_qr_available_label.1d48": "可以生成二维码。"
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "已使用\n请在下方生成新的二维码。",
+    "msg.settings_brand_tagline.1d53": "轻松使用本地 AI · 在设备上进行私密转录",
+    "msg.settings_downloaded_models_aria.1d53": "已下载的 RDT Connect 模型",
+    "msg.settings_delete_models_title.1d53": "仅删除你选中的已下载 RDT Connect 模型。"
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "下次重启时自动安装更新",
   "msg.install_verified_updates_on_app_restart.1d30": "当您选择重新启动 RDT Connect 时，应用会先下载并验证可用更新，然后再重新打开。应用绝不会自行重启。"

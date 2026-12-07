@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "{timestamp} にビルド (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "プライベートアクセスの準備ができたら、新しい QR コードを生成してください。",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "プライベートアクセスの準備ができたら、有効期限の短い QR コードを生成してください。",
     "msg.generate_qr.b8192405": "QR コードを生成",
+    "msg.regenerate_qr.83b7a2ce": "QRコードを再生成",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "有効期限の短い QR コードを生成してスマートフォンでスキャンし、手順 2 でリクエストを承認してください。",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "このモデルを準備",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "続行",
     "msg.open_model_storage_folder.1d43": "開く",
     "msg.stop_server_to_change_default_folder.1d43": "既定のフォルダーを変更するには、先にサーバーを停止してください。",
-    "msg.could_not_open_model_storage_folder.1d43": "このフォルダーを開けませんでした: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "このフォルダーを開けませんでした: {error}",
+    "msg.remote_server_stopped.1d48": "リモートアクセスを使うには、ローカルサーバーを起動してください。",
+    "msg.remote_server_starting.1d48": "ローカルサーバーを起動中です。リモートアクセスは自動的に確認されます。",
+    "msg.remote_server_stopping.1d48": "ローカルサーバーを停止中です。",
+    "msg.remote_checking.1d48": "プライベートなリモートアクセスを確認中…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale を利用できません。Tailscale をインストールしてサインインすると、RDT Connect が自動的に検出します。",
+    "msg.remote_backend_outdated.1d48": "実行中のサーバーは古いビルドのため、プライベートアクセスを検証できません。ローカルサーバーを停止してから再起動してください。",
+    "msg.remote_route_absent.1d48": "プライベート HTTPS アクセスを自動設定中…",
+    "msg.remote_route_mismatch.1d48": "このポートの Tailscale ルートは別の接続タイプを使用しているため、変更していません。別のプライベートルートを作成できます。",
+    "msg.remote_route_unhealthy.1d48": "プライベートルートはありますが、まだ応答していません。RDT Connect は変更せずに確認を続けます。",
+    "msg.remote_ready.1d48": "プライベート HTTPS アクセスは検証済みで、利用できます。",
+    "msg.remote_route_absent_manual.1d48": "プライベート HTTPS アクセスはまだ設定されていません。「リモートアクセスを設定」を選択してください。",
+    "msg.remote_busy_operation.1d48": "現在の操作が完了するまで待ってから、もう一度お試しください。",
+    "msg.remote_check_again.1d48": "再確認",
+    "msg.remote_pairing_link_retired.1d48": "プライベートアクセスが変更されたため、ペアリングリンクを無効にしました。新しい QR コードを生成してください。",
+    "msg.remote_qr_unavailable_label.1d48": "QR を生成できません。{reason}",
+    "msg.remote_qr_available_label.1d48": "QR を生成できます。"
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "使用済み\n下から新しいQRコードを生成してください。",
+    "msg.settings_brand_tagline.1d53": "手軽に使えるローカル AI · デバイス内で行うプライベートな文字起こし",
+    "msg.settings_downloaded_models_aria.1d53": "ダウンロード済みの RDT Connect モデル",
+    "msg.settings_delete_models_title.1d53": "選択したダウンロード済み RDT Connect モデルのみを削除します。"
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "次回の再起動時にアップデートを自動インストール",
   "msg.install_verified_updates_on_app_restart.1d30": "RDT Connect の再起動を選択すると、再度開く前に利用可能なアップデートをダウンロードして検証します。アプリが自動的に再起動することはありません。"

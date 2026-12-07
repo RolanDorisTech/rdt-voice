@@ -83,9 +83,15 @@ input[type="number"] { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace
 #pairing-qr.expired { opacity: .27; filter: grayscale(1); }
 .qr-placeholder { text-align: center; color: #718091; font-size: 12px; line-height: 1.5; padding: 12px; }
 .qr-placeholder strong { display: block; margin-bottom: 5px; color: #c1ccd8; font-size: 13px; }
-#qr-countdown { margin: 10px 0 7px; color: #f7c76f; font: 800 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-line; }
+.qr-expiry { width:100%; min-width:0; }
+#qr-countdown { box-sizing:border-box; width:100%; min-height:1.55em; margin:10px 0 7px; text-align:center; color:#f7c76f; font: 800 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-line; }
+.qr-countdown-progress { display:block; box-sizing:border-box; width:100%; height:10px; margin:0 0 10px; overflow:hidden; appearance:none; -webkit-appearance:none; border:1px solid rgba(132,211,239,.24); border-radius:999px; background:linear-gradient(180deg,#101923 0%,#263543 100%); box-shadow:inset 0 2px 4px rgba(0,0,0,.48),0 0 13px rgba(59,207,232,.10); accent-color:#69e7d0; }
+.qr-countdown-progress::-webkit-progress-bar { border-radius:999px; background:linear-gradient(180deg,#101923 0%,#263543 100%); box-shadow:inset 0 1px 3px rgba(0,0,0,.52); }
+.qr-countdown-progress::-webkit-progress-value { border-radius:999px; background:linear-gradient(180deg,rgba(255,255,255,.42) 0%,rgba(255,255,255,.08) 42%,transparent 100%),linear-gradient(90deg,#38cfff 0%,#58e8d0 54%,#c1f36a 100%); box-shadow:0 0 8px rgba(56,207,255,.55),0 0 16px rgba(88,232,208,.28); transition:width .7s cubic-bezier(.22,.7,.25,1); }
+.qr-countdown-progress::-moz-progress-bar { border-radius:999px; background:linear-gradient(180deg,rgba(255,255,255,.42) 0%,rgba(255,255,255,.08) 42%,transparent 100%),linear-gradient(90deg,#38cfff 0%,#58e8d0 54%,#c1f36a 100%); box-shadow:0 0 8px rgba(56,207,255,.55),0 0 16px rgba(88,232,208,.28); transition:width .7s cubic-bezier(.22,.7,.25,1); }
+.qr-countdown-progress[hidden] { display:none; }
 .qr-copy { font-size: 11px; }
-.qr-primary-actions.copy-link-wrapped #copy-link { box-sizing: border-box; flex: 1 0 100%; }
+
 .list-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid #303741; }
 .list-header h3 { margin: 0; font-size: 12px; letter-spacing: .025em; }
 .counter { color: #9dcfe3; border: 1px solid #365362; border-radius: 7px; padding: 2px 7px; font-size: 10px; }
@@ -446,6 +452,7 @@ button.rdt-click-confirm:not(:disabled) { animation:rdtA16ButtonPress .30s ease-
 .topbar-compact .version-popover strong { color:#f0f4f8; font-family:-apple-system,BlinkMacSystemFont,sans-serif; font-size:11px; }
 .topbar-compact .version-popover span { color:#ead5a0; font:11px ui-monospace,SFMono-Regular,Menlo,monospace; }
 .topbar-compact .version-popover small { color:#aab6c2; font:10px/1.45 -apple-system,BlinkMacSystemFont,sans-serif; white-space:normal; }
+.version-popover .header-build-timestamp { white-space:normal; overflow-wrap:anywhere; }
 .server-action-row { display:flex !important; align-items:stretch; flex-wrap:nowrap !important; gap:10px !important; margin-top:18px !important; }
 .server-action-row > .server-toggle {
   flex:1 1 100%; width:auto; min-width:0; max-width:100%; min-height:47px !important;
@@ -5805,5 +5812,255 @@ button[aria-busy="true"] * {
   .settings-models-grid .model-storage-card button:not(:disabled):active,
   .settings-models-grid .model-cleanup-card button:not(:disabled):active {
     transform: none !important;
+  }
+}
+
+
+/* Clicking the enlarged QR returns to the Remote Access view. */
+#qr-expanded-image { cursor: zoom-out; }
+
+/* RDT_QR_OVERLAY_TOP_LAYER_V1 */
+#pairing-qr[role="button"] {
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: zoom-in;
+}
+.qr-expanded-overlay {
+  z-index: 2147483000 !important;
+  pointer-events: auto;
+}
+#qr-expanded-image {
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: zoom-out;
+}
+
+/* RDT_QR_FRAME_AUTHORITATIVE_HIT_AREA_V2 */
+#qr-frame:has(#pairing-qr:not(.hidden)) {
+  cursor: zoom-in;
+  touch-action: manipulation;
+}
+#qr-frame #pairing-qr[role="button"] {
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+#qr-expanded-overlay {
+  z-index: 2147483000 !important;
+  pointer-events: auto;
+}
+#qr-expanded-image {
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: zoom-out;
+}
+
+
+/* QR generation disabled-state explanation: hover and keyboard accessible. */
+.qr-generate-tooltip-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.qr-generate-tooltip-wrap > #generate-qr {
+  width: 100%;
+  flex: 1 1 auto;
+}
+.qr-generate-tooltip-wrap .qr-generate-tooltip {
+  position: absolute;
+  z-index: 10000;
+  left: 0;
+  bottom: calc(100% + 8px);
+  display: block;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 40px));
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid rgba(148, 193, 218, .38);
+  border-radius: 9px;
+  background: #101a24;
+  color: #e8eef5;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .38);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+}
+.qr-generate-tooltip-wrap[data-disabled="true"]:hover .qr-generate-tooltip,
+.qr-generate-tooltip-wrap[data-disabled="true"]:focus-visible .qr-generate-tooltip,
+.qr-generate-tooltip-wrap[data-disabled="true"]:focus-within .qr-generate-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+.qr-generate-tooltip-wrap[data-disabled="true"]:focus-visible {
+  outline: 2px solid #9edafa;
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+.qr-generate-tooltip-wrap[data-disabled="false"] .qr-generate-tooltip {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qr-generate-tooltip-wrap .qr-generate-tooltip {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* QR_COUNTDOWN_REDUCED_MOTION */
+
+@media (prefers-reduced-motion: reduce) {
+  .qr-countdown-progress::-webkit-progress-value,
+  .qr-countdown-progress::-moz-progress-bar { transition:none; }
+}
+
+/* Keep QR pairing usable on narrow phone screens. */
+@media (max-width:560px) {
+  .qr-layout { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .qr-layout > div { min-width:0; }
+  .qr-frame { box-sizing:border-box; width:100%; max-width:240px; margin-inline:auto; }
+}
+
+
+/* BENCHMARK_DIAGNOSTICS_ACTION_FEEDBACK */
+@keyframes rdtBenchmarkDiagnosticsConfirm {
+  0% { transform: translateY(1px) scale(.985); filter: brightness(1.06); }
+  55% { transform: translateY(-1px) scale(1.012); filter: brightness(1.03); }
+  100% { transform: translateY(0) scale(1); filter: none; }
+}
+#benchmark-diagnostics-refresh-button.rdt-inline-success,
+#benchmark-diagnostics-copy-button.rdt-inline-success {
+  border-color: rgba(74, 222, 128, .82) !important;
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, .18),
+              0 0 16px rgba(74, 222, 128, .16) !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #benchmark-diagnostics-refresh-button.rdt-inline-success,
+  #benchmark-diagnostics-copy-button.rdt-inline-success {
+    animation: rdtBenchmarkDiagnosticsConfirm 380ms ease-out both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #benchmark-diagnostics-refresh-button.rdt-inline-success,
+  #benchmark-diagnostics-copy-button.rdt-inline-success {
+    animation: none !important;
+    outline: 2px solid rgba(74, 222, 128, .82) !important;
+    outline-offset: 2px;
+  }
+}
+
+
+/* 1D52 Remote Access: stacked full-width actions at every interface scale. */
+.qr-primary-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-items: stretch;
+  gap: 10px;
+}
+.qr-primary-actions > #generate-qr-tooltip-wrap,
+.qr-primary-actions > #copy-link {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+#generate-qr-tooltip-wrap > #generate-qr,
+.qr-primary-actions > #copy-link {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .qr-primary-actions { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* A consumed single-use QR remains visible but is unmistakably inactive. */
+#pairing-qr.used,
+#qr-expanded-image.used,
+#pairing-qr.expired,
+#qr-expanded-image.expired {
+  opacity: .27;
+  filter: grayscale(1);
+}
+
+/* 1D53: Approve and Deny reuse the Download Model gold spotlight. */
+.mini-button.approve.qr-approval-attention:not(:disabled),
+.mini-button.deny.qr-approval-attention:not(:disabled) {
+  position: relative;
+  z-index: 1;
+  animation: rdtDownloadSpotlightCue0D47 1.45s ease-in-out 2 !important;
+  will-change: outline-color, box-shadow;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-button.approve.qr-approval-attention:not(:disabled),
+  .mini-button.deny.qr-approval-attention:not(:disabled) {
+    animation: none !important;
+    will-change: auto;
+  }
+}
+
+/* Run diagnostics disables its button immediately; retain its click pulse. */
+button.rdt-click-confirm:disabled {
+  animation: rdtA16ButtonPress .30s ease-out both !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  button.rdt-click-confirm:disabled,
+  .mini-button.approve.qr-approval-attention,
+  .mini-button.deny.qr-approval-attention {
+    animation: none !important;
+  }
+}
+
+
+/* 1D53 QR button text wrapping */
+#generate-qr-tooltip-wrap > #generate-qr {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 1D53 benchmark progress separation */
+.benchmark-seven-stage-activity > #benchmark-seven-stage-title {
+  display: block;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.benchmark-seven-stage-activity > #benchmark-seven-stage-note {
+  display: block;
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.benchmark-progress-heading > #benchmark-progress-candidate-label,
+.benchmark-progress-subheading > #benchmark-progress-step-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.benchmark-progress-heading > #benchmark-progress-overall,
+.benchmark-progress-subheading > #benchmark-progress-step-count {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.benchmark-digital-progress [hidden] {
+  display: none !important;
+}
+@media (max-width: 480px) {
+  .benchmark-progress-heading,
+  .benchmark-progress-subheading {
+    flex-wrap: wrap;
+    align-items: flex-start;
   }
 }

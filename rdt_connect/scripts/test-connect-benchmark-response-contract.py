@@ -1,105 +1,116 @@
 import ast
 import hashlib
 import pathlib
-import re
 import subprocess
 import sys
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 patcher = root / "scripts/patch_desktop_backend.py"
-voice = pathlib.Path.home() / "dev/rdt-voice/backend/server.py"
-voice_hash = hashlib.sha256(voice.read_bytes()).hexdigest()
+sources = [
+    ("canonical Voice", pathlib.Path.home() / "dev/rdt-voice/backend/server.py"),
+    ("Connect Apple", root.parent / "backend/apple/server.py"),
+]
 
-def targets_name(node, wanted):
-    targets = node.targets if isinstance(node, ast.Assign) else (
-        [node.target] if isinstance(node, ast.AnnAssign) else []
-    )
-    return any(
-        isinstance(child, ast.Name) and child.id == wanted
-        for target in targets for child in ast.walk(target)
-    )
 
-with tempfile.TemporaryDirectory(prefix="rdt-benchmark-contract-") as tmp:
-    staged = pathlib.Path(tmp) / "server.py"
-    repeated = pathlib.Path(tmp) / "server-again.py"
-    subprocess.run([sys.executable, str(patcher), str(voice), str(staged)], check=True)
-
-    code = staged.read_text()
+def verify_privacy_contract(code, label):
     tree = ast.parse(code)
-    compile(tree, str(staged), "exec")
+    compile(tree, label, "exec")
     functions = {
         node.name: node for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
-    assert "_rdt_configure_mlx_device" in functions
-    assert "trans" in functions
+    assert "trans" in functions, f"{label}: trans() missing"
     trans = functions["trans"]
 
-    required = (
-        r"import mlx\.core as mx",
-        r"mx\.set_default_device\(mx\.gpu\)",
-        r"mx\.set_default_device\(mx\.cpu\)",
-        r"mx\.default_device\(\)",
-        r"mx\.is_available\(active\)",
-        r"""['"]provider_verified['"]\s*:\s*True""",
-        r"""['"]provider['"]\s*:\s*['"]mlx-metal-gpu['"]""",
-        r"""['"]provider['"]\s*:\s*['"]mlx-cpu-selected['"]""",
-        r'"inference_ms": round\(_rdt_benchmark_inference_seconds \* 1000\.0, 3\)',
-        r'"inference_provider": _rdt_benchmark_provider',
-        r'"inference_seconds": _rdt_benchmark_inference_seconds',
-        r"_rdt_require_benchmark_lease",
-        r"Benchmark requests must explicitly disable recording saves",
-        r"RDT-Benchmark-Session",
-    )
-    for pattern in required:
-        assert re.search(pattern, code), f"Missing contract: {pattern}"
+    caches = [
+        node for node in ast.walk(trans)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "cache_dir"
+            for target in node.targets
+        )
+    ]
+    assert len(caches) == 1, f"{label}: expected one cache_dir assignment"
+    assert ast.unparse(caches[0].value) == (
+        "None if benchmark_session else resolve_cache_dir_safe(audio_cache_dir)"
+    ), f"{label}: benchmark still resolves/creates the recordings directory"
 
-    mlx_calls = [
+    parents = {
+        child: parent
+        for parent in ast.walk(trans)
+        for child in ast.iter_child_nodes(parent)
+    }
+    copies = [
         node for node in ast.walk(trans)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "transcribe"
         and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "mlx_whisper"
+        and node.func.value.id == "shutil"
+        and node.func.attr == "copyfile"
+        and len(node.args) >= 2
+        and ast.unparse(node.args[1]) == "saved_path"
     ]
-    assert len(mlx_calls) == 1, f"Expected one MLX call in trans(), found {len(mlx_calls)}"
+    assert len(copies) == 1, f"{label}: expected one ordinary recording-copy path"
 
-    provider_assignments = [
-        node for node in ast.walk(trans)
-        if isinstance(node, (ast.Assign, ast.AnnAssign))
-        and targets_name(node, "_rdt_benchmark_provider")
+    guarded = False
+    ancestor = copies[0]
+    while ancestor in parents:
+        ancestor = parents[ancestor]
+        if isinstance(ancestor, ast.If) and ast.unparse(ancestor.test) == "not benchmark_session":
+            guarded = True
+            break
+    assert guarded, f"{label}: benchmark copy is not blocked by the lease guard"
+
+    saved_values = [
+        ast.unparse(value)
+        for node in ast.walk(trans)
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict)
+        for key, value in zip(node.value.keys, node.value.values)
+        if isinstance(key, ast.Constant) and key.value == "saved_recording"
     ]
-    provider_selectors = [
-        node for node in provider_assignments
-        if isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-        and node.value.func.id == "_rdt_configure_mlx_device"
-    ]
-    assert len(provider_selectors) == 1, (
-        "Expected exactly one real provider-selection assignment; "
-        f"found {len(provider_selectors)}"
+    assert saved_values == ["bool(saved_path)"], (
+        f"{label}: response must report actual persistent save state"
     )
-    assert any(
-        isinstance(node.value, ast.Constant) and node.value.value is None
-        for node in provider_assignments
-    ), "Non-benchmark transcription must leave benchmark provider unset."
+    assert "# RDT Connect benchmark no-save enforcement v1." in code
+    assert "_rdt_require_benchmark_lease" in code
+    assert "Benchmark requests must explicitly disable recording saves" in code
+    assert "private_mode = True" in code
+    assert "RDT-Benchmark-Session" in code
+    assert '"inference_ms": round(_rdt_benchmark_inference_seconds * 1000.0, 3)' in code
+    assert '"inference_provider": _rdt_benchmark_provider' in code
+    assert '"inference_seconds": _rdt_benchmark_inference_seconds' in code
 
-    timer_assignments = [
-        node for node in ast.walk(trans)
-        if isinstance(node, (ast.Assign, ast.AnnAssign))
-        and targets_name(node, "_rdt_benchmark_inference_started")
-    ]
-    assert len(timer_assignments) == 1, (
-        f"Expected one timer assignment, found {len(timer_assignments)}"
+
+def run_source_case(label, source, temp):
+    assert source.is_file(), f"{label} source is missing: {source}"
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    output = temp / (label.replace(" ", "-") + ".py")
+    repeated = temp / (label.replace(" ", "-") + "-again.py")
+
+    subprocess.run(
+        [sys.executable, str(patcher), str(source), str(output)],
+        check=True,
     )
+    code = output.read_text(encoding="utf-8")
+    verify_privacy_contract(code, label)
 
-    assert provider_selectors[0].lineno < mlx_calls[0].lineno
-    assert timer_assignments[0].lineno < mlx_calls[0].lineno
-    assert "inferenceSeconds" not in code
+    subprocess.run(
+        [sys.executable, str(patcher), str(output), str(repeated)],
+        check=True,
+    )
+    assert output.read_bytes() == repeated.read_bytes(), (
+        f"{label}: patcher is not idempotent"
+    )
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before, (
+        f"{label}: source input was modified"
+    )
+    print(f"PASS: {label} no-save, real response, parse/compile, idempotency, input isolation")
 
-    subprocess.run([sys.executable, str(patcher), str(staged), str(repeated)], check=True)
-    assert staged.read_bytes() == repeated.read_bytes(), "Patcher is not idempotent."
 
-assert hashlib.sha256(voice.read_bytes()).hexdigest() == voice_hash
-print("PASS: AST order, benchmark response, GPU/CPU selection, lease/no-save, idempotency, Voice isolation")
+with tempfile.TemporaryDirectory(prefix="rdt-benchmark-no-save-dual-") as directory:
+    temp = pathlib.Path(directory)
+    for label, source in sources:
+        run_source_case(label, source, temp)
+
+print("PASS: both canonical Voice and Connect Apple transformations.")

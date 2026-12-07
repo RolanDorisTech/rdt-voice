@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "{timestamp} को बनाया गया (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "निजी एक्सेस तैयार होने के बाद नया QR कोड बनाएँ।",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "निजी एक्सेस तैयार होने के बाद कम समय तक मान्य QR कोड बनाएँ।",
     "msg.generate_qr.b8192405": "QR बनाएँ",
+    "msg.regenerate_qr.83b7a2ce": "QR फिर से बनाएँ",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "कम समय तक मान्य QR बनाएँ, उसे फ़ोन से स्कैन करें, फिर चरण 2 में अनुरोध मंज़ूर करें।",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "इस मॉडल को तैयार करें",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "जारी रखें",
     "msg.open_model_storage_folder.1d43": "खोलें",
     "msg.stop_server_to_change_default_folder.1d43": "डिफ़ॉल्ट फ़ोल्डर बदलने के लिए पहले सर्वर रोकें।",
-    "msg.could_not_open_model_storage_folder.1d43": "यह फ़ोल्डर नहीं खोला जा सका: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "यह फ़ोल्डर नहीं खोला जा सका: {error}",
+    "msg.remote_server_stopped.1d48": "रिमोट एक्सेस का उपयोग करने के लिए लोकल सर्वर शुरू करें।",
+    "msg.remote_server_starting.1d48": "लोकल सर्वर शुरू हो रहा है। रिमोट एक्सेस अपने आप जाँचा जाएगा।",
+    "msg.remote_server_stopping.1d48": "लोकल सर्वर बंद हो रहा है।",
+    "msg.remote_checking.1d48": "निजी रिमोट एक्सेस की जाँच हो रही है…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale उपलब्ध नहीं है। Tailscale इंस्टॉल करें और साइन इन करें; RDT Connect इसे अपने आप पहचान लेगा।",
+    "msg.remote_backend_outdated.1d48": "चल रहा सर्वर पुराने बिल्ड का है और निजी एक्सेस सत्यापित नहीं कर सकता। लोकल सर्वर को बंद करके फिर शुरू करें।",
+    "msg.remote_route_absent.1d48": "निजी HTTPS एक्सेस अपने आप सेट किया जा रहा है…",
+    "msg.remote_route_mismatch.1d48": "इस पोर्ट के लिए Tailscale रूट अलग कनेक्शन प्रकार का उपयोग करता है और उसे जस का तस छोड़ा गया है। आप अलग निजी रूट बना सकते हैं।",
+    "msg.remote_route_unhealthy.1d48": "निजी रूट मौजूद है लेकिन अभी जवाब नहीं दे रहा। RDT Connect उसे बदले बिना जाँचता रहेगा।",
+    "msg.remote_ready.1d48": "निजी HTTPS एक्सेस सत्यापित और तैयार है।",
+    "msg.remote_route_absent_manual.1d48": "निजी HTTPS एक्सेस अभी सेट नहीं है। रिमोट एक्सेस सेट करें चुनें।",
+    "msg.remote_busy_operation.1d48": "वर्तमान कार्य पूरा होने तक प्रतीक्षा करें, फिर दोबारा कोशिश करें।",
+    "msg.remote_check_again.1d48": "फिर से जाँचें",
+    "msg.remote_pairing_link_retired.1d48": "निजी एक्सेस बदलने के कारण पेयरिंग लिंक रद्द कर दिया गया। नया QR कोड बनाएँ।",
+    "msg.remote_qr_unavailable_label.1d48": "QR बनाना उपलब्ध नहीं है। {reason}",
+    "msg.remote_qr_available_label.1d48": "QR बनाना उपलब्ध है।"
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "उपयोग किया गया\nनीचे नया QR कोड बनाएँ।",
+    "msg.settings_brand_tagline.1d53": "लोकल AI का आसान उपयोग · डिवाइस पर निजी ट्रांसक्रिप्शन",
+    "msg.settings_downloaded_models_aria.1d53": "डाउनलोड किए गए RDT Connect मॉडल",
+    "msg.settings_delete_models_title.1d53": "केवल आपके चुने हुए डाउनलोड किए गए RDT Connect मॉडल हटाए जाएंगे।"
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "अगले रीस्टार्ट पर अपडेट अपने आप इंस्टॉल करें",
   "msg.install_verified_updates_on_app_restart.1d30": "RDT Connect को रीस्टार्ट करने पर उपलब्ध अपडेट दोबारा खुलने से पहले डाउनलोड और सत्यापित किया जाएगा। ऐप अपने आप रीस्टार्ट नहीं होगा।"

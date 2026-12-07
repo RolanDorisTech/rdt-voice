@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Erstellt am {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Erstellen Sie einen neuen QR-Code, sobald der private Zugriff bereit ist.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Erstellen Sie einen kurzlebigen QR-Code, sobald der private Zugriff bereit ist.",
     "msg.generate_qr.b8192405": "QR-Code erstellen",
+    "msg.regenerate_qr.83b7a2ce": "QR-Code erneut erstellen",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Erstellen Sie den kurzlebigen QR-Code, scannen Sie ihn mit Ihrem Telefon und genehmigen Sie die Anfrage in Schritt 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Dieses Modell vorbereiten",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Weiter",
     "msg.open_model_storage_folder.1d43": "Öffnen",
     "msg.stop_server_to_change_default_folder.1d43": "Beenden Sie zuerst den Server, um den Standardordner zu ändern.",
-    "msg.could_not_open_model_storage_folder.1d43": "Dieser Ordner konnte nicht geöffnet werden: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Dieser Ordner konnte nicht geöffnet werden: {error}",
+    "msg.remote_server_stopped.1d48": "Starte den lokalen Server, um den Fernzugriff zu nutzen.",
+    "msg.remote_server_starting.1d48": "Der lokale Server startet. Der Fernzugriff wird automatisch geprüft.",
+    "msg.remote_server_stopping.1d48": "Der lokale Server wird beendet.",
+    "msg.remote_checking.1d48": "Privater Fernzugriff wird geprüft…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale ist nicht verfügbar. Installiere Tailscale und melde dich an; RDT Connect erkennt es automatisch.",
+    "msg.remote_backend_outdated.1d48": "Der laufende Server stammt aus einem älteren Build und kann den privaten Zugriff nicht prüfen. Beende den lokalen Server und starte ihn neu.",
+    "msg.remote_route_absent.1d48": "Privater HTTPS-Zugriff wird automatisch eingerichtet…",
+    "msg.remote_route_mismatch.1d48": "Eine Tailscale-Route für diesen Port nutzt einen anderen Verbindungstyp und wurde nicht verändert. Du kannst eine separate private Route anlegen.",
+    "msg.remote_route_unhealthy.1d48": "Eine private Route existiert, antwortet aber noch nicht. RDT Connect prüft weiter, ohne sie zu ändern.",
+    "msg.remote_ready.1d48": "Privater HTTPS-Zugriff ist geprüft und bereit.",
+    "msg.remote_route_absent_manual.1d48": "Privater HTTPS-Zugriff ist noch nicht eingerichtet. Wähle „Fernzugriff einrichten“.",
+    "msg.remote_busy_operation.1d48": "Warte, bis der aktuelle Vorgang abgeschlossen ist, und versuche es erneut.",
+    "msg.remote_check_again.1d48": "Erneut prüfen",
+    "msg.remote_pairing_link_retired.1d48": "Der Kopplungslink wurde zurückgezogen, weil sich der private Zugriff geändert hat. Erzeuge einen neuen QR-Code.",
+    "msg.remote_qr_unavailable_label.1d48": "QR-Erzeugung nicht verfügbar. {reason}",
+    "msg.remote_qr_available_label.1d48": "QR-Erzeugung ist verfügbar."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Verwendet\nErstellen Sie unten einen neuen QR-Code.",
+    "msg.settings_brand_tagline.1d53": "Lokale KI leicht gemacht · Private Transkription auf dem Gerät",
+    "msg.settings_downloaded_models_aria.1d53": "Heruntergeladene RDT-Connect-Modelle",
+    "msg.settings_delete_models_title.1d53": "Es werden nur die ausgewählten heruntergeladenen RDT-Connect-Modelle gelöscht."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Updates beim nächsten Neustart automatisch installieren",
   "msg.install_verified_updates_on_app_restart.1d30": "Beim Neustart von RDT Connect wird das verfügbare Update vor dem erneuten Start heruntergeladen und überprüft. Die App startet niemals selbstständig neu."

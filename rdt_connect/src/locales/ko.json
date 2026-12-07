@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "{timestamp}에 빌드됨 (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "비공개 액세스가 준비되면 새 QR 코드를 생성하세요.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "비공개 액세스가 준비되면 유효 시간이 짧은 QR 코드를 생성하세요.",
     "msg.generate_qr.b8192405": "QR 코드 생성",
+    "msg.regenerate_qr.83b7a2ce": "QR 코드 다시 생성",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "유효 시간이 짧은 QR 코드를 생성해 휴대폰으로 스캔한 다음 2단계에서 요청을 승인하세요.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "이 모델 준비하기",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "계속",
     "msg.open_model_storage_folder.1d43": "열기",
     "msg.stop_server_to_change_default_folder.1d43": "기본 폴더를 변경하려면 먼저 서버를 중지하세요.",
-    "msg.could_not_open_model_storage_folder.1d43": "이 폴더를 열 수 없습니다: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "이 폴더를 열 수 없습니다: {error}",
+    "msg.remote_server_stopped.1d48": "원격 액세스를 사용하려면 로컬 서버를 시작하세요.",
+    "msg.remote_server_starting.1d48": "로컬 서버를 시작하는 중입니다. 원격 액세스는 자동으로 확인됩니다.",
+    "msg.remote_server_stopping.1d48": "로컬 서버를 중지하는 중입니다.",
+    "msg.remote_checking.1d48": "비공개 원격 액세스를 확인하는 중…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale을 사용할 수 없습니다. Tailscale을 설치하고 로그인하면 RDT Connect가 자동으로 감지합니다.",
+    "msg.remote_backend_outdated.1d48": "실행 중인 서버가 이전 빌드라 비공개 액세스를 확인할 수 없습니다. 로컬 서버를 중지한 후 다시 시작하세요.",
+    "msg.remote_route_absent.1d48": "비공개 HTTPS 액세스를 자동으로 설정하는 중…",
+    "msg.remote_route_mismatch.1d48": "이 포트의 Tailscale 경로는 다른 연결 유형을 사용하며 변경되지 않았습니다. 별도의 비공개 경로를 만들 수 있습니다.",
+    "msg.remote_route_unhealthy.1d48": "비공개 경로가 있지만 아직 응답하지 않습니다. RDT Connect가 변경 없이 계속 확인합니다.",
+    "msg.remote_ready.1d48": "비공개 HTTPS 액세스가 확인되어 사용할 수 있습니다.",
+    "msg.remote_route_absent_manual.1d48": "비공개 HTTPS 액세스가 아직 설정되지 않았습니다. 원격 액세스 설정을 선택하세요.",
+    "msg.remote_busy_operation.1d48": "현재 작업이 끝날 때까지 기다린 후 다시 시도하세요.",
+    "msg.remote_check_again.1d48": "다시 확인",
+    "msg.remote_pairing_link_retired.1d48": "비공개 액세스가 변경되어 페어링 링크가 폐기되었습니다. 새 QR 코드를 생성하세요.",
+    "msg.remote_qr_unavailable_label.1d48": "QR 생성을 사용할 수 없습니다. {reason}",
+    "msg.remote_qr_available_label.1d48": "QR 생성을 사용할 수 있습니다."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "사용됨\n아래에서 새 QR 코드를 생성하세요.",
+    "msg.settings_brand_tagline.1d53": "간편한 로컬 AI · 기기 내 비공개 음성 텍스트 변환",
+    "msg.settings_downloaded_models_aria.1d53": "다운로드한 RDT Connect 모델",
+    "msg.settings_delete_models_title.1d53": "선택한 다운로드 완료 RDT Connect 모델만 삭제합니다."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "다음 재시작 시 업데이트 자동 설치",
   "msg.install_verified_updates_on_app_restart.1d30": "RDT Connect 재시작을 선택하면 다시 열기 전에 사용 가능한 업데이트를 다운로드하고 검증합니다. 앱이 자동으로 재시작되는 일은 없습니다."

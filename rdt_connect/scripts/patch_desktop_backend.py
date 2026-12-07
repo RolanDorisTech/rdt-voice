@@ -637,6 +637,255 @@ def _rdt_desktop_loopback_origin(origin, host):
         lines[index + 1:index + 1] = guard
         text = "".join(lines)
 
+    # RDT Connect benchmark no-save enforcement v1.
+    # Use the AST's actual statement container: canonical Voice has an
+    # existing private-mode If, while Connect Apple has an unguarded Try body.
+    if "# RDT Connect benchmark no-save enforcement v1." not in text:
+        no_save_tree = ast.parse(text)
+        no_save_trans = next(
+            (node for node in no_save_tree.body
+             if isinstance(node, ast.FunctionDef) and node.name == "trans"),
+            None,
+        )
+        if no_save_trans is None:
+            raise SystemExit("STOP: no-save transformation cannot find trans().")
+
+        cache_nodes = [
+            node for node in ast.walk(no_save_trans)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "cache_dir"
+                for target in node.targets
+            )
+            and ast.unparse(node.value) == "resolve_cache_dir_safe(audio_cache_dir)"
+        ]
+        if len(cache_nodes) != 1:
+            raise SystemExit(
+                "STOP: expected one recordings-cache resolution; "
+                f"found {len(cache_nodes)}."
+            )
+
+        no_save_lines = text.splitlines(keepends=True)
+        cache_node = cache_nodes[0]
+        cache_line = no_save_lines[cache_node.lineno - 1]
+        cache_indent = cache_line[:len(cache_line) - len(cache_line.lstrip())]
+        if cache_line.strip() != "cache_dir = resolve_cache_dir_safe(audio_cache_dir)":
+            raise SystemExit("STOP: recordings-cache assignment has an unexpected layout.")
+        no_save_lines[cache_node.lineno - 1] = (
+            cache_indent
+            + "cache_dir = None if benchmark_session else resolve_cache_dir_safe(audio_cache_dir)\n"
+        )
+        text = "".join(no_save_lines)
+
+        no_save_tree = ast.parse(text)
+        no_save_trans = next(
+            node for node in no_save_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "trans"
+        )
+
+        def target_names(node):
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                return set()
+            return {
+                child.id
+                for target in targets
+                for child in ast.walk(target)
+                if isinstance(child, ast.Name)
+            }
+
+        timestamp_nodes = [
+            node for node in ast.walk(no_save_trans)
+            if isinstance(node, ast.Assign) and "timestamp" in target_names(node)
+        ]
+        save_name_nodes = [
+            node for node in ast.walk(no_save_trans)
+            if isinstance(node, ast.Assign) and "save_name" in target_names(node)
+        ]
+        saved_path_nodes = [
+            node for node in ast.walk(no_save_trans)
+            if isinstance(node, ast.Assign)
+            and "saved_path" in target_names(node)
+            and ast.unparse(node.value) == "cache_dir / save_name"
+        ]
+
+        parents = {
+            child: parent
+            for parent in ast.walk(no_save_trans)
+            for child in ast.iter_child_nodes(parent)
+        }
+
+        copy_calls = [
+            node for node in ast.walk(no_save_trans)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "shutil"
+            and node.func.attr == "copyfile"
+            and len(node.args) >= 2
+            and ast.unparse(node.args[1]) == "saved_path"
+        ]
+        copy_try_nodes = []
+        for call in copy_calls:
+            ancestor = call
+            while ancestor in parents and not isinstance(ancestor, ast.Try):
+                ancestor = parents[ancestor]
+            if isinstance(ancestor, ast.Try) and ancestor not in copy_try_nodes:
+                copy_try_nodes.append(ancestor)
+
+        saved_progress_nodes = [
+            node for node in ast.walk(no_save_trans)
+            if isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "set_progress"
+            and len(node.value.args) >= 3
+            and isinstance(node.value.args[2], ast.Constant)
+            and node.value.args[2].value == "saved"
+            and any(
+                keyword.arg == "label"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value == "Recording saved"
+                for keyword in node.value.keywords
+            )
+        ]
+
+        groups = (
+            timestamp_nodes,
+            save_name_nodes,
+            saved_path_nodes,
+            copy_try_nodes,
+            saved_progress_nodes,
+        )
+        counts = tuple(len(group) for group in groups)
+        if any(count != 1 for count in counts):
+            raise SystemExit(
+                "STOP: ambiguous recordings-cache save block; "
+                f"timestamp/save-name/save-path/copy-try/progress={counts}."
+            )
+
+        selected = [group[0] for group in groups]
+        common_parents = {id(parents.get(node)) for node in selected}
+        if len(common_parents) != 1 or parents.get(selected[0]) is None:
+            raise SystemExit(
+                "STOP: save-block statements do not share one AST parent container."
+            )
+        parent = parents[selected[0]]
+        containers = [
+            (field_name, value)
+            for field_name, value in ast.iter_fields(parent)
+            if isinstance(value, list) and all(node in value for node in selected)
+        ]
+        if len(containers) != 1:
+            raise SystemExit(
+                "STOP: save-block statements do not share one unambiguous statement list."
+            )
+
+        field_name, statements = containers[0]
+        indices = [statements.index(node) for node in selected]
+        if indices != sorted(indices) or len(set(indices)) != len(indices):
+            raise SystemExit("STOP: save-block statement order is unexpected.")
+        if indices[-1] - indices[0] > 12:
+            raise SystemExit("STOP: save-block statement range is unexpectedly broad.")
+
+        first = selected[0]
+        last = selected[-1]
+        lines = text.splitlines(keepends=True)
+        start_line = first.lineno
+        end_line = last.end_lineno
+        original = lines[start_line - 1:end_line]
+        first_line = lines[start_line - 1]
+        indent = first_line[:len(first_line) - len(first_line.lstrip())]
+        if not first_line.lstrip().startswith("timestamp"):
+            raise SystemExit("STOP: save-block does not begin with timestamp creation.")
+
+        wrapped = [
+            indent + "# RDT Connect benchmark no-save enforcement v1.\n",
+            indent + "if not benchmark_session:\n",
+        ]
+        for line in original:
+            if line.strip():
+                if not line.startswith(indent):
+                    raise SystemExit("STOP: inconsistent source indentation in save block.")
+                wrapped.append(indent + "    " + line[len(indent):])
+            else:
+                wrapped.append(line)
+
+        lines[start_line - 1:end_line] = wrapped
+        text = "".join(lines)
+        ast.parse(text)
+        compile(text, str(source), "exec")
+
+    # Independent post-transform validation. No helpers are scoped inside
+    # the marker guard, so the second patcher pass remains safe and idempotent.
+    verify_tree = ast.parse(text)
+    verify_trans = next(
+        (node for node in verify_tree.body
+         if isinstance(node, ast.FunctionDef) and node.name == "trans"),
+        None,
+    )
+    if verify_trans is None:
+        raise SystemExit("STOP: no-save verification cannot find trans().")
+
+    verify_cache = [
+        node for node in ast.walk(verify_trans)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "cache_dir"
+            for target in node.targets
+        )
+    ]
+    expected_cache = (
+        "None if benchmark_session else resolve_cache_dir_safe(audio_cache_dir)"
+    )
+    if len(verify_cache) != 1 or ast.unparse(verify_cache[0].value) != expected_cache:
+        raise SystemExit("STOP: benchmark can still create the recordings-cache directory.")
+
+    verify_parents = {
+        child: parent
+        for parent in ast.walk(verify_trans)
+        for child in ast.iter_child_nodes(parent)
+    }
+    verify_copies = [
+        node for node in ast.walk(verify_trans)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "shutil"
+        and node.func.attr == "copyfile"
+        and len(node.args) >= 2
+        and ast.unparse(node.args[1]) == "saved_path"
+    ]
+    if len(verify_copies) != 1:
+        raise SystemExit("STOP: expected exactly one ordinary recordings-cache copy.")
+
+    copy_is_guarded = False
+    ancestor = verify_copies[0]
+    while ancestor in verify_parents:
+        ancestor = verify_parents[ancestor]
+        if isinstance(ancestor, ast.If) and ast.unparse(ancestor.test) == "not benchmark_session":
+            copy_is_guarded = True
+            break
+    if not copy_is_guarded:
+        raise SystemExit("STOP: persistent recording copy is not excluded for benchmarks.")
+
+    verify_saved_values = [
+        ast.unparse(value)
+        for node in ast.walk(verify_trans)
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict)
+        for key, value in zip(node.value.keys, node.value.values)
+        if isinstance(key, ast.Constant) and key.value == "saved_recording"
+    ]
+    if verify_saved_values != ["bool(saved_path)"]:
+        raise SystemExit(
+            "STOP: saved_recording must report actual persistence; "
+            f"found {verify_saved_values}."
+        )
+    ast.parse(text)
+    compile(text, str(source), "exec")
     tree = ast.parse(text)
     exchange = next(
         (node for node in tree.body if isinstance(node, ast.FunctionDef)

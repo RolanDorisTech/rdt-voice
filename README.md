@@ -3,9 +3,9 @@
   <h1>Meet RDT Connect</h1>
   <h3>Your desktop companion for RDT Voice and local Whisper</h3>
   <p>Choose a Whisper model, start or stop your local server, and open RDT Voice in your browser—all from one app.</p>
-  <p><strong>Available for macOS and Windows; Linux packages are untested prereleases</strong></p>
+  <p><strong>RDT Connect 1D54 is available for macOS Apple Silicon. Windows and Linux packages remain platform-specific development prereleases.</strong></p>
   <p>
-  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-1d47/RDT_Connect_0.2.0-dev.12.1D47_aarch64.dmg"><img src="https://img.shields.io/badge/RDT%20Connect-macOS-238636?style=for-the-badge&amp;logo=apple&amp;logoColor=white&amp;labelColor=24292f" alt="RDT Connect macOS"></a>
+  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-1d54/RDT_Connect_0.2.0-dev.12.1D54_aarch64.dmg"><img src="https://img.shields.io/badge/RDT%20Connect-macOS-238636?style=for-the-badge&amp;logo=apple&amp;logoColor=white&amp;labelColor=24292f" alt="RDT Connect macOS"></a>
   <a href="#rdt-connect-downloads"><img src="assets/badges/windows.svg" alt="Windows" height="28"></a><a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-2a07/RDT.Connect_0.2.0-dev.11.2A07_arm64-setup.exe"><img src="https://img.shields.io/badge/Windows%20ARM64-0078D4?style=for-the-badge&amp;logo=windows&amp;logoColor=white&amp;labelColor=24292f" alt="Windows ARM64"></a>
   <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-3a03/RDT.Connect_0.2.0-dev.11.3A03_x64-setup.exe"><img src="https://img.shields.io/badge/Windows%20x64-0078D4?style=for-the-badge&amp;logo=windows&amp;logoColor=white&amp;labelColor=24292f" alt="Windows x64"></a>
   <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-4u01/RDT.Connect_0.2.0-dev.11.4U.1_arm64.deb"><img src="https://img.shields.io/badge/Ubuntu%20ARM64-E95420?style=for-the-badge&amp;logo=ubuntu&amp;logoColor=white&amp;labelColor=24292f" alt="Ubuntu ARM64"></a>
@@ -109,11 +109,11 @@ RDT Connect is optional. You can also use RDT Voice directly in a supported brow
 
 ## RDT Connect Downloads
 
-The macOS Dev 12 Build 1D47 package and the listed Dev 11 Windows/Linux packages are development prereleases. Platform-specific qualification is not interchangeable; use the release notes for the applicable build.
+RDT Connect **Build 1D54** is the macOS Apple Silicon development prerelease. It is ad-hoc code signed, not Developer ID signed, and not notarized by Apple. Install manually from the DMG and follow the included macOS installation guide; macOS may require first-launch approval under **System Settings → Privacy & Security → Open Anyway**. The Tauri updater archive has a separate detached signature that passed local verification. The listed Windows and Linux packages remain platform-specific development prereleases; platform qualification is not interchangeable.
 
 | Platform | Download | Version | Build | Size |
 |:---|:---:|:---:|:---:|---:|
-| macOS (Apple Silicon) | [DMG](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-1d47/RDT_Connect_0.2.0-dev.12.1D47_aarch64.dmg) · [Release notes](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-connect-v0.2.0-dev.12-1d47) | `0.2.0-dev.12.1D47` | `1D47` | 227.8 MB |
+| macOS (Apple Silicon) | [DMG](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-1d54/RDT_Connect_0.2.0-dev.12.1D54_aarch64.dmg) · [Release notes](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-connect-v0.2.0-dev.12-1d54) | `0.2.0-dev.12.1D54` | `1D54` | 228.2 MB |
 | Windows&nbsp;ARM64 | [EXE installer](https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-2a07/RDT.Connect_0.2.0-dev.11.2A07_arm64-setup.exe) · [Guide](docs/installation-guides/Windows/RDT_Connect_Windows_Installation_Guide.html) | `0.2.0-dev.11` | `2A07` | 102.0&nbsp;MB |
 | Windows&nbsp;x64 | [EXE installer](https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-3a03/RDT.Connect_0.2.0-dev.11.3A03_x64-setup.exe) · [Guide](docs/installation-guides/Windows/RDT_Connect_Windows_Installation_Guide.html) | `0.2.0-dev.11` | `3A03` | 137.4&nbsp;MB |
 | Linux&nbsp;ARM64 | Not&nbsp;yet&nbsp;published | `0.2.0-dev.11` | `4L001` | 78.39&nbsp;MiB |
@@ -129,9 +129,9 @@ The macOS Dev 12 Build 1D47 package and the listed Dev 11 Windows/Linux packages
 
 <p align="center"><a href="docs/installation-guides/macOS/RDT_Connect_macOS_Installation_Guide.html"><img src="assets/RDT_Connect_Installation_Guide.png" alt="Open the complete RDT Connect macOS installation guide" width="100%"></a></p>
 
-**macOS note:** RDT Connect is ad-hoc-signed and not notarized by Apple, so macOS may show a first-launch security warning. Build 1D47 is for Apple Silicon, not Intel Macs. The macOS updater feed and version-selection fix are included in 1D47 and are designed to support subsequent same-platform builds.
+**macOS note:** Build 1D54 is ad-hoc-signed and not notarized by Apple. On first launch, macOS may block the app. When macOS offers **System Settings → Privacy & Security → Open Anyway** after the first launch attempt, follow the included installation guide; do not disable Gatekeeper globally. The published Tauri updater archive is separately signed and locally verified.
 
-**Known 1D04 updater issue:** the macOS updater feed used by Build 1D04 was broken, so 1D04 may not discover the 1D47 update in-app. If you are still on 1D04, download and install Build 1D47 manually using the DMG above; do not rely on 1D04's in-app updater to find it.
+**Known 1D04 updater issue:** the macOS updater feed used by Build 1D04 was broken, so 1D04 may not discover the 1D54 update in-app. If you are still on 1D04, download and install Build 1D54 manually using the DMG above; do not rely on 1D04's in-app updater to find it.
 
 ### Windows
 

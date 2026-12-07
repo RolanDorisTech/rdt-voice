@@ -1,7 +1,25 @@
 use std::{env, fs, path::PathBuf};
 
+fn is_valid_build_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 20
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'T'
+        && bytes[13] == b':'
+        && bytes[16] == b':'
+        && bytes[19] == b'Z'
+        && bytes[0..4].iter().all(|byte| byte.is_ascii_digit())
+        && bytes[5..7].iter().all(|byte| byte.is_ascii_digit())
+        && bytes[8..10].iter().all(|byte| byte.is_ascii_digit())
+        && bytes[11..13].iter().all(|byte| byte.is_ascii_digit())
+        && bytes[14..16].iter().all(|byte| byte.is_ascii_digit())
+        && bytes[17..19].iter().all(|byte| byte.is_ascii_digit())
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=RDT_BUILD_ID");
+    println!("cargo:rerun-if-env-changed=RDT_BUILD_TIMESTAMP");
 
     let build_id = match env::var("RDT_BUILD_ID") {
         Ok(value) if is_valid_build_id(value.trim()) => value.trim().to_string(),
@@ -13,6 +31,14 @@ fn main() {
         _ => source_build_id(),
     };
     println!("cargo:rustc-env=RDT_BUILD_ID={build_id}");
+    let build_timestamp = match env::var("RDT_BUILD_TIMESTAMP") {
+        Ok(value) if is_valid_build_timestamp(value.trim()) => value.trim().to_string(),
+        Ok(value) if !value.trim().is_empty() && value.trim() != "not-available" => {
+            panic!("Invalid RDT_BUILD_TIMESTAMP: {value:?}");
+        }
+        _ => "not-available".to_string(),
+    };
+    println!("cargo:rustc-env=RDT_BUILD_TIMESTAMP={build_timestamp}");
     tauri_build::build();
 }
 

@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Zbudowano: {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Wygeneruj nowy kod QR, gdy dostęp prywatny będzie gotowy.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Wygeneruj kod QR o krótkim okresie ważności, gdy dostęp prywatny będzie gotowy.",
     "msg.generate_qr.b8192405": "Generuj kod QR",
+    "msg.regenerate_qr.83b7a2ce": "Wygeneruj kod QR ponownie",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Wygeneruj kod QR o krótkim okresie ważności, zeskanuj go telefonem, a następnie zatwierdź żądanie w kroku 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Przygotuj ten model",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Kontynuuj",
     "msg.open_model_storage_folder.1d43": "Otwórz",
     "msg.stop_server_to_change_default_folder.1d43": "Najpierw zatrzymaj serwer, aby zmienić folder domyślny.",
-    "msg.could_not_open_model_storage_folder.1d43": "Nie można otworzyć tego folderu: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Nie można otworzyć tego folderu: {error}",
+    "msg.remote_server_stopped.1d48": "Uruchom serwer lokalny, aby korzystać z dostępu zdalnego.",
+    "msg.remote_server_starting.1d48": "Serwer lokalny się uruchamia. Dostęp zdalny zostanie sprawdzony automatycznie.",
+    "msg.remote_server_stopping.1d48": "Serwer lokalny jest zatrzymywany.",
+    "msg.remote_checking.1d48": "Sprawdzanie prywatnego dostępu zdalnego…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale jest niedostępny. Zainstaluj Tailscale i zaloguj się; RDT Connect wykryje go automatycznie.",
+    "msg.remote_backend_outdated.1d48": "Działający serwer pochodzi ze starszej wersji i nie może zweryfikować prywatnego dostępu. Zatrzymaj i ponownie uruchom serwer lokalny.",
+    "msg.remote_route_absent.1d48": "Automatyczna konfiguracja prywatnego dostępu HTTPS…",
+    "msg.remote_route_mismatch.1d48": "Trasa Tailscale dla tego portu używa innego typu połączenia i została pozostawiona bez zmian. Możesz utworzyć osobną trasę prywatną.",
+    "msg.remote_route_unhealthy.1d48": "Trasa prywatna istnieje, ale jeszcze nie odpowiada. RDT Connect nadal ją sprawdza, nie zmieniając jej.",
+    "msg.remote_ready.1d48": "Prywatny dostęp HTTPS został zweryfikowany i jest gotowy.",
+    "msg.remote_route_absent_manual.1d48": "Prywatny dostęp HTTPS nie jest jeszcze skonfigurowany. Wybierz Skonfiguruj dostęp zdalny.",
+    "msg.remote_busy_operation.1d48": "Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
+    "msg.remote_check_again.1d48": "Sprawdź ponownie",
+    "msg.remote_pairing_link_retired.1d48": "Link do parowania został wycofany, ponieważ prywatny dostęp się zmienił. Wygeneruj nowy kod QR.",
+    "msg.remote_qr_unavailable_label.1d48": "Generowanie kodu QR niedostępne. {reason}",
+    "msg.remote_qr_available_label.1d48": "Generowanie kodu QR jest dostępne."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Użyto\nWygeneruj nowy kod QR poniżej.",
+    "msg.settings_brand_tagline.1d53": "Lokalna AI bez wysiłku · Prywatna transkrypcja na urządzeniu",
+    "msg.settings_downloaded_models_aria.1d53": "Pobrane modele RDT Connect",
+    "msg.settings_delete_models_title.1d53": "Usuwane będą tylko wybrane pobrane modele RDT Connect."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Automatycznie instaluj aktualizacje przy następnym uruchomieniu",
   "msg.install_verified_updates_on_app_restart.1d30": "Po wybraniu ponownego uruchomienia RDT Connect aktualizacja zostanie pobrana i zweryfikowana. Aplikacja nigdy nie uruchamia się ponownie samoczynnie."

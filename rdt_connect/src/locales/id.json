@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Dibuat pada {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Buat kode QR baru setelah akses privat siap.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Buat kode QR yang berlaku singkat setelah akses privat siap.",
     "msg.generate_qr.b8192405": "Buat QR",
+    "msg.regenerate_qr.83b7a2ce": "Buat Ulang QR",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Buat QR yang berlaku singkat, pindai dengan ponsel, lalu setujui permintaan pada langkah 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Siapkan model ini",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Lanjutkan",
     "msg.open_model_storage_folder.1d43": "Buka",
     "msg.stop_server_to_change_default_folder.1d43": "Hentikan server terlebih dahulu untuk mengubah folder default.",
-    "msg.could_not_open_model_storage_folder.1d43": "Folder ini tidak dapat dibuka: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Folder ini tidak dapat dibuka: {error}",
+    "msg.remote_server_stopped.1d48": "Mulai server lokal untuk menggunakan akses jarak jauh.",
+    "msg.remote_server_starting.1d48": "Server lokal sedang dimulai. Akses jarak jauh akan diperiksa otomatis.",
+    "msg.remote_server_stopping.1d48": "Server lokal sedang dihentikan.",
+    "msg.remote_checking.1d48": "Memeriksa akses jarak jauh pribadi…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale tidak tersedia. Instal Tailscale dan masuk; RDT Connect akan mendeteksinya otomatis.",
+    "msg.remote_backend_outdated.1d48": "Server yang berjalan berasal dari build lama dan tidak dapat memverifikasi akses pribadi. Hentikan lalu mulai ulang server lokal.",
+    "msg.remote_route_absent.1d48": "Menyiapkan akses HTTPS pribadi secara otomatis…",
+    "msg.remote_route_mismatch.1d48": "Rute Tailscale untuk port ini memakai jenis koneksi berbeda dan dibiarkan tidak berubah. Anda dapat membuat rute pribadi terpisah.",
+    "msg.remote_route_unhealthy.1d48": "Rute pribadi ada tetapi belum merespons. RDT Connect terus memeriksa tanpa mengubahnya.",
+    "msg.remote_ready.1d48": "Akses HTTPS pribadi telah diverifikasi dan siap.",
+    "msg.remote_route_absent_manual.1d48": "Akses HTTPS pribadi belum disiapkan. Pilih Siapkan akses jarak jauh.",
+    "msg.remote_busy_operation.1d48": "Tunggu hingga operasi saat ini selesai, lalu coba lagi.",
+    "msg.remote_check_again.1d48": "Periksa lagi",
+    "msg.remote_pairing_link_retired.1d48": "Tautan pemasangan dicabut karena akses pribadi berubah. Buat kode QR baru.",
+    "msg.remote_qr_unavailable_label.1d48": "Pembuatan QR tidak tersedia. {reason}",
+    "msg.remote_qr_available_label.1d48": "Pembuatan QR tersedia."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Sudah digunakan\nBuat kode QR baru di bawah.",
+    "msg.settings_brand_tagline.1d53": "AI lokal jadi mudah · Transkripsi privat langsung di perangkat",
+    "msg.settings_downloaded_models_aria.1d53": "Model RDT Connect yang telah diunduh",
+    "msg.settings_delete_models_title.1d53": "Hanya model RDT Connect yang telah diunduh dan Anda pilih yang akan dihapus."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Instal pembaruan otomatis saat memulai ulang berikutnya",
   "msg.install_verified_updates_on_app_restart.1d30": "Saat Anda memilih memulai ulang RDT Connect, pembaruan yang tersedia diunduh dan diverifikasi sebelum aplikasi dibuka kembali. Aplikasi tidak pernah memulai ulang sendiri."

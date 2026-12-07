@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "建置時間：{timestamp}（UTC）",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "私人存取就緒後，請產生新的 QR 碼。",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "私人存取就緒後，請產生短效 QR 碼。",
     "msg.generate_qr.b8192405": "產生 QR 碼",
+    "msg.regenerate_qr.83b7a2ce": "重新產生 QR 碼",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "產生短效 QR 碼，用手機掃描，然後在步驟 2 核准要求。",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "準備使用此模型",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "繼續",
     "msg.open_model_storage_folder.1d43": "開啟",
     "msg.stop_server_to_change_default_folder.1d43": "請先停止伺服器，再變更預設資料夾。",
-    "msg.could_not_open_model_storage_folder.1d43": "無法開啟此資料夾：{error}"
+    "msg.could_not_open_model_storage_folder.1d43": "無法開啟此資料夾：{error}",
+    "msg.remote_server_stopped.1d48": "請先啟動本機伺服器以使用遠端存取。",
+    "msg.remote_server_starting.1d48": "本機伺服器正在啟動，將自動檢查遠端存取。",
+    "msg.remote_server_stopping.1d48": "本機伺服器正在停止。",
+    "msg.remote_checking.1d48": "正在檢查私人遠端存取…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale 無法使用。請安裝 Tailscale 並登入，RDT Connect 會自動偵測。",
+    "msg.remote_backend_outdated.1d48": "執行中的伺服器版本較舊，無法驗證私人存取。請停止並重新啟動本機伺服器。",
+    "msg.remote_route_absent.1d48": "正在自動設定私人 HTTPS 存取…",
+    "msg.remote_route_mismatch.1d48": "此連接埠的 Tailscale 路由使用不同的連線類型，已保持不變。您可以建立獨立的私人路由。",
+    "msg.remote_route_unhealthy.1d48": "私人路由已存在但尚未回應。RDT Connect 會持續檢查，不會變更它。",
+    "msg.remote_ready.1d48": "私人 HTTPS 存取已驗證並可使用。",
+    "msg.remote_route_absent_manual.1d48": "尚未設定私人 HTTPS 存取。請選擇「設定遠端存取」。",
+    "msg.remote_busy_operation.1d48": "請等待目前操作完成後再試一次。",
+    "msg.remote_check_again.1d48": "重新檢查",
+    "msg.remote_pairing_link_retired.1d48": "由於私人存取已變更，配對連結已失效。請重新產生 QR 碼。",
+    "msg.remote_qr_unavailable_label.1d48": "無法產生 QR 碼。{reason}",
+    "msg.remote_qr_available_label.1d48": "可以產生 QR 碼。"
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "已使用\n請在下方產生新的 QR code。",
+    "msg.settings_brand_tagline.1d53": "輕鬆使用本機 AI · 在裝置上進行私密轉錄",
+    "msg.settings_downloaded_models_aria.1d53": "已下載的 RDT Connect 模型",
+    "msg.settings_delete_models_title.1d53": "僅刪除你選取的已下載 RDT Connect 模型。"
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "下次重新啟動時自動安裝更新",
   "msg.install_verified_updates_on_app_restart.1d30": "當您選擇重新啟動 RDT Connect 時，應用程式會先下載並驗證可用更新，再重新開啟。應用程式絕不會自行重新啟動。"

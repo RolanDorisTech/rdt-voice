@@ -19,11 +19,11 @@ const ortUrl =
   'const ORT_WASM_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0-dev.20250409-89f8206ba4/dist/";';
 
 const expectedWorkerVersion =
-  "2026-12-04-v42-r98-safari-dynamic-import";
+  "2026-12-05-v51-r99-main-thread-ready-gate-mic-capture";
 
 const expectedWorkerUrl = "worker.js?v=" + expectedWorkerVersion;
 
-const expectedBuildIdentity = "dev12-alpha-r98-safari-dynamic-import-20261204";
+const expectedBuildIdentity = /dev13-alpha-r99-[A-Za-z0-9._-]+/;
 const firefoxWarning = "EasyWhisper runs much slower in Firefox. For faster transcription, try Chrome, Edge, Safari, Brave, or Opera.";
 
 function occurrences(value, pattern) {
@@ -66,15 +66,15 @@ console.log("PASS: awaited dynamic import; static import prohibited");
 console.log("PASS: existing ONNX configuration, WASM threading and caches");
 console.log(`PASS: worker diagnostic identity ${workerVersion[1]}`);
 console.log(`PASS: three worker constructors use ${expectedWorkerUrl}`);
-assert.ok(html.includes(expectedBuildIdentity),
-  "R98 HTML build identity must remain present.");
+assert.match(html, expectedBuildIdentity,
+  "Dev13 / R99 HTML build identity must remain present.");
 
-assert.ok(html.includes('const RDT_BUILD = "Build r98";'),
-  "HTML build label must remain Build r98.");
+assert.match(html, /const RDT_BUILD = "Build [rR]99";/,
+  "HTML build label must remain Build R99.");
 
 assert.ok(html.includes(firefoxWarning),
   "The existing Firefox-only warning must continue to recommend Safari.");
 
-console.log("PASS: R98 HTML build identity");
+console.log("PASS: Dev13 / R99 HTML build identity");
 console.log("PASS: Firefox-only warning unchanged; Safari remains recommended");
 console.log("PASS: Safari worker import/cache regression contract");

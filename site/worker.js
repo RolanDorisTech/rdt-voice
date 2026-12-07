@@ -60,10 +60,13 @@ env.useBrowserCache = true;
 
 env.useWasmCache = true;
 
-try { env.backends.onnx.logLevel = "verbose"; env.backends.onnx.debug = true; env.backends.onnx.logSeverityLevel = 0; } catch {}
-
-// Debug logging is off unless the page sets self.RDT_DEBUG (kept out of the public console).
+// Debug logging is opt-in; keep normal model startup out of verbose ORT logging.
 const RDT_DEBUG = !!self.RDT_DEBUG;
+if (RDT_DEBUG) {
+  try { env.backends.onnx.logLevel = "verbose"; env.backends.onnx.debug = true; env.backends.onnx.logSeverityLevel = 0; } catch {}
+} else {
+  try { env.backends.onnx.debug = false; env.backends.onnx.logSeverityLevel = 2; } catch {}
+}
 
 
 // Browser Cache Storage coordination. Multiple tabs can share this origin's
@@ -142,17 +145,59 @@ try {
       return rdtWithCacheEntryLock(key, "match", async () => {
         const cache = await caches.open(RDT_CACHE_NAME);
         const r = await cache.match(key);
-        if (!r || r.headers.get("content-length") || !r.ok) return r;
+        if (!r || !r.ok) return r;
+        const contentLength = r.headers
+          ? r.headers.get("content-length") : null;
+        const contentEncoding = String(
+          r.headers && r.headers.get("content-encoding") || ""
+        ).trim();
+        const knownSize = contentLength &&
+          /^\d+$/.test(String(contentLength).trim())
+            ? Number(contentLength) : NaN;
+        const verifiedSize =
+          r.headers && r.headers.get("x-rdt-verified-body-length") === "1";
+        const reliableSize = Number.isSafeInteger(knownSize) &&
+          knownSize > 0 &&
+          (verifiedSize || !contentEncoding || /^identity$/i.test(contentEncoding));
+        // Verified-size entries stay streaming. Only legacy entries without
+        // trustworthy size metadata use the original compatibility fallback.
+        if (reliableSize) return r;
         const blob = await r.blob();
         const headers = new Headers(r.headers);
         headers.set("content-length", String(blob.size));
-        return new Response(blob, { status: r.status, statusText: r.statusText, headers });
+        return new Response(blob, {
+          status: r.status,
+          statusText: r.statusText,
+          headers
+        });
       });
     },
     async put(key, response) {
       return rdtWithCacheEntryLock(key, "put", async () => {
         const cache = await caches.open(RDT_CACHE_NAME);
-        await cache.put(key, response);
+        const networkSize = rdtPeekCompletedNetworkResponseSize(key);
+        let cacheResponse = response;
+        if (networkSize !== null && response && response.body &&
+            !response.bodyUsed && !response.body.locked) {
+          const headers = new Headers(response.headers);
+          const encoding = String(headers.get("content-encoding") || "").trim();
+          // Fetch exposes decoded body bytes. Remove a non-identity encoding
+          // declaration before persisting the measured decoded body length.
+          if (encoding && !/^identity$/i.test(encoding)) {
+            headers.delete("content-encoding");
+          }
+          headers.set("content-length", String(networkSize));
+          headers.set("x-rdt-verified-body-length", "1");
+          cacheResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers
+          });
+        }
+        await cache.put(key, cacheResponse);
+        if (networkSize !== null && cacheResponse !== response) {
+          rdtTakeCompletedNetworkResponseSize(key);
+        }
       });
     }
   };
@@ -163,6 +208,263 @@ try {
 // This preserves existing Cache Storage entries and offline-first behavior.
 const RDT_HF_PROXY_ORIGIN = "https://rdt-voice-hf-proxy.rolandoristech.workers.dev";
 const RDT_NATIVE_FETCH = globalThis.fetch.bind(globalThis);
+
+// Completed live-response sizes are retained only until their matching Cache.put.
+// The map is bounded; the durable value is the content-length header on that entry.
+const rdtCompletedNetworkResponseSizes = new Map();
+
+function rdtCacheMetadataKey(key) {
+  try {
+    if (typeof Request !== "undefined" && key instanceof Request) return key.url;
+    return String(key || "");
+  } catch {
+    return "";
+  }
+}
+
+function rdtRememberCompletedNetworkResponseSize(key, byteCount) {
+  const cacheKey = rdtCacheMetadataKey(key);
+  const size = Number(byteCount);
+  if (!cacheKey || cacheKey.length > 4096 ||
+      !Number.isSafeInteger(size) || size <= 0) return;
+  if (rdtCompletedNetworkResponseSizes.has(cacheKey)) {
+    rdtCompletedNetworkResponseSizes.delete(cacheKey);
+  }
+  rdtCompletedNetworkResponseSizes.set(cacheKey, size);
+  while (rdtCompletedNetworkResponseSizes.size > 64) {
+    const oldest = rdtCompletedNetworkResponseSizes.keys().next().value;
+    rdtCompletedNetworkResponseSizes.delete(oldest);
+  }
+}
+
+function rdtPeekCompletedNetworkResponseSize(key) {
+  const cacheKey = rdtCacheMetadataKey(key);
+  if (!cacheKey || !rdtCompletedNetworkResponseSizes.has(cacheKey)) return null;
+  const size = rdtCompletedNetworkResponseSizes.get(cacheKey);
+  return Number.isSafeInteger(size) && size > 0 ? size : null;
+}
+
+function rdtTakeCompletedNetworkResponseSize(key) {
+  const cacheKey = rdtCacheMetadataKey(key);
+  if (!cacheKey) return null;
+  const size = rdtPeekCompletedNetworkResponseSize(key);
+  rdtCompletedNetworkResponseSizes.delete(cacheKey);
+  return size;
+}
+
+const rdtFetchTransportByResponse = new WeakMap();
+const RDT_FETCH_HEADERS_TIMEOUT_MS = 20000;
+const RDT_MODEL_STREAM_IDLE_TIMEOUT_MS = 35000;
+
+function rdtCreateModelStreamInterruptedError(message, cause) {
+  const error = new Error(String(message || "Model response stream was interrupted."));
+  error.name = "RDTModelStreamInterruptedError";
+  error.code = "RDT_MODEL_STREAM_INTERRUPTED";
+  if (cause) {
+    try { error.cause = cause; } catch {}
+  }
+  return error;
+}
+
+function rdtReleaseFetchTransport(response, abort = false) {
+  if (!response) return;
+  const transport = rdtFetchTransportByResponse.get(response);
+  if (!transport) return;
+  rdtFetchTransportByResponse.delete(response);
+  if (abort) {
+    try { transport.controller.abort(); } catch {}
+    try {
+      if (response.body) {
+        const pending = response.body.cancel();
+        if (pending && typeof pending.catch === "function") pending.catch(() => {});
+      }
+    } catch {}
+  }
+  try { transport.cleanup(); } catch {}
+}
+/* RDT_FETCH_RETRY_START */
+// Bounded GET recovery: retry rejected requests, transient HTTP responses,
+// and requests that never receive response headers. User cancellation and a
+// superseding model load are never retried.
+let rdtLoadGeneration = 0;
+
+function rdtTransientFetchRetryDelay(response) {
+  const baseDelay=1000;
+  let serverDelay=null;
+  try{
+    const value=String(response && response.headers &&
+      response.headers.get("retry-after") || "").trim();
+    if(/^\d+(?:\.\d+)?$/.test(value)) serverDelay=Number(value)*1000;
+    else if(value){
+      const retryAt=Date.parse(value);
+      if(Number.isFinite(retryAt)) serverDelay=Math.max(0,retryAt-Date.now());
+    }
+  }catch(e){}
+  return serverDelay===null ? baseDelay : Math.min(30000,Math.max(baseDelay,serverDelay));
+}
+
+async function rdtNativeFetchWithRetry(request, retryDelayMs, networkMetadata) {
+  if (request.method !== "GET") return RDT_NATIVE_FETCH(request);
+
+  const generation = rdtLoadGeneration;
+  const sourceSignal = request.signal || null;
+  let tracking = null;
+  if (networkMetadata &&
+      typeof networkMetadata.cacheKey === "string" &&
+      typeof networkMetadata.file === "string" &&
+      /^onnx\/[A-Za-z0-9_.\/-]+$/i.test(networkMetadata.file)) {
+    try {
+      const cacheUrl = new URL(networkMetadata.cacheKey);
+      if (cacheUrl.origin === "https://huggingface.co") {
+        tracking = {
+          cacheKey: cacheUrl.href,
+          file: networkMetadata.file,
+          fetchAttempts: []
+        };
+      }
+    } catch {}
+  }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (generation !== rdtLoadGeneration || (sourceSignal && sourceSignal.aborted)) {
+      const cancelled = new Error("Model download was cancelled or superseded.");
+      cancelled.name = "AbortError";
+      throw cancelled;
+    }
+
+    const controller = new AbortController();
+    let sourceAborted = false;
+    let headerTimedOut = false;
+    let headerTimer = null;
+    let attemptDelayMs = null;
+
+    const onSourceAbort = () => {
+      sourceAborted = true;
+      try { controller.abort(); } catch {}
+    };
+
+    if (sourceSignal) {
+      if (sourceSignal.aborted) onSourceAbort();
+      else sourceSignal.addEventListener("abort", onSourceAbort, { once: true });
+    }
+
+    const cleanup = () => {
+      if (headerTimer !== null) {
+        clearTimeout(headerTimer);
+        headerTimer = null;
+      }
+      try {
+        if (sourceSignal) sourceSignal.removeEventListener("abort", onSourceAbort);
+      } catch {}
+    };
+
+    headerTimer = setTimeout(() => {
+      headerTimedOut = true;
+      try { controller.abort(); } catch {}
+    }, RDT_FETCH_HEADERS_TIMEOUT_MS);
+
+    const requestAttemptStartedAt = Date.now();
+    try {
+      const attemptRequest = new Request(request, { signal: controller.signal });
+      const response = await RDT_NATIVE_FETCH(attemptRequest);
+
+      if (headerTimer !== null) {
+        clearTimeout(headerTimer);
+        headerTimer = null;
+      }
+
+      if (headerTimedOut) {
+        try { if (response.body) void response.body.cancel(); } catch {}
+        cleanup();
+        if (attempt === 1) {
+          throw rdtCreateModelStreamInterruptedError(
+            "The model request timed out before response headers arrived."
+          );
+        }
+      } else if (
+        generation !== rdtLoadGeneration ||
+        sourceAborted ||
+        (sourceSignal && sourceSignal.aborted)
+      ) {
+        try { if (response.body) void response.body.cancel(); } catch {}
+        cleanup();
+        const cancelled = new Error("Model download was cancelled or superseded.");
+        cancelled.name = "AbortError";
+        throw cancelled;
+      } else {
+        const transient = [408,425,429,500,502,503,504,520,521,522,523,524].includes(response.status);
+
+        if (transient && attempt === 0) {
+          attemptDelayMs=rdtTransientFetchRetryDelay(response);
+          if (tracking) tracking.fetchAttempts.push({
+            attempt:attempt+1, httpStatus:response.status,
+            retryScheduled:true,
+            retryAfterPresent:!!(response.headers && response.headers.get('retry-after')),
+            retryDelayMs:Number(attemptDelayMs)||0,
+            elapsedMs:Math.max(0,Date.now()-requestAttemptStartedAt)
+          });
+          try { if (response.body) void response.body.cancel(); } catch {}
+          cleanup();
+        } else {
+          if (tracking) tracking.fetchAttempts.push({
+            attempt:attempt+1, httpStatus:response.status,
+            retryScheduled:false,
+            retryAfterPresent:!!(response.headers && response.headers.get('retry-after')),
+            retryDelayMs:0,
+            elapsedMs:Math.max(0,Date.now()-requestAttemptStartedAt)
+          });
+          rdtFetchTransportByResponse.set(response, {
+            controller,
+            cleanup,
+            networkMetadata: tracking,
+            isSourceAborted: () => sourceAborted ||
+              !!(sourceSignal && sourceSignal.aborted)
+          });
+          return response;
+        }
+      }
+    } catch (error) {
+      const timedOut = headerTimedOut;
+      cleanup();
+
+      if (generation !== rdtLoadGeneration) {
+        const cancelled = new Error("Model download was cancelled or superseded.");
+        cancelled.name = "AbortError";
+        throw cancelled;
+      }
+
+      if (
+        sourceAborted ||
+        (sourceSignal && sourceSignal.aborted) ||
+        (error && error.name === "AbortError" && !timedOut)
+      ) {
+        throw error;
+      }
+
+      if (attempt === 1) {
+        if (timedOut) {
+          throw rdtCreateModelStreamInterruptedError(
+            "The model request timed out twice before response headers arrived.",
+            error
+          );
+        }
+        throw error;
+      }
+    }
+
+    if (attempt === 1) break;
+    const defaultDelay=retryDelayMs===undefined ? 1500 : Math.max(0,Number(retryDelayMs)||0);
+    await new Promise(resolve => setTimeout(
+      resolve, attemptDelayMs===null ? defaultDelay : attemptDelayMs
+    ));
+  }
+
+  throw rdtCreateModelStreamInterruptedError(
+    "The model request could not receive response headers."
+  );
+}
+/* RDT_FETCH_RETRY_END */
+
 const RDT_ALLOWED_HF_PATH = /^\/(onnx-community\/whisper-(?:tiny|base|small|large-v3-turbo))\/resolve\/([0-9a-f]{40})\/([A-Za-z0-9_.\/-]+)$/i;
 
 function rdtHfProxyUrl(requestUrl) {
@@ -176,6 +478,16 @@ function rdtHfProxyUrl(requestUrl) {
   return RDT_HF_PROXY_ORIGIN + "/hf" + u.pathname + u.search;
 }
 
+function rdtHfNetworkTrackingForUrl(requestUrl) {
+  let u;
+  try { u = new URL(requestUrl); } catch { return null; }
+  if (u.origin !== "https://huggingface.co") return null;
+  const m = u.pathname.match(RDT_ALLOWED_HF_PATH);
+  if (!m || !/^onnx\//i.test(m[3])) return null;
+  const pathParts = m[3].split("/");
+  if (pathParts.some(part => !part || part === "." || part === "..")) return null;
+  return { cacheKey: u.href, file: m[3] };
+}
 
 async function rdtResponseLooksLikeHtml(response) {
   if (!response) return false;
@@ -202,6 +514,201 @@ function rdtIsBenchmarkBlockedModelUrl(value) {
      (parsed.origin === RDT_HF_PROXY_ORIGIN && /^\/hf\/.+\/resolve\//i.test(parsed.pathname))));
 }
 
+/* RDT_STREAM_WRAP_START */
+function rdtWrapModelResponseStream(response) {
+  if (!response) return response;
+
+  const transport = rdtFetchTransportByResponse.get(response) || null;
+  const networkMetadata = transport && transport.networkMetadata &&
+    rdtActiveOperation && rdtActiveOperation.type === "load"
+      ? transport.networkMetadata : null;
+  const networkLoadId = networkMetadata
+    ? String(rdtActiveOperation.id || "") : "";
+  if (networkMetadata && networkLoadId) {
+    rdtRecordOperationFileEvidence({
+      file:networkMetadata.file, phase:"response-headers", source:"network",
+      cacheState:"download", httpStatus:Number(response.status)||0,
+      fetchAttempts:networkMetadata.fetchAttempts || []
+    });
+  }
+  const rawContentLength = response.headers
+    ? response.headers.get("content-length") : null;
+  const contentEncoding = response.headers
+    ? String(response.headers.get("content-encoding") || "").trim() : "";
+  const networkTotal = rawContentLength &&
+    /^\d+$/.test(String(rawContentLength).trim()) &&
+    Number(rawContentLength) > 0 &&
+    (!contentEncoding || /^identity$/i.test(contentEncoding))
+      ? Number(rawContentLength) : null;
+  let networkLoaded = 0;
+  let networkStartedAt = 0;
+  let networkLastReportedAt = 0;
+
+  const emitNetworkProgress = (force = false, complete = false) => {
+    if (!networkMetadata || !networkLoadId || networkLoaded <= 0) return;
+    const now = Date.now();
+    if (!force && networkLastReportedAt &&
+        now - networkLastReportedAt < 250) return;
+    networkLastReportedAt = now;
+    const message = {
+      id: networkLoadId,
+      type: "progress",
+      phase: "network-stream-progress",
+      source: "network",
+      file: networkMetadata.file,
+      loaded: networkLoaded,
+      total: networkTotal,
+      elapsedMs: Math.max(0, now - networkStartedAt),
+      complete: !!complete,
+      httpStatus: Number(response.status) || 0,
+      fetchAttempts: networkMetadata.fetchAttempts || []
+    };
+    if (networkTotal !== null) {
+      message.progress = Math.min(100, networkLoaded / networkTotal * 100);
+    }
+    try { reply(message); } catch {}
+  };
+
+  if (response.status !== 200 || !response.body) {
+    if (transport) {
+      rdtFetchTransportByResponse.delete(response);
+      try { transport.cleanup(); } catch {}
+    }
+    return response;
+  }
+
+  let reader;
+  try {
+    reader = response.body.getReader();
+  } catch {
+    if (transport) {
+      rdtFetchTransportByResponse.delete(response);
+      try { transport.cleanup(); } catch {}
+    }
+    return response;
+  }
+
+  let cancelled = false;
+  let released = false;
+  let wrappedResponse = null;
+
+  const cleanup = () => {
+    if (wrappedResponse) rdtFetchTransportByResponse.delete(wrappedResponse);
+    if (transport) {
+      try { transport.cleanup(); } catch {}
+    }
+  };
+
+  const release = () => {
+    if (released) return;
+    released = true;
+    try { reader.releaseLock(); } catch {}
+    cleanup();
+  };
+
+  const wrappedBody = new ReadableStream({
+    async pull(streamController) {
+      if (cancelled) return;
+
+      let idleTimer = null;
+      let idleError = null;
+
+      try {
+        const result = await Promise.race([
+          reader.read(),
+          new Promise((_, reject) => {
+            idleTimer = setTimeout(() => {
+              idleError = rdtCreateModelStreamInterruptedError(
+                "The model response stopped delivering bytes."
+              );
+              try {
+                if (transport) transport.controller.abort();
+              } catch {}
+              reject(idleError);
+            }, RDT_MODEL_STREAM_IDLE_TIMEOUT_MS);
+          })
+        ]);
+
+        if (idleTimer !== null) clearTimeout(idleTimer);
+        if (cancelled) return;
+
+        if (result.done) {
+          if (networkMetadata && networkLoaded > 0) {
+            rdtRememberCompletedNetworkResponseSize(
+              networkMetadata.cacheKey, networkLoaded
+            );
+            emitNetworkProgress(true, true);
+          }
+          streamController.close();
+          release();
+          return;
+        }
+
+        if (networkMetadata && result.value) {
+          const chunkBytes = Number(result.value.byteLength) || 0;
+          if (chunkBytes > 0) {
+            if (!networkStartedAt) networkStartedAt = Date.now();
+            networkLoaded += chunkBytes;
+            emitNetworkProgress(false, false);
+          }
+        }
+
+        streamController.enqueue(result.value);
+      } catch (cause) {
+        if (idleTimer !== null) clearTimeout(idleTimer);
+        if (cancelled) return;
+
+        const sourceCancelled = !!(
+          transport && transport.isSourceAborted()
+        );
+        const error = sourceCancelled
+          ? cause
+          : (idleError || rdtCreateModelStreamInterruptedError(
+              "The model response body was interrupted.", cause
+            ));
+
+        try {
+          if (transport && !sourceCancelled) transport.controller.abort();
+        } catch {}
+        try {
+          const pendingCancel = reader.cancel(error);
+          if (pendingCancel && typeof pendingCancel.catch === "function") {
+            pendingCancel.catch(() => {});
+          }
+        } catch {}
+
+        try { streamController.error(error); }
+        finally { release(); }
+      }
+    },
+
+    async cancel(reason) {
+      cancelled = true;
+      try {
+        if (transport && !transport.isSourceAborted()) {
+          transport.controller.abort();
+        }
+      } catch {}
+      try { await reader.cancel(reason); }
+      finally { release(); }
+    }
+  });
+
+  wrappedResponse = new Response(wrappedBody, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: new Headers(response.headers)
+  });
+
+  if (transport) {
+    rdtFetchTransportByResponse.delete(response);
+    rdtFetchTransportByResponse.set(wrappedResponse, transport);
+  }
+
+  return wrappedResponse;
+}
+/* RDT_STREAM_WRAP_END */
+
 async function rdtHfAwareFetch(input, init) {
   let req;
   try {
@@ -212,25 +719,47 @@ async function rdtHfAwareFetch(input, init) {
     }
     return RDT_NATIVE_FETCH(input, init);
   }
+
   if (rdtBenchmarkCacheOnlyActive && rdtIsBenchmarkBlockedModelUrl(req.url)) {
     throw new Error("RDT_EASYWHISPER_BENCHMARK_CACHE_ONLY_BLOCKED: missing model asset was not fetched; model cache is unchanged.");
   }
+
+  const networkTracking = rdtHfNetworkTrackingForUrl(req.url);
   const proxyUrl = rdtHfProxyUrl(req.url);
   if (!proxyUrl) {
-    return RDT_NATIVE_FETCH(req);
+    if (!networkTracking) return RDT_NATIVE_FETCH(req);
+    const directRaw = await rdtNativeFetchWithRetry(
+      req, undefined, networkTracking
+    );
+    return rdtWrapModelResponseStream(directRaw);
   }
-  // Rebuild the request at the relay URL while preserving Range/conditional headers.
-  // The Transformers.js cache still uses the original Hugging Face URL outside fetch.
+
+  // Cache keys remain the original pinned Hugging Face URLs. Only the
+  // network request is routed through the fixed-origin relay.
   const proxiedRequest = new Request(proxyUrl, req);
-  const __resp = await RDT_NATIVE_FETCH(proxiedRequest);
+  const __respRaw = await rdtNativeFetchWithRetry(
+    proxiedRequest, undefined, networkTracking
+  );
+  const __resp = rdtWrapModelResponseStream(__respRaw);
   const __rdtMetadataPath = new URL(req.url).pathname;
+
   if (__resp && __resp.ok && /\.json$/i.test(__rdtMetadataPath) &&
       await rdtResponseLooksLikeHtml(__resp)) {
     let __rdtDirectReason = "no usable response";
+    let __rdtDirect = null;
+
     try {
-      const __rdtDirect = await RDT_NATIVE_FETCH(req.clone());
+      const __rdtDirectRaw = await rdtNativeFetchWithRetry(
+        req.clone(), undefined, networkTracking
+      );
+      __rdtDirect = rdtWrapModelResponseStream(__rdtDirectRaw);
+
       if (__rdtDirect && __rdtDirect.ok &&
-          !(await rdtResponseLooksLikeHtml(__rdtDirect))) return __rdtDirect;
+          !(await rdtResponseLooksLikeHtml(__rdtDirect))) {
+        rdtReleaseFetchTransport(__resp, true);
+        return __rdtDirect;
+      }
+
       __rdtDirectReason = __rdtDirect
         ? (__rdtDirect.ok
           ? "direct URL also returned HTML"
@@ -241,6 +770,10 @@ async function rdtHfAwareFetch(input, init) {
         __rdtDirectError && __rdtDirectError.message || __rdtDirectError
       ).slice(0, 180);
     }
+
+    if (__rdtDirect) rdtReleaseFetchTransport(__rdtDirect, true);
+    rdtReleaseFetchTransport(__resp, true);
+
     throw new Error("Model relay returned HTML instead of JSON for " +
       __rdtMetadataPath + " (HTTP " + __resp.status +
       "). Direct Hugging Face metadata retry failed: " + __rdtDirectReason +
@@ -250,8 +783,10 @@ async function rdtHfAwareFetch(input, init) {
   if (__resp.status === 403) {
     let detail = "";
     try { detail = (await __resp.clone().text()).slice(0, 180).trim(); } catch {}
+    rdtReleaseFetchTransport(__resp, true);
     throw new Error("Model relay returned HTTP 403 (forbidden). The deployed relay may not allow this site's origin or the requested pinned model file." + (detail ? " Details: " + detail : ""));
   }
+
   if (__resp.status === 404) {
     let missingFile = "";
     try {
@@ -259,11 +794,12 @@ async function rdtHfAwareFetch(input, init) {
       const m = u.pathname.match(/\/resolve\/[0-9a-f]{40}\/(.+)$/i);
       missingFile = m ? m[1] : u.pathname;
     } catch {}
+    rdtReleaseFetchTransport(__resp, true);
     throw new Error("Model relay returned HTTP 404 (model file not found" + (missingFile ? ": " + missingFile : "") + "). Check the pinned model revision and relay configuration.");
   }
+
   return __resp;
 }
-
 // Transformers.js 3.7.x primarily uses the worker-global fetch. Set env.fetch too
 // for builds that consult the environment override; both paths share one wrapper.
 self.fetch = rdtHfAwareFetch;
@@ -430,7 +966,7 @@ async function rdtPrepareRuntimeForDevice(device, forceLegacyNoSimd = false, rea
   }
 }
 
-const WORKER_VERSION = "2026-12-04-v42-r98-safari-dynamic-import";
+const WORKER_VERSION = "2026-12-05-v51-r99-main-thread-ready-gate-mic-capture";
 
 console.info("[RDT worker] version", WORKER_VERSION);
 
@@ -501,10 +1037,46 @@ try {
   };
 } catch {}
 
+function rdtFinishOperationStage(operation, endedAtMs, nextStage) {
+  if (!operation || !operation.stage) return;
+  const startedAtMs = Number(operation.stageStartedAtMs || Date.parse(operation.stageAt) || endedAtMs);
+  const durationMs = Math.max(0, Number(endedAtMs) - startedAtMs);
+  if (!Array.isArray(operation.stageTimings)) operation.stageTimings = [];
+  if (durationMs > 0 && Number.isFinite(durationMs)) {
+    operation.stageTimings.push({
+      stage: String(operation.stage).slice(0, 100),
+      durationMs,
+      stageContext: operation.stageContext ? {
+        ...operation.stageContext,
+        adapter: operation.stageContext.adapter ? { ...operation.stageContext.adapter } : null
+      } : null,
+      stageOutcome: String(operation.stage) === "session-initializing"
+        ? (String(nextStage || "") === "session-created" ? "succeeded" : "incomplete")
+        : null,
+      startedAt: operation.stageAt || null,
+      endedAt: new Date(endedAtMs).toISOString()
+    });
+    if (operation.stageTimings.length > 64) operation.stageTimings.shift();
+  }
+  operation.stageStartedAtMs = Number(endedAtMs);
+}
+
+function rdtAdvanceOperationStage(operation, stage, atMs) {
+  if (!operation) return;
+  const nextStage = String(stage || "unknown");
+  const now = Number.isFinite(Number(atMs)) ? Number(atMs) : Date.now();
+  if (String(operation.stage || "") !== nextStage) {
+    rdtFinishOperationStage(operation, now, nextStage);
+    operation.stage = nextStage;
+    operation.stageAt = new Date(now).toISOString();
+    operation.stageStartedAtMs = now;
+  }
+  operation.lastProgressAt = now;
+}
+
 function rdtSetOperationStage(stage, details) {
   if (!rdtActiveOperation) return;
-  rdtActiveOperation.stage = String(stage || "unknown");
-  rdtActiveOperation.stageAt = new Date().toISOString();
+  rdtAdvanceOperationStage(rdtActiveOperation, stage, Date.now());
   if (details && typeof details === "object") {
     // Only allow explicitly supplied scalar operational metadata.
     for (const [key, value] of Object.entries(details)) {
@@ -513,6 +1085,97 @@ function rdtSetOperationStage(stage, details) {
       }
     }
   }
+  rdtActiveOperation.stageContext = rdtBuildOperationStageContext(rdtActiveOperation);
+}
+
+function rdtBuildOperationStageContext(operation) {
+  const details = operation && operation.details && typeof operation.details === "object"
+    ? operation.details : {};
+  const effectiveDevice = String(details.effectiveDevice || "");
+  const usesWebGPU = effectiveDevice === "webgpu";
+  const adapter = usesWebGPU && rdtWebGPUAdapterInfo ? rdtWebGPUAdapterInfo : {};
+  return {
+    requestedDevice: String(details.requestedDevice || ""),
+    effectiveDevice,
+    variant: details.variant === null || details.variant === undefined
+      ? "none" : String(details.variant),
+    runtimeKind: String(details.runtimeKind || ""),
+    wasmExecutionProfile: String(details.wasmExecutionProfile || ""),
+    wasmSessionOptionsProfile: String(details.wasmSessionOptionsProfile || ""),
+    webgpuPowerPreference: usesWebGPU
+      ? String(details.webgpuPowerPreference || rdtWebGPUSelectedPowerPreference || "")
+      : "not-applicable",
+    adapter: usesWebGPU ? {
+      vendor: String(adapter.vendor || ""),
+      device: String(adapter.device || ""),
+      architecture: String(adapter.architecture || ""),
+      isFallbackAdapter: typeof adapter.isFallbackAdapter === "boolean"
+        ? adapter.isFallbackAdapter : null,
+      shaderF16: typeof adapter.shaderF16 === "boolean" ? adapter.shaderF16 : null
+    } : {
+      vendor: "not-applicable",
+      device: "not-applicable",
+      architecture: "not-applicable",
+      isFallbackAdapter: "not-applicable",
+      shaderF16: "not-applicable"
+    }
+  };
+}
+
+
+function rdtSafeOperationModelFile(value) {
+  const candidate = typeof value === "string"
+    ? value : value && (value.path || value.file || value.name);
+  const raw = String(candidate || "")
+    .split(String.fromCharCode(92)).join("/");
+  return new RegExp("^onnx/[A-Za-z0-9._/-]{1,180}$").test(raw)
+    ? raw : null;
+}
+
+function rdtRecordOperationFileEvidence(record) {
+  const operation = rdtActiveOperation;
+  if (!operation || !record || typeof record !== "object") return;
+  const file = rdtSafeOperationModelFile(record.file);
+  if (!file) return;
+  if (!Array.isArray(operation.fileEvidence)) operation.fileEvidence = [];
+  let item = operation.fileEvidence.find(entry => entry.file === file);
+  if (!item) {
+    item = { file, events: 0 };
+    operation.fileEvidence.push(item);
+  }
+  item.events = Math.min(100000, (Number(item.events) || 0) + 1);
+  item.updatedAt = new Date().toISOString();
+  for (const key of ["phase", "source", "cacheState", "outcome"]) {
+    if (typeof record[key] === "string") item[key] = record[key].slice(0, 80);
+  }
+  for (const key of ["loadedBytes", "totalBytes", "elapsedMs", "httpStatus",
+                     "requestAttempt", "retryDelayMs"]) {
+    const value = Number(record[key]);
+    if (Number.isFinite(value) && value >= 0) item[key] = Math.round(value);
+  }
+  if (record.source === "network") {
+    const bytes = Number(record.loadedBytes);
+    if (Number.isFinite(bytes) && bytes >= 0) {
+      item.networkBytes = Math.max(Number(item.networkBytes) || 0, Math.round(bytes));
+    }
+    if (record.complete === true) {
+      item.networkComplete = true;
+      item.outcome = "downloaded";
+    }
+  }
+  if (typeof record.complete === "boolean") item.complete = record.complete;
+  if (Array.isArray(record.fetchAttempts)) {
+    item.fetchAttempts = record.fetchAttempts.slice(-2).map(attempt => ({
+      attempt: Number(attempt.attempt) || 0,
+      httpStatus: Number(attempt.httpStatus) || null,
+      retryScheduled: attempt.retryScheduled === true,
+      retryAfterPresent: attempt.retryAfterPresent === true,
+      retryDelayMs: Number(attempt.retryDelayMs) || 0,
+      elapsedMs: Number(attempt.elapsedMs) || 0,
+      errorName: String(attempt.errorName || "").slice(0, 100)
+    }));
+  }
+  if (operation.fileEvidence.length > 48) operation.fileEvidence.shift();
 }
 
 function rdtBeginOperation(id, type, payload) {
@@ -527,6 +1190,10 @@ function rdtBeginOperation(id, type, payload) {
     startedAt: new Date(now).toISOString(),
     startedAtMs: now,
     stageAt: new Date(now).toISOString(),
+    stageStartedAtMs: now,
+    lastProgressAt: now,
+    stageTimings: [],
+    fileEvidence: [],
     details: {}
   };
   if (type === "load") {
@@ -536,8 +1203,19 @@ function rdtBeginOperation(id, type, payload) {
       variant: safePayload.variant || null,
       revision: safePayload.revision || null,
       expectedFileCount: Array.isArray(safePayload.expected) ? safePayload.expected.length : null,
-      cacheOnly: safePayload.cacheOnly === true
+      cacheOnly: safePayload.cacheOnly === true,
+      loadAttemptId: Number(safePayload.__rdtLoadAttemptId) || null,
+      historyAttemptId: String(safePayload.__rdtHistoryAttemptId || '').slice(0, 80),
+      workerGeneration: Number(safePayload.__rdtWorkerGeneration) || 0,
+      workerRequestId: String(id || '').slice(0, 100)
     });
+    const expected = Array.isArray(safePayload.expected)
+      ? safePayload.expected.slice(0, 48) : [];
+    for (const entry of expected) {
+      rdtRecordOperationFileEvidence({
+        file:entry, phase:"expected", cacheState:"expected"
+      });
+    }
   } else if (type === "run") {
     const audio = safePayload.audio;
     rdtSetOperationStage("run-request-received", {
@@ -552,14 +1230,29 @@ function rdtBeginOperation(id, type, payload) {
 function rdtCompleteOperation(id, status) {
   if (!rdtActiveOperation || rdtActiveOperation.id !== String(id || "")) return;
   const now = Date.now();
+  rdtFinishOperationStage(rdtActiveOperation, now);
   rdtActiveOperation.status = String(status || "complete");
   rdtActiveOperation.completedAt = new Date(now).toISOString();
   rdtActiveOperation.elapsedMs = Math.max(0, now - Number(rdtActiveOperation.startedAtMs || now));
   delete rdtActiveOperation.startedAtMs;
-  rdtLastOperation = { ...rdtActiveOperation, details: { ...(rdtActiveOperation.details || {}) } };
+  delete rdtActiveOperation.stageStartedAtMs;
+  rdtLastOperation = {
+    ...rdtActiveOperation,
+    stageTimings: (rdtActiveOperation.stageTimings || []).map(item => ({ ...item })),
+    details: { ...(rdtActiveOperation.details || {}) }
+  };
   try {
     const d = rdtLastOperation.details || {};
-    rdtOperationHistory.push({ type: rdtLastOperation.type, status: rdtLastOperation.status, at: rdtLastOperation.completedAt, elapsedMs: rdtLastOperation.elapsedMs, model: d.loadedModelId || d.modelId || null, device: d.effectiveDevice || null, audioSec: d.audioDurationSeconds || d.durationSeconds || null, threads: (typeof self !== "undefined" && self.crossOriginIsolated) ? (navigator.hardwareConcurrency || null) : 1 });
+    rdtOperationHistory.push({
+      ...rdtLastOperation,
+      stageTimings: (rdtLastOperation.stageTimings || []).map(item => ({ ...item })),
+      details: { ...(rdtLastOperation.details || {}) },
+      fileEvidence: (rdtLastOperation.fileEvidence || []).map(item => ({
+        ...item,
+        fetchAttempts: Array.isArray(item.fetchAttempts)
+          ? item.fetchAttempts.map(attempt => ({ ...attempt })) : []
+      }))
+    });
     if (rdtOperationHistory.length > 10) rdtOperationHistory.shift();
   } catch (_) {}
   rdtActiveOperation = null;
@@ -605,10 +1298,25 @@ function rdtSafeErrorDetails(err, depth = 0) {
   return out;
 }
 
+
+function rdtCloneOperationForDiagnostics(operation) {
+  if (!operation) return null;
+  return {
+    ...operation,
+    details: { ...(operation.details || {}) },
+    stageTimings: (operation.stageTimings || []).map(item => ({ ...item })),
+    fileEvidence: (operation.fileEvidence || []).map(item => ({
+      ...item,
+      fetchAttempts: Array.isArray(item.fetchAttempts)
+        ? item.fetchAttempts.map(attempt => ({ ...attempt })) : []
+    }))
+  };
+}
+
 function rdtDiagnosticSnapshot(includeFailure = true) {
   const nav = typeof navigator !== "undefined" ? navigator : null;
-  const active = rdtActiveOperation ? { ...rdtActiveOperation, details: { ...(rdtActiveOperation.details || {}) } } : null;
-  const last = rdtLastOperation ? { ...rdtLastOperation, details: { ...(rdtLastOperation.details || {}) } } : null;
+  const active = rdtCloneOperationForDiagnostics(rdtActiveOperation);
+  const last = rdtCloneOperationForDiagnostics(rdtLastOperation);
   return {
     schema: "rdt-easywhisper-worker-diagnostic-v1",
     capturedAt: new Date().toISOString(),
@@ -677,7 +1385,7 @@ function rdtDiagnosticSnapshot(includeFailure = true) {
     operation: active || last,
     activeOperation: active,
     lastOperation: last,
-    operationHistory: rdtOperationHistory.slice(),
+    operationHistory: rdtOperationHistory.map(rdtCloneOperationForDiagnostics).slice(),
     lastProgress: rdtLastProgress ? { ...rdtLastProgress } : null,
     lastFailure: includeFailure && rdtLastFailure ? rdtLastFailure : null
   };
@@ -832,7 +1540,7 @@ function modelRevisionKey(modelId, revision) { return String(modelId || "") + "@
 
 function rdtIsRemoteFetchFailure(err) {
   const s = String(err && err.message || err || "");
-  return /failed to fetch|networkerror|network request failed|fetch failed|load failed|cors policy|access-control-allow-origin|net::err_|model relay returned HTTP (?:403|404)|HTTP 40[0-9]/i.test(s);
+  return /failed to fetch|networkerror|network request failed|fetch failed|load failed|cors policy|access-control-allow-origin|net::err_|model relay returned HTTP (?:403|404)|HTTP 40[0-9]|HTTP 5[0-9]{2}/i.test(s);
 }
 function rdtIsMemoryPressureFailure(err) {
   const s = String(err && err.message || err || "");
@@ -973,8 +1681,12 @@ async function rdtDisposeActivePipelineForRetry() {
 
 async function buildPipeline(id, modelId, revision, device, variant, wasmExecutionProfile = "standard", runtimeOverride = null) {
 
+    rdtSetOperationStage("runtime-preparing", { modelId, effectiveDevice: device, variant: variant || null });
+  reply({ id, type: "progress", phase: "runtime-preparing", effectiveDevice: device,
+    note: "Preparing the inference runtime for the selected model." });
   await rdtPrepareRuntimeForDevice(device, runtimeOverride === "legacy-non-simd", runtimeOverride === "legacy-non-simd" ? "legacy-arm32-inference-compatibility-retry" : null, modelId);
   const legacyRuntime = rdtIsLegacyNonSimdRuntime();
+  rdtSetOperationStage("runtime-prepared", { effectiveDevice: device, runtimeKind: rdtActiveRuntimeKind });
   const opts = {
 
     session_options: sessionOptionsForDevice(device, wasmExecutionProfile),
@@ -1027,11 +1739,33 @@ async function buildPipeline(id, modelId, revision, device, variant, wasmExecuti
   // This closes the missing-file/concurrent-download gap without re-reading or
   // re-downloading already-present files on every load. Modern GPU paths bypass it.
   if (legacyRuntime && device === "wasm") {
+    rdtSetOperationStage("prefetch-model-files", { effectiveDevice: device, expectedFileCount: rdtActiveExpectedModelFiles.length });
+    reply({ id, type: "progress", phase: "model-file-prefetch-started", effectiveDevice: device,
+      note: "Checking and preparing the selected model files for this runtime." });
     await rdtEnsureLegacyWasmArtifactsCached(id, modelId, revision, variant, rdtActiveExpectedModelFiles);
     reply({ id, type: "progress", phase: "model-file-prefetch-complete", progress: 100,
       note: "Selected ONNX files were checked. Initializing the inference session; the model is not ready until this step succeeds." });
   }
+  const sessionWasmExecutionProfile = device === "wasm"
+    ? (legacyRuntime ? "legacy-non-simd" : String(wasmExecutionProfile || "standard"))
+    : "not-wasm";
+  const sessionWasmOptionsProfile = device === "wasm"
+    ? String(wasmExecutionProfile || "standard")
+    : "not-applicable";
+  rdtSetOperationStage("session-initializing", {
+    modelId, revision,
+    requestedDevice: lastLoad && lastLoad.requestedDevice || device,
+    effectiveDevice: device,
+    variant: variant === undefined ? null : variant,
+    runtimeKind: rdtActiveRuntimeKind,
+    wasmExecutionProfile: sessionWasmExecutionProfile,
+    wasmSessionOptionsProfile: sessionWasmOptionsProfile,
+    webgpuPowerPreference: device === "webgpu" ? rdtWebGPUSelectedPowerPreference : null
+  });
+  reply({ id, type: "progress", phase: "session-initializing", effectiveDevice: device,
+    note: "Initializing the inference session. This step can take longer on slower devices." });
   transcriber = await rdtActivePipelineFactory("automatic-speech-recognition", modelId, opts);
+  rdtSetOperationStage("session-created", { modelId, revision, effectiveDevice: device, runtimeKind: rdtActiveRuntimeKind });
   currentDevice = device;
   rdtCurrentWasmExecutionProfile = device === "wasm" ? (legacyRuntime ? "legacy-non-simd" : (wasmExecutionProfile === "legacy-android-basic" ? "legacy-android-basic" : "standard")) : "not-wasm";
   currentModelId = modelId;
@@ -1074,20 +1808,38 @@ function reply(msg) {
     if (Number.isFinite(Number(msg.batchTotal))) safe.batchTotal = Number(msg.batchTotal);
     rdtLastProgress = safe;
     if (rdtActiveOperation && rdtActiveOperation.id === String(msg.id || "")) {
-      rdtActiveOperation.stage = safe.phase;
-      rdtActiveOperation.stageAt = safe.at;
+      rdtAdvanceOperationStage(rdtActiveOperation, safe.phase, Date.parse(safe.at) || Date.now());
+      rdtRecordOperationFileEvidence({
+        file:msg.file, phase:safe.phase, source:msg.source,
+        loadedBytes:msg.source === "network" ? msg.loaded : undefined,
+        totalBytes:msg.total, elapsedMs:msg.elapsedMs,
+        complete:msg.complete, httpStatus:msg.httpStatus,
+        fetchAttempts:msg.fetchAttempts
+      });
     }
   }
   self.postMessage(msg);
 }
 
 let __opQueue = Promise.resolve();
+let __cacheStatusQueue = Promise.resolve();
+let __cacheStatusBusy = false;
 
 function enqueue(fn){
 
   const next = __opQueue.then(fn, fn);
 
   __opQueue = next.catch(()=>{});
+
+  return next;
+
+}
+
+function enqueueCacheStatus(fn){
+
+  const next = __cacheStatusQueue.then(fn, fn);
+
+  __cacheStatusQueue = next.catch(()=>{});
 
   return next;
 
@@ -1104,6 +1856,7 @@ self.onmessage = (ev) => {
   }
   const run = async () => {
 
+    if (type === "load") rdtLoadGeneration += 1;
     if (type === "load" || type === "run") rdtBeginOperation(id, type, payload || {});
     try {
 
@@ -1111,42 +1864,87 @@ self.onmessage = (ev) => {
 
       else if (type === "run")     await handleRun(id, payload || {});
 
-      else if (type === "cache-status") {
+            else if (type === "cache-status") {
         const p = payload || {};
+        const reportCacheProgress = (detail) => {
+          const d = detail && typeof detail === "object" ? detail : {};
+          reply({
+            id,
+            type: "progress",
+            phase: "cache-status-inspect",
+            stage: String(d.stage || "cache-inspection-progress").slice(0, 80),
+            file: typeof d.file === "string" ? d.file.slice(0, 180) : null,
+            checked: Number.isFinite(Number(d.checked)) ? Number(d.checked) : null,
+            total: Number.isFinite(Number(d.total)) ? Number(d.total) : null,
+            note: typeof d.note === "string" ? d.note.slice(0, 180) : null
+          });
+        };
+
+        reportCacheProgress({ stage: "cache-status-started" });
         try {
           const modelId = String(p.modelId || "");
           const revision = String(p.revision || "");
-          if (!modelId || !/^[0-9a-f]{40}$/i.test(revision)) throw new Error("pinned-model-revision-required");
+          if (!modelId || !/^[0-9a-f]{40}$/i.test(revision)) {
+            throw new Error("pinned-model-revision-required");
+          }
+
           const requestedDevice = p.device || "wasm";
           let device = requestedDevice;
           let variant = p.variant || null;
           let adapterAvailable = null;
           let adapterProbeReason = null;
+
           if (p.probeAdapter === true && requestedDevice === "webgpu") {
+            reportCacheProgress({ stage: "adapter-probe-started" });
             adapterAvailable = await rdtHasUsableWebGPUAdapter();
             adapterProbeReason = webGPUAdapterProbeReason || null;
+            reportCacheProgress({ stage: "adapter-probe-complete" });
             if (!adapterAvailable) {
               device = "wasm";
               variant = null;
             }
           }
+
           const files = expectedFilesForVariant(modelId, device, variant, p.expected);
           let inspection;
+
           if (p.readOnly === true) {
             if (!self.caches || typeof caches.has !== "function") {
+              reportCacheProgress({ stage: "cache-existence-check-unavailable" });
               inspection = { state: "unavailable", checked: 0, missing: [] };
-            } else if (!(await caches.has("transformers-cache"))) {
-              inspection = { state: "miss", checked: 0, missing: Array.isArray(files) ? files.map(file => file && file.path).filter(Boolean) : [] };
             } else {
-              inspection = await inspectModelCache(modelId, revision, files);
+              const cacheExists = await caches.has("transformers-cache");
+              reportCacheProgress({
+                stage: "cache-existence-check-complete",
+                note: cacheExists ? "Cache exists" : "Cache does not exist"
+              });
+              if (!cacheExists) {
+                inspection = {
+                  state: "miss",
+                  checked: 0,
+                  missing: Array.isArray(files)
+                    ? files.map(file => file && file.path).filter(Boolean)
+                    : []
+                };
+              } else {
+                inspection = await inspectModelCache(modelId, revision, files, reportCacheProgress);
+              }
             }
           } else {
-            inspection = await inspectModelCache(modelId, revision, files);
+            inspection = await inspectModelCache(modelId, revision, files, reportCacheProgress);
           }
+
           const manifestFiles = Array.isArray(files) ? files.filter(f => f && f.path) : [];
           const metadataListed = manifestFiles.some(f => !String(f.path).startsWith("onnx/"));
           const expectedFileCount = manifestFiles.length + (metadataListed ? 0 : REQUIRED_META.length);
           const missing = Array.isArray(inspection.missing) ? inspection.missing : [];
+
+          reportCacheProgress({
+            stage: "cache-status-complete",
+            checked: inspection.checked,
+            total: expectedFileCount
+          });
+
           reply({ id, type: "cache-status", cacheStatus: {
             modelId, revision, requestedDevice, device, variant,
             adapterAvailable, adapterProbeReason,
@@ -1160,14 +1958,20 @@ self.onmessage = (ev) => {
             readOnly: true
           }});
         } catch (error) {
+          reportCacheProgress({
+            stage: "cache-status-error",
+            note: String(error && error.message || error).slice(0, 160)
+          });
           reply({ id, type: "cache-status", cacheStatus: {
-            modelId: String(p.modelId || "").slice(0, 120), state: "unknown", fullyCached: false,
-            checkedAt: new Date().toISOString(), readOnly: true,
+            modelId: String(p.modelId || "").slice(0, 120),
+            state: "unknown",
+            fullyCached: false,
+            checkedAt: new Date().toISOString(),
+            readOnly: true,
             error: String(error && error.message || error).slice(0, 180)
           }});
         }
       }
-
       else if (type === "dispose") {
 
         transcriber = null;
@@ -1192,7 +1996,9 @@ self.onmessage = (ev) => {
       const errorMessage = /^\d+$/.test(rawMessage.trim())
         ? "The inference runtime returned an opaque numeric error (" + rawMessage + "). Open Developer Options → EasyWhisper Diagnostics and copy report " + diagnostic.diagnosticId + "."
         : rawMessage;
-      reply({ id, type: "error", error: errorMessage, diagnostic });
+      const errorCode = err && err.code === "RDT_MODEL_STREAM_INTERRUPTED"
+        ? "RDT_MODEL_STREAM_INTERRUPTED" : null;
+      reply({ id, type: "error", error: errorMessage, diagnostic, errorCode });
       return;
 
     }
@@ -1200,6 +2006,29 @@ self.onmessage = (ev) => {
     if (type === "load" || type === "run") rdtCompleteOperation(id, "succeeded");
   };
 
+  if (type === "cache-status") {
+    if (__cacheStatusBusy) {
+      const p = payload || {};
+      reply({ id, type: "cache-status", cacheStatus: {
+        modelId: String(p.modelId || "").slice(0, 120),
+        state: "unknown",
+        fullyCached: false,
+        checkedAt: new Date().toISOString(),
+        readOnly: true,
+        error: "cache-status-already-running"
+      }});
+      return;
+    }
+    __cacheStatusBusy = true;
+    enqueueCacheStatus(async () => {
+      try {
+        await run();
+      } finally {
+        __cacheStatusBusy = false;
+      }
+    });
+    return;
+  }
   enqueue(run);
 
 };
@@ -1210,20 +2039,20 @@ function cacheUrlFor(modelId, revision, path) {
 
 }
 
-async function cacheHasPath(cache, modelId, revision, path) {
-
+async function cacheHasPath(cache, modelId, revision, path, onProgress, getSharedKeys) {
+  const emit = (detail) => {
+    if (typeof onProgress === "function") onProgress(detail);
+  };
   const exactUrl = cacheUrlFor(modelId, revision, path);
-
-  let resp = await cache.match(exactUrl);
-
+  const resp = await cache.match(exactUrl);
+  emit({ stage: "cache-match-complete", file: path, found: !!resp });
   if (resp) return true;
 
   const needle = "/resolve/" + revision + "/" + path;
-
-  const keys = await cache.keys();
-
-  return keys.some(req => req.url.indexOf(needle) !== -1);
-
+  const keys = await (typeof getSharedKeys === "function" ? getSharedKeys() : cache.keys());
+  const present = keys.some(req => req.url.indexOf(needle) !== -1);
+  emit({ stage: "cache-keys-complete", file: path, keyCount: keys.length, found: present });
+  return present;
 }
 
 // --- OFFLINE-FIRST CHECK ---
@@ -1236,90 +2065,99 @@ async function cacheHasPath(cache, modelId, revision, path) {
 
 const REQUIRED_META = ["config.json", "tokenizer.json", "tokenizer_config.json", "preprocessor_config.json"];
 
-async function inspectModelCache(modelId, revision, expected) {
+async function inspectModelCache(modelId, revision, expected, onProgress) {
+  const emit = (detail) => {
+    if (typeof onProgress === "function") onProgress(detail);
+  };
 
   try {
+    if (!self.caches) {
+      emit({ stage: "cache-storage-unavailable" });
+      return { state: "unavailable", checked: 0, missing: [] };
+    }
 
-    if (!self.caches) return { state: "unavailable", checked: 0, missing: [] };
-
+    emit({ stage: "cache-open-started" });
     const cache = await caches.open("transformers-cache");
+    emit({ stage: "cache-open-complete" });
+    let sharedCacheKeysPromise=null;
+    const getSharedCacheKeys=()=>{
+      if(!sharedCacheKeysPromise) sharedCacheKeysPromise=cache.keys();
+      return sharedCacheKeysPromise;
+    };
 
     if (Array.isArray(expected) && expected.length) {
-
       const files = expected.filter(f => f && f.path);
-
       if (!files.length) return { state: "unknown", checked: 0, missing: [] };
 
       let checked = 0;
-
+      let completed = 0;
       const missing = [];
+      const hasMetaInExpected = files.some(f => !String(f.path).startsWith("onnx/"));
+      const total = files.length + (hasMetaInExpected ? 0 : REQUIRED_META.length);
 
       for (const f of files) {
-
-        if (await cacheHasPath(cache, modelId, revision, f.path)) checked++;
-
+        const present = await cacheHasPath(cache, modelId, revision, f.path, emit, getSharedCacheKeys);
+        if (present) checked++;
         else missing.push(f.path);
-
+        completed++;
+        emit({
+          stage: "cache-file-complete",
+          file: f.path,
+          checked: completed,
+          total,
+          present
+        });
       }
 
-      // Even if manifest only listed ONNX files, we must also ensure critical metadata
-
-      // is cached to truly be offline. If manifest omitted them, we check them here
-
-      // and downgrade full -> partial with explicit missing list.
-
-      const hasMetaInExpected = files.some(f => !String(f.path).startsWith("onnx/"));
-
+      // Required metadata remains part of the offline-completeness decision.
       if (!hasMetaInExpected) {
-
         for (const meta of REQUIRED_META) {
-
-          if (!(await cacheHasPath(cache, modelId, revision, meta))) {
-
-            missing.push(meta + " (required but not listed in manifest)");
-
-          }
-
+          const present = await cacheHasPath(cache, modelId, revision, meta, emit, getSharedCacheKeys);
+          if (!present) missing.push(meta + " (required but not listed in manifest)");
+          completed++;
+          emit({
+            stage: "cache-file-complete",
+            file: meta,
+            checked: completed,
+            total,
+            present
+          });
         }
-
       }
 
       return {
-
         state: missing.length === 0 ? "full" : (checked > 0 ? "partial" : "miss"),
-
         checked,
-
         missing
-
       };
-
     }
 
+    emit({ stage: "cache-keys-started" });
     const keys = await cache.keys();
-
     const base = "/" + modelId + "/resolve/" + revision + "/";
-
     const metadataHit = keys.some(r => r.url.includes(base + "config.json"));
-
     const tokenizerHit = keys.some(r => r.url.includes(base + "tokenizer.json"));
+    emit({
+      stage: "cache-keys-complete",
+      keyCount: keys.length,
+      checked: 2,
+      total: 2
+    });
+    emit({ stage: "cache-file-complete", file: "config.json", checked: 1, total: 2, present: metadataHit });
+    emit({ stage: "cache-file-complete", file: "tokenizer.json", checked: 2, total: 2, present: tokenizerHit });
 
     return {
-
       state: metadataHit && tokenizerHit ? "metadata" : "miss",
-
       checked: Number(metadataHit) + Number(tokenizerHit),
-
       missing: []
-
     };
-
-  } catch {
-
+  } catch (error) {
+    emit({
+      stage: "cache-inspection-error",
+      note: String(error && error.message || error).slice(0, 160)
+    });
     return { state: "unavailable", checked: 0, missing: [] };
-
   }
-
 }
 
 function dtypeSuffix(name) {
@@ -1449,6 +2287,23 @@ async function handleLoad(id, payload) {
     fullyCached: cached,
     online
   };
+   if (rdtActiveOperation && rdtActiveOperation.type === "load" &&
+      Array.isArray(cache.missing)) {
+    const missingFiles = new Set(
+      cache.missing.map(rdtSafeOperationModelFile).filter(Boolean)
+    );
+    for (const entry of rdtActiveOperation.fileEvidence || []) {
+      if (entry.cacheState === "expected") {
+        entry.cacheState = missingFiles.has(entry.file) ? "missing" : "cached";
+        entry.phase = "model-cache-inspected";
+      }
+    }
+    for (const file of missingFiles) {
+      rdtRecordOperationFileEvidence({
+        file, phase:"model-cache-inspected", cacheState:"missing"
+      });
+    }
+  }
   rdtSetOperationStage("model-cache-inspected", { cacheState: rdtModelCacheSummary.state, fullyCached: cached, missingFileCount: rdtModelCacheSummary.missingFileCount, online });
 
   if (cache.state === "full") {
@@ -1946,21 +2801,35 @@ async function rdtPrefetchMissingOnnxArtifact(id, modelId, revision, file, deepH
         if (!response || !response.ok || response.status !== 200) {
           throw new Error("unexpected-model-file-http-status:" + (response ? response.status : "no-response"));
         }
-        const countPromise = rdtCountCachedResponseBytes(response.clone(), expectedBytes, loaded => {
-          reply({
-            id, type: "progress", phase: "model-file-prefetch-progress",
-            file: file.path, loaded, total: expectedBytes,
-            progress: expectedBytes > 0 ? Math.min(100, loaded / expectedBytes * 100) : null,
-            note: "Downloading and validating the missing ONNX file before session creation."
-          });
-        });
+        // The shared response-stream wrapper reports live network bytes.
+        // This independent reader remains solely for the exact size check.
+        const countPromise = rdtCountCachedResponseBytes(
+          response.clone(), expectedBytes
+        );
         const shouldHash = !!(file.sha256 && typeof crypto !== "undefined" && crypto.subtle &&
           (expectedBytes <= 12 * 1024 * 1024 || deepHashLarge));
         const hashPromise = shouldHash ? rdtSha256ResponseHex(response.clone()) : Promise.resolve(null);
         // Cache.put and byte counting run concurrently to avoid accumulating the
         // whole 30.7 MB decoder in a second memory buffer. Readers are blocked by
         // the same lock until the complete size/hash checks have finished.
-        putPromise = cache.put(exactUrl, response.clone());
+        const cacheClone = response.clone();
+        const cacheHeaders = new Headers(cacheClone.headers);
+        // The entry remains hidden behind this exact-key lock until the
+        // streamed byte count is checked against this pinned manifest size.
+        const responseEncoding = String(
+          cacheHeaders.get("content-encoding") || ""
+        ).trim();
+        if (responseEncoding && !/^identity$/i.test(responseEncoding)) {
+          cacheHeaders.delete("content-encoding");
+        }
+        cacheHeaders.set("content-length", String(expectedBytes));
+        cacheHeaders.set("x-rdt-verified-body-length", "1");
+        const cacheResponse = new Response(cacheClone.body, {
+          status: cacheClone.status,
+          statusText: cacheClone.statusText,
+          headers: cacheHeaders
+        });
+        putPromise = cache.put(exactUrl, cacheResponse);
         const [actualBytes, hashHex] = await Promise.all([countPromise, hashPromise, putPromise]).then(([actual, hash]) => [actual, hash]);
         row.actualBytes = actualBytes;
         row.sizeMatches = actualBytes === expectedBytes;
@@ -3429,3 +4298,6 @@ async function handleRun(id, payload) {
   });
 
 }
+
+// Signal readiness only after this complete ES module has evaluated.
+self.postMessage({type:"worker-ready",workerVersion:WORKER_VERSION});

@@ -382,13 +382,13 @@ class ModelCacheValidationTests(unittest.TestCase):
 
     def test_rust_cache_requires_locked_commit_digest_marker(self):
         source = RUST_RS.read_text(encoding="utf-8")
-        expected_include = 'include_str!("../../backend/rdt_model_lock.json")'
+        expected_include = 'include_str!("../../../backend/rdt_model_lock.json")'
         self.assertTrue(
             expected_include in source,
-            "Rust must embed the Connect-local backend/rdt_model_lock.json",
+            "Rust must embed the repository canonical backend/rdt_model_lock.json",
         )
-        resolved_lock = (RUST_RS.parent / "../../backend/rdt_model_lock.json").resolve()
-        expected_lock = (RUST_RS.parents[2] / "backend" / "rdt_model_lock.json").resolve()
+        resolved_lock = (RUST_RS.parent / "../../../backend/rdt_model_lock.json").resolve()
+        expected_lock = (RUST_RS.parents[3] / "backend" / "rdt_model_lock.json").resolve()
         self.assertEqual(resolved_lock, expected_lock)
         self.assertTrue(resolved_lock.is_file(), "Rust model-lock include target is missing")
         self.assertIn('snapshot.file_name().and_then(|name| name.to_str()) != Some(revision.as_str())', source)
@@ -471,7 +471,7 @@ class ModelCacheValidationTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn(
-            'RDT_VOICE_BACKEND_SOURCE:-$HOME/dev/rdt-voice/backend/server.py',
+            'backend/apple/server.py',
             script,
         )
         self.assertIn("patch_desktop_backend.py", script)
@@ -657,11 +657,12 @@ class ModelCacheValidationTests(unittest.TestCase):
             / "scripts" / "prepare-macos-bundle-preserve.sh"
         ).read_text(encoding="utf-8")
         self.assertIn("RDT_VOICE_WEB_SOURCE:-$HOME/dev/rdt-voice/alpha_testing", script)
-        self.assertIn("RDT_VOICE_BACKEND_SOURCE:-$HOME/dev/rdt-voice/backend/server.py", script)
+        self.assertIn("backend/apple/server.py", script)
         self.assertIn('find "$VOICE_WEB_SOURCE" -maxdepth 1', script)
         self.assertIn('cp -R "$VOICE_WEB_SOURCE/locales"', script)
         self.assertIn('patch_desktop_backend.py" "$CONNECT_BACKEND_SOURCE"', script)
-        self.assertNotIn('"$REPO_ROOT/backend/apple/server.py"', script)
+        self.assertIn('EXPECTED_CONNECT_BACKEND_SOURCE="$REPO_ROOT/backend/apple/server.py"', script)
+        self.assertIn('CONNECT_BACKEND_SOURCE="$EXPECTED_CONNECT_BACKEND_SOURCE"', script)
         self.assertIn("RUN_ID=", script)
         self.assertIn("live resources are deliberately not promoted", script.lower())
 
@@ -671,11 +672,11 @@ class ModelCacheValidationTests(unittest.TestCase):
         self.assertIn('if [[ ! -s "$RESOURCES/rdt_voice_web_manifest.json" ]]; then', script)
         self.assertIn('if [[ ! -d "$RESOURCES/rdt_voice_web/assets" ]]; then', script)
         self.assertIn('cp -p "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"', script)
-        self.assertIn("verify-alpha-r82-staging.py", script)
+        self.assertIn("verify-alpha-staging.py", script)
         self.assertIn('"$RESOURCES/rdt_voice_web/assets"', script)
         self.assertIn('"$NEXT_RESOURCES/rdt_voice_web_manifest.json"', script)
         self.assertLess(script.index("cp -p \"$RESOURCES/rdt_voice_web_manifest.json\""), script.index("prepare-offline-runtime.py"))
-        self.assertLess(script.rindex("\nRDT_RUNTIME_FINAL_CHECK\n"), script.index("verify-alpha-r82-staging.py"))
+        self.assertLess(script.rindex("\nRDT_RUNTIME_FINAL_CHECK\n"), script.index("verify-alpha-staging.py"))
 
 
 

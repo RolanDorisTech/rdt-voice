@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Được tạo lúc {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Tạo mã QR mới sau khi quyền truy cập riêng tư sẵn sàng.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Tạo mã QR có hiệu lực ngắn sau khi quyền truy cập riêng tư sẵn sàng.",
     "msg.generate_qr.b8192405": "Tạo mã QR",
+    "msg.regenerate_qr.83b7a2ce": "Tạo lại mã QR",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Tạo mã QR có hiệu lực ngắn, quét bằng điện thoại rồi phê duyệt yêu cầu ở bước 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Chuẩn bị mô hình này",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Tiếp tục",
     "msg.open_model_storage_folder.1d43": "Mở",
     "msg.stop_server_to_change_default_folder.1d43": "Hãy dừng máy chủ trước khi thay đổi thư mục mặc định.",
-    "msg.could_not_open_model_storage_folder.1d43": "Không thể mở thư mục này: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Không thể mở thư mục này: {error}",
+    "msg.remote_server_stopped.1d48": "Hãy khởi động máy chủ cục bộ để dùng truy cập từ xa.",
+    "msg.remote_server_starting.1d48": "Máy chủ cục bộ đang khởi động. Truy cập từ xa sẽ được kiểm tra tự động.",
+    "msg.remote_server_stopping.1d48": "Máy chủ cục bộ đang dừng.",
+    "msg.remote_checking.1d48": "Đang kiểm tra truy cập từ xa riêng tư…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale không khả dụng. Hãy cài đặt Tailscale và đăng nhập; RDT Connect sẽ tự động phát hiện.",
+    "msg.remote_backend_outdated.1d48": "Máy chủ đang chạy thuộc bản dựng cũ và không thể xác minh truy cập riêng tư. Hãy dừng rồi khởi động lại máy chủ cục bộ.",
+    "msg.remote_route_absent.1d48": "Đang tự động thiết lập truy cập HTTPS riêng tư…",
+    "msg.remote_route_mismatch.1d48": "Một tuyến Tailscale cho cổng này dùng loại kết nối khác và đã được giữ nguyên. Bạn có thể tạo một tuyến riêng tư tách biệt.",
+    "msg.remote_route_unhealthy.1d48": "Đã có tuyến riêng tư nhưng chưa phản hồi. RDT Connect tiếp tục kiểm tra mà không thay đổi tuyến.",
+    "msg.remote_ready.1d48": "Truy cập HTTPS riêng tư đã được xác minh và sẵn sàng.",
+    "msg.remote_route_absent_manual.1d48": "Chưa thiết lập truy cập HTTPS riêng tư. Hãy chọn Thiết lập truy cập từ xa.",
+    "msg.remote_busy_operation.1d48": "Hãy chờ thao tác hiện tại hoàn tất rồi thử lại.",
+    "msg.remote_check_again.1d48": "Kiểm tra lại",
+    "msg.remote_pairing_link_retired.1d48": "Liên kết ghép nối đã bị thu hồi vì truy cập riêng tư đã thay đổi. Hãy tạo mã QR mới.",
+    "msg.remote_qr_unavailable_label.1d48": "Không thể tạo mã QR. {reason}",
+    "msg.remote_qr_available_label.1d48": "Có thể tạo mã QR."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Đã sử dụng\nHãy tạo mã QR mới bên dưới.",
+    "msg.settings_brand_tagline.1d53": "AI cục bộ dễ sử dụng · Phiên âm riêng tư ngay trên thiết bị",
+    "msg.settings_downloaded_models_aria.1d53": "Các mô hình RDT Connect đã tải xuống",
+    "msg.settings_delete_models_title.1d53": "Chỉ xóa các mô hình RDT Connect đã tải xuống mà bạn chọn."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Tự động cài đặt bản cập nhật vào lần khởi động lại tiếp theo",
   "msg.install_verified_updates_on_app_restart.1d30": "Khi bạn chọn khởi động lại RDT Connect, bản cập nhật sẽ được tải xuống và xác minh trước khi ứng dụng mở lại. Ứng dụng không tự khởi động lại."

@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Gebouwd op {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Genereer een nieuwe QR-code zodra privétoegang gereed is.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Genereer een tijdelijke QR-code zodra privétoegang gereed is.",
     "msg.generate_qr.b8192405": "QR-code genereren",
+    "msg.regenerate_qr.83b7a2ce": "QR-code opnieuw genereren",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Genereer de tijdelijke QR-code, scan deze met je telefoon en keur het verzoek goed in stap 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Dit model gereedmaken",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Doorgaan",
     "msg.open_model_storage_folder.1d43": "Openen",
     "msg.stop_server_to_change_default_folder.1d43": "Stop eerst de server om de standaardmap te wijzigen.",
-    "msg.could_not_open_model_storage_folder.1d43": "Deze map kan niet worden geopend: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Deze map kan niet worden geopend: {error}",
+    "msg.remote_server_stopped.1d48": "Start de lokale server om externe toegang te gebruiken.",
+    "msg.remote_server_starting.1d48": "De lokale server wordt gestart. Externe toegang wordt automatisch gecontroleerd.",
+    "msg.remote_server_stopping.1d48": "De lokale server wordt gestopt.",
+    "msg.remote_checking.1d48": "Privé-externe toegang wordt gecontroleerd…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale is niet beschikbaar. Installeer Tailscale en meld je aan; RDT Connect detecteert het automatisch.",
+    "msg.remote_backend_outdated.1d48": "De actieve server komt uit een oudere build en kan privétoegang niet verifiëren. Stop de lokale server en start hem opnieuw.",
+    "msg.remote_route_absent.1d48": "Privé-HTTPS-toegang wordt automatisch ingesteld…",
+    "msg.remote_route_mismatch.1d48": "Een Tailscale-route voor deze poort gebruikt een ander verbindingstype en is ongewijzigd gelaten. Je kunt een aparte privéroute maken.",
+    "msg.remote_route_unhealthy.1d48": "Er bestaat een privéroute, maar die reageert nog niet. RDT Connect blijft controleren zonder haar te wijzigen.",
+    "msg.remote_ready.1d48": "Privé-HTTPS-toegang is geverifieerd en klaar.",
+    "msg.remote_route_absent_manual.1d48": "Privé-HTTPS-toegang is nog niet ingesteld. Kies Externe toegang instellen.",
+    "msg.remote_busy_operation.1d48": "Wacht tot de huidige bewerking klaar is en probeer het opnieuw.",
+    "msg.remote_check_again.1d48": "Opnieuw controleren",
+    "msg.remote_pairing_link_retired.1d48": "De koppelingslink is ingetrokken omdat de privétoegang is gewijzigd. Genereer een nieuwe QR-code.",
+    "msg.remote_qr_unavailable_label.1d48": "QR-generatie niet beschikbaar. {reason}",
+    "msg.remote_qr_available_label.1d48": "QR-generatie is beschikbaar."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Gebruikt\nGenereer hieronder een nieuwe QR-code.",
+    "msg.settings_brand_tagline.1d53": "Lokale AI, eenvoudig gemaakt · Privétranscriptie op het apparaat",
+    "msg.settings_downloaded_models_aria.1d53": "Gedownloade RDT Connect-modellen",
+    "msg.settings_delete_models_title.1d53": "Alleen de geselecteerde gedownloade RDT Connect-modellen worden verwijderd."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Updates automatisch installeren bij de volgende herstart",
   "msg.install_verified_updates_on_app_restart.1d30": "Wanneer je RDT Connect opnieuw start, wordt de beschikbare update gedownload en gecontroleerd voordat de app opnieuw wordt geopend. De app start nooit vanzelf opnieuw."

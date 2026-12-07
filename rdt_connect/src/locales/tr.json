@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "{timestamp} tarihinde oluşturuldu (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Özel erişim hazır olduğunda yeni bir QR kodu oluşturun.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Özel erişim hazır olduğunda kısa süre geçerli bir QR kodu oluşturun.",
     "msg.generate_qr.b8192405": "QR oluştur",
+    "msg.regenerate_qr.83b7a2ce": "QR Kodunu Yeniden Oluştur",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Kısa süre geçerli QR kodunu oluşturun, telefonunuzla tarayın ve ardından 2. adımda isteği onaylayın.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Bu modeli hazırla",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Devam et",
     "msg.open_model_storage_folder.1d43": "Aç",
     "msg.stop_server_to_change_default_folder.1d43": "Varsayılan klasörü değiştirmek için önce sunucuyu durdurun.",
-    "msg.could_not_open_model_storage_folder.1d43": "Bu klasör açılamadı: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Bu klasör açılamadı: {error}",
+    "msg.remote_server_stopped.1d48": "Uzaktan erişimi kullanmak için yerel sunucuyu başlatın.",
+    "msg.remote_server_starting.1d48": "Yerel sunucu başlatılıyor. Uzaktan erişim otomatik olarak denetlenecek.",
+    "msg.remote_server_stopping.1d48": "Yerel sunucu durduruluyor.",
+    "msg.remote_checking.1d48": "Özel uzaktan erişim denetleniyor…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale kullanılamıyor. Tailscale'i yükleyip oturum açın; RDT Connect onu otomatik olarak algılar.",
+    "msg.remote_backend_outdated.1d48": "Çalışan sunucu eski bir derlemeden ve özel erişimi doğrulayamıyor. Yerel sunucuyu durdurup yeniden başlatın.",
+    "msg.remote_route_absent.1d48": "Özel HTTPS erişimi otomatik olarak ayarlanıyor…",
+    "msg.remote_route_mismatch.1d48": "Bu bağlantı noktası için bir Tailscale rotası farklı bir bağlantı türü kullanıyor ve değiştirilmedi. Ayrı bir özel rota oluşturabilirsiniz.",
+    "msg.remote_route_unhealthy.1d48": "Özel bir rota var ancak henüz yanıt vermiyor. RDT Connect rotayı değiştirmeden denetlemeye devam eder.",
+    "msg.remote_ready.1d48": "Özel HTTPS erişimi doğrulandı ve hazır.",
+    "msg.remote_route_absent_manual.1d48": "Özel HTTPS erişimi henüz ayarlanmadı. Uzaktan erişimi ayarla seçeneğini seçin.",
+    "msg.remote_busy_operation.1d48": "Geçerli işlemin bitmesini bekleyin, sonra tekrar deneyin.",
+    "msg.remote_check_again.1d48": "Yeniden denetle",
+    "msg.remote_pairing_link_retired.1d48": "Özel erişim değiştiği için eşleştirme bağlantısı geçersiz kılındı. Yeni bir QR kodu oluşturun.",
+    "msg.remote_qr_unavailable_label.1d48": "QR oluşturma kullanılamıyor. {reason}",
+    "msg.remote_qr_available_label.1d48": "QR oluşturma kullanılabilir."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Kullanıldı\nAşağıdan yeni bir QR kodu oluşturun.",
+    "msg.settings_brand_tagline.1d53": "Yerel yapay zekâ artık kolay · Cihazda gizli transkripsiyon",
+    "msg.settings_downloaded_models_aria.1d53": "İndirilen RDT Connect modelleri",
+    "msg.settings_delete_models_title.1d53": "Yalnızca seçtiğiniz indirilmiş RDT Connect modelleri silinir."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Sonraki yeniden başlatmada güncellemeleri otomatik yükle",
   "msg.install_verified_updates_on_app_restart.1d30": "RDT Connect'i yeniden başlatmayı seçtiğinizde güncelleme indirilir ve uygulama açılmadan önce doğrulanır. Uygulama kendi kendine yeniden başlamaz."

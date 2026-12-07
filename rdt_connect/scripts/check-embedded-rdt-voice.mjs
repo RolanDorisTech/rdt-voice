@@ -16,6 +16,15 @@ if (!fs.existsSync(root) || !fs.existsSync(manifestPath)) {
 }
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+
+const embeddedIndex = fs.readFileSync(path.join(root, "index.html"), "utf8");
+if (
+  !embeddedIndex.includes("/* RDT_CONNECT_REMOTE_ORIGIN_V1 */") ||
+  !embeddedIndex.includes("function rdtDefaultBackendUrl(") ||
+  !embeddedIndex.includes("u.origin === window.location.origin")
+) {
+  throw new Error("Embedded RDT Voice is missing the verified Connect remote-origin transformation.");
+}
 const actual = {};
 
 function hash(file) {
@@ -55,14 +64,14 @@ const alphaSourceRoot = process.env.RDT_VOICE_WEB_SOURCE ||
 if (fs.existsSync(alphaSourceRoot)) {
   for (const required of ["index.html", "worker.js", "pcm-worklet.js", "models.manifest.json", "locales"]) {
     if (!fs.existsSync(path.join(alphaSourceRoot, required))) {
-      throw new Error(`RDT Voice Alpha R82 source is incomplete: ${required}`);
+      throw new Error(`RDT Voice Alpha source is incomplete: ${required}`);
     }
   }
 
   const alphaIndex = fs.readFileSync(path.join(alphaSourceRoot, "index.html"), "utf8");
   const offlineMarker = '<meta name="rdt-connect-offline-easywhisper" content="disabled">';
   if (alphaIndex.includes(offlineMarker)) {
-    throw new Error("Canonical Alpha R82 source must not contain the offline-only marker.");
+    throw new Error("Canonical Alpha source must not contain the offline-only marker.");
   }
 
   const stagedIndex = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -130,6 +139,7 @@ if (fs.existsSync(alphaSourceRoot)) {
         entry.name === ".DS_Store" ||
         entry.name.endsWith(".bak") ||
         entry.name.includes(".bak.") ||
+        (dir === alphaSourceRoot && entry.isDirectory() && entry.name === "build") ||
         (entry.isDirectory() && /^\.private-browsing-i18n-backup-\d{8}-\d{6}$/.test(entry.name))
       ) continue;
 
@@ -164,7 +174,7 @@ if (fs.existsSync(alphaSourceRoot)) {
     if (transform) {
       const expectedTransform = name === "worker.js"
         ? "rdt-offline-runtime-worker-v1"
-        : "rdt-connect-offline-easywhisper-v2";
+        : "rdt-connect-offline-easywhisper-remote-origin-v3";
       return transform.transform !== expectedTransform ||
         transform.source_sha256 !== alpha[name] ||
         transform.staged_sha256 !== actual[name] ||
@@ -185,7 +195,7 @@ if (fs.existsSync(alphaSourceRoot)) {
     );
   }
 
-  console.log(`RDT Voice Alpha R82 source: PASS — ${Object.keys(alpha).length} source files match embedded hashes.`);
+  console.log(`RDT Voice Alpha source: PASS — ${Object.keys(alpha).length} source files match embedded hashes.`);
 } else if (process.env.RDT_VOICE_WEB_SOURCE) {
   throw new Error(`Configured RDT_VOICE_WEB_SOURCE does not exist: ${alphaSourceRoot}`);
 } else {

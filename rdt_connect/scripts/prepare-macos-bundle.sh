@@ -1,6 +1,23 @@
 #!/bin/bash
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MARKER_FILE="$SCRIPT_DIR/build-id-sequence.txt"
+if [[ ! -s "$MARKER_FILE" ]]; then
+  echo "ERROR: authoritative macOS build sequence file is missing: $MARKER_FILE" >&2
+  exit 2
+fi
+SEQUENCE_MARKER="$(tr -d '[:space:]' < "$MARKER_FILE")"
+if [[ ! "$SEQUENCE_MARKER" =~ ^1[A-KM-Z][0-9]{2}$ ]]; then
+  echo "ERROR: invalid macOS build marker in sequence file: $SEQUENCE_MARKER" >&2
+  exit 2
+fi
+if [[ -n "${RDT_BUILD_ID:-}" && "$RDT_BUILD_ID" != "$SEQUENCE_MARKER" ]]; then
+  echo "ERROR: inherited RDT_BUILD_ID conflicts with the authoritative sequence file: $RDT_BUILD_ID != $SEQUENCE_MARKER" >&2
+  exit 2
+fi
+export RDT_BUILD_ID="$SEQUENCE_MARKER"
+echo "macOS resource build marker: $RDT_BUILD_ID"
+
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="${1:-}"
 if [[ -z "$REPO_ROOT" ]]; then echo "Usage: bash scripts/prepare-macos-bundle.sh /path/to/rdt-voice-repository" >&2; exit 2; fi
@@ -20,12 +37,26 @@ for required in backend/rdt_model_lock.json assets/rdt_logo_BIG_yellow_halo_tran
   if [[ ! -e "$REPO_ROOT/$required" ]]; then echo "ERROR: Connect build source item missing: $REPO_ROOT/$required" >&2; exit 2; fi
 done
 
-CONNECT_BACKEND_SOURCE="${RDT_VOICE_BACKEND_SOURCE:-$HOME/dev/rdt-voice/backend/server.py}"
-if [[ ! -s "$CONNECT_BACKEND_SOURCE" ]]; then
-  echo "ERROR: canonical RDT Voice backend source missing: $CONNECT_BACKEND_SOURCE" >&2
+EXPECTED_CONNECT_BACKEND_SOURCE="$REPO_ROOT/backend/apple/server.py"
+if [[ ! -s "$EXPECTED_CONNECT_BACKEND_SOURCE" ]]; then
+  echo "ERROR: repository-owned Connect Apple backend source missing: $EXPECTED_CONNECT_BACKEND_SOURCE" >&2
   exit 2
 fi
-echo "PASS: using canonical RDT Voice backend source."
+EXPECTED_CONNECT_BACKEND_SOURCE="$(cd "$(dirname "$EXPECTED_CONNECT_BACKEND_SOURCE")" && pwd)/server.py"
+if [[ -n "${RDT_VOICE_BACKEND_SOURCE:-}" ]]; then
+  REQUESTED_BACKEND_SOURCE="$(cd "$(dirname "$RDT_VOICE_BACKEND_SOURCE")" 2>/dev/null && pwd)/$(basename "$RDT_VOICE_BACKEND_SOURCE")" || {
+    echo "ERROR: RDT_VOICE_BACKEND_SOURCE override does not resolve." >&2
+    exit 2
+  }
+  if [[ "$REQUESTED_BACKEND_SOURCE" != "$EXPECTED_CONNECT_BACKEND_SOURCE" ]]; then
+    echo "ERROR: refusing a non-Connect backend source override: $REQUESTED_BACKEND_SOURCE" >&2
+    echo "Required source: $EXPECTED_CONNECT_BACKEND_SOURCE" >&2
+    exit 2
+  fi
+fi
+CONNECT_BACKEND_SOURCE="$EXPECTED_CONNECT_BACKEND_SOURCE"
+export RDT_VOICE_BACKEND_SOURCE="$CONNECT_BACKEND_SOURCE"
+echo "PASS: explicitly selected repository-owned Connect Apple backend: $CONNECT_BACKEND_SOURCE"
 DEFAULT_PY="$HOME/dev/testing/RDT_Voice_Desktop_POC/.venv/bin/python"
 if [[ ! -x "$DEFAULT_PY" ]]; then DEFAULT_PY="$HOME/dev/rdt-secure/servers/whisper/.venv/bin/python"; fi
 if [[ ! -x "$DEFAULT_PY" ]]; then DEFAULT_PY="$HOME/mlx-env/bin/python"; fi
@@ -58,11 +89,11 @@ if [[ "${RDT_PROMOTE_STAGED_ONLY:-0}" == "1" ]]; then
     exit 4
   }
   [[ -f "$NEXT_RESOURCES/rdt_voice_web_manifest.json" ]] || {
-    echo "ERROR: staged R82 manifest is missing." >&2
+    echo "ERROR: staged RDT Voice manifest is missing." >&2
     exit 4
   }
 
-  python3 "$SCRIPT_DIR/verify-alpha-r82-staging.py" \
+  python3 "$SCRIPT_DIR/verify-alpha-staging.py" \
     "$VOICE_WEB_SOURCE" "$WEB" "$WEB/assets" \
     "${RDT_VOICE_BUNDLE_VERSION:-alpha-testing-current}" \
     "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
@@ -120,7 +151,7 @@ if [[ "${RDT_PROMOTE_STAGED_ONLY:-0}" == "1" ]]; then
     PROMOTED+=("$name")
   done
 
-  echo "PASS: R82 resources promoted using guarded resume path."
+  echo "PASS: RDT Voice resources promoted using guarded resume path."
   echo "Previous resources backup retained at: $OLD_RESOURCES"
   exit 0
 fi
@@ -135,6 +166,9 @@ cp -R "$VOICE_WEB_SOURCE/locales" "$WEB/locales"
 # Exclude Alpha editor backups from the packaged locale tree.
 find "$WEB/locales" -type f \( -name "*.bak" -o -name "*.bak.*" \) -delete
 cp -p "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
+"$PY" "$SCRIPT_DIR/refresh-alpha-source-manifest.py" \
+  --source "$VOICE_WEB_SOURCE" --web-root "$WEB" \
+  --manifest "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
 # Retain Connect-specific offline help and UI images from the existing resource set.
 for app_asset in RDT_Connect_Installation_Guide.png rdt-connect-server-running.png rdt-connect-server-stopped.png rdt-connect-windows-installation.png rdt-voice-EasySetup.png rdt-voice-ui.png rdt_logo_BIG_yellow_halo_trans_bg.png; do
   if [[ -f "$RESOURCES/rdt_voice_web/assets/$app_asset" ]]; then
@@ -258,9 +292,15 @@ done
 echo "PASS: staged RDT Voice worker uses locally bundled inference runtime."
 
 # Fail closed against the exact current Alpha Testing runtime and Connect support assets.
-python3 "$SCRIPT_DIR/verify-alpha-r82-staging.py" \
+python3 "$SCRIPT_DIR/verify-alpha-staging.py" \
   "$VOICE_WEB_SOURCE" "$WEB" "$RESOURCES/rdt_voice_web/assets" \
   "${RDT_VOICE_BUNDLE_VERSION:-alpha-testing-current}" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
+
+python3 "$SCRIPT_DIR/verify-macos-backend-provenance.py" create \
+  --resource-dir "$BACKEND" \
+  --source "$CONNECT_BACKEND_SOURCE" \
+  --patcher "$SCRIPT_DIR/patch_desktop_backend.py" \
+  --staged "$STAGE/server.py"
 
 mkdir -p "$RESOURCES" "$OLD_RESOURCES"
 # Promote all staged resources. If any move fails, roll back every resource already promoted.

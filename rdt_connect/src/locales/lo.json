@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "ສ້າງເມື່ອ {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "ສ້າງ QR code ໃໝ່ຫຼັງຈາກການເຂົ້າເຖິງສ່ວນຕົວພ້ອມແລ້ວ.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "ສ້າງ QR code ທີ່ມີອາຍຸສັ້ນຫຼັງຈາກການເຂົ້າເຖິງສ່ວນຕົວພ້ອມແລ້ວ.",
     "msg.generate_qr.b8192405": "ສ້າງ QR",
+    "msg.regenerate_qr.83b7a2ce": "ສ້າງ QR ອີກຄັ້ງ",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "ສ້າງ QR code ທີ່ໃຊ້ໄດ້ຊົ່ວຄາວ, ສະແກນດ້ວຍໂທລະສັບ, ແລ້ວອະນຸມັດຄຳຮ້ອງຂໍໃນຂັ້ນຕອນ 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "ກະກຽມໂມເດລນີ້",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "ດຳເນີນຕໍ່",
     "msg.open_model_storage_folder.1d43": "ເປີດ",
     "msg.stop_server_to_change_default_folder.1d43": "ຢຸດເຊີບເວີກ່ອນເພື່ອປ່ຽນໂຟນເດີເລີ່ມຕົ້ນ.",
-    "msg.could_not_open_model_storage_folder.1d43": "ບໍ່ສາມາດເປີດໂຟນເດີນີ້ໄດ້: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "ບໍ່ສາມາດເປີດໂຟນເດີນີ້ໄດ້: {error}",
+    "msg.remote_server_stopped.1d48": "ເລີ່ມເຊີບເວີໃນເຄື່ອງກ່ອນເພື່ອໃຊ້ການເຂົ້າເຖິງແບບລະຍະໄກ.",
+    "msg.remote_server_starting.1d48": "ກຳລັງເລີ່ມເຊີບເວີໃນເຄື່ອງ. ລະບົບຈະກວດສອບການເຂົ້າເຖິງແບບລະຍະໄກອັດຕະໂນມັດ.",
+    "msg.remote_server_stopping.1d48": "ກຳລັງຢຸດເຊີບເວີໃນເຄື່ອງ.",
+    "msg.remote_checking.1d48": "ກຳລັງກວດສອບການເຂົ້າເຖິງແບບລະຍະໄກສ່ວນຕົວ…",
+    "msg.remote_tailscale_unavailable.1d48": "ບໍ່ມີ Tailscale. ຕິດຕັ້ງ Tailscale ແລ້ວເຂົ້າສູ່ລະບົບ; RDT Connect ຈະກວດພົບໃຫ້ອັດຕະໂນມັດ.",
+    "msg.remote_backend_outdated.1d48": "ເຊີບເວີທີ່ກຳລັງແລ່ນເປັນບິວເກົ່າ ແລະ ບໍ່ສາມາດຢືນຢັນການເຂົ້າເຖິງສ່ວນຕົວໄດ້. ກະລຸນາຢຸດ ແລ້ວເລີ່ມເຊີບເວີໃນເຄື່ອງໃໝ່.",
+    "msg.remote_route_absent.1d48": "ກຳລັງຕັ້ງຄ່າການເຂົ້າເຖິງ HTTPS ສ່ວນຕົວອັດຕະໂນມັດ…",
+    "msg.remote_route_mismatch.1d48": "ເສັ້ນທາງ Tailscale ຂອງພອດນີ້ໃຊ້ຊະນິດການເຊື່ອມຕໍ່ຕ່າງກັນ ແລະ ບໍ່ໄດ້ຖືກປ່ຽນແປງ. ທ່ານສາມາດສ້າງເສັ້ນທາງສ່ວນຕົວແຍກຕ່າງຫາກໄດ້.",
+    "msg.remote_route_unhealthy.1d48": "ມີເສັ້ນທາງສ່ວນຕົວແລ້ວ ແຕ່ຍັງບໍ່ຕອບສະໜອງ. RDT Connect ຈະກວດສອບຕໍ່ໂດຍບໍ່ປ່ຽນແປງມັນ.",
+    "msg.remote_ready.1d48": "ການເຂົ້າເຖິງ HTTPS ສ່ວນຕົວຜ່ານການຢືນຢັນ ແລະ ພ້ອມໃຊ້ງານ.",
+    "msg.remote_route_absent_manual.1d48": "ຍັງບໍ່ໄດ້ຕັ້ງຄ່າການເຂົ້າເຖິງ HTTPS ສ່ວນຕົວ. ເລືອກ ຕັ້ງຄ່າການເຂົ້າເຖິງແບບລະຍະໄກ.",
+    "msg.remote_busy_operation.1d48": "ລໍຖ້າໃຫ້ການດຳເນີນການປັດຈຸບັນສຳເລັດ ແລ້ວລອງໃໝ່.",
+    "msg.remote_check_again.1d48": "ກວດສອບອີກຄັ້ງ",
+    "msg.remote_pairing_link_retired.1d48": "ລິ້ງຈັບຄູ່ຖືກຍົກເລີກເພາະການເຂົ້າເຖິງສ່ວນຕົວປ່ຽນໄປ. ກະລຸນາສ້າງ QR ໃໝ່.",
+    "msg.remote_qr_unavailable_label.1d48": "ບໍ່ສາມາດສ້າງ QR ໄດ້. {reason}",
+    "msg.remote_qr_available_label.1d48": "ສາມາດສ້າງ QR ໄດ້."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "ໃຊ້ແລ້ວ\nສ້າງ QR code ໃໝ່ດ້ານລຸ່ມ.",
+    "msg.settings_brand_tagline.1d53": "AI ໃນເຄື່ອງໃຊ້ງ່າຍ · ການຖອດສຽງສ່ວນຕົວໃນອຸປະກອນ",
+    "msg.settings_downloaded_models_aria.1d53": "ໂມເດວ RDT Connect ທີ່ດາວໂຫຼດແລ້ວ",
+    "msg.settings_delete_models_title.1d53": "ຈະລຶບສະເພາະໂມເດວ RDT Connect ທີ່ດາວໂຫຼດແລ້ວແລະທ່ານເລືອກເທົ່ານັ້ນ"
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "ຕິດຕັ້ງອັບເດດອັດຕະໂນມັດໃນການເປີດໃໝ່ຄັ້ງຕໍ່ໄປ",
   "msg.install_verified_updates_on_app_restart.1d30": "ເມື່ອເລືອກເປີດ RDT Connect ໃໝ່ ລະບົບຈະດາວໂຫຼດ ແລະ ກວດສອບອັບເດດກ່ອນ. ແອັບຈະບໍ່ເປີດໃໝ່ເອງ."

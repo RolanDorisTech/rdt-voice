@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "สร้างเมื่อ {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "สร้าง QR code ใหม่เมื่อการเข้าถึงแบบส่วนตัวพร้อมแล้ว",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "สร้าง QR code อายุสั้นเมื่อการเข้าถึงแบบส่วนตัวพร้อมแล้ว",
     "msg.generate_qr.b8192405": "สร้าง QR code",
+    "msg.regenerate_qr.83b7a2ce": "สร้าง QR อีกครั้ง",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "สร้าง QR code ที่มีอายุสั้น สแกนด้วยโทรศัพท์ จากนั้นอนุมัติคำขอในขั้นตอนที่ 2",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "เตรียมโมเดลนี้ให้พร้อม",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "ดำเนินการต่อ",
     "msg.open_model_storage_folder.1d43": "เปิด",
     "msg.stop_server_to_change_default_folder.1d43": "หยุดเซิร์ฟเวอร์ก่อนเพื่อเปลี่ยนโฟลเดอร์เริ่มต้น",
-    "msg.could_not_open_model_storage_folder.1d43": "ไม่สามารถเปิดโฟลเดอร์นี้ได้: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "ไม่สามารถเปิดโฟลเดอร์นี้ได้: {error}",
+    "msg.remote_server_stopped.1d48": "เริ่มเซิร์ฟเวอร์ภายในเครื่องเพื่อใช้การเข้าถึงระยะไกล",
+    "msg.remote_server_starting.1d48": "กำลังเริ่มเซิร์ฟเวอร์ภายในเครื่อง ระบบจะตรวจสอบการเข้าถึงระยะไกลโดยอัตโนมัติ",
+    "msg.remote_server_stopping.1d48": "กำลังหยุดเซิร์ฟเวอร์ภายในเครื่อง",
+    "msg.remote_checking.1d48": "กำลังตรวจสอบการเข้าถึงระยะไกลแบบส่วนตัว…",
+    "msg.remote_tailscale_unavailable.1d48": "ไม่พบ Tailscale ติดตั้ง Tailscale แล้วลงชื่อเข้าใช้ RDT Connect จะตรวจพบเองโดยอัตโนมัติ",
+    "msg.remote_backend_outdated.1d48": "เซิร์ฟเวอร์ที่กำลังทำงานเป็นบิลด์รุ่นเก่าและตรวจสอบการเข้าถึงส่วนตัวไม่ได้ โปรดหยุดแล้วเริ่มเซิร์ฟเวอร์ภายในเครื่องใหม่",
+    "msg.remote_route_absent.1d48": "กำลังตั้งค่าการเข้าถึง HTTPS ส่วนตัวโดยอัตโนมัติ…",
+    "msg.remote_route_mismatch.1d48": "เส้นทาง Tailscale ของพอร์ตนี้ใช้ประเภทการเชื่อมต่อต่างออกไปและไม่ได้ถูกเปลี่ยนแปลง คุณสร้างเส้นทางส่วนตัวแยกต่างหากได้",
+    "msg.remote_route_unhealthy.1d48": "มีเส้นทางส่วนตัวอยู่แต่ยังไม่ตอบสนอง RDT Connect จะตรวจสอบต่อไปโดยไม่เปลี่ยนแปลงเส้นทางนั้น",
+    "msg.remote_ready.1d48": "การเข้าถึง HTTPS ส่วนตัวผ่านการตรวจสอบและพร้อมใช้งาน",
+    "msg.remote_route_absent_manual.1d48": "ยังไม่ได้ตั้งค่าการเข้าถึง HTTPS ส่วนตัว เลือก ตั้งค่าการเข้าถึงระยะไกล",
+    "msg.remote_busy_operation.1d48": "รอให้การดำเนินการปัจจุบันเสร็จสิ้น แล้วลองอีกครั้ง",
+    "msg.remote_check_again.1d48": "ตรวจสอบอีกครั้ง",
+    "msg.remote_pairing_link_retired.1d48": "ลิงก์จับคู่ถูกยกเลิกเพราะการเข้าถึงส่วนตัวเปลี่ยนไป โปรดสร้างคิวอาร์โค้ดใหม่",
+    "msg.remote_qr_unavailable_label.1d48": "สร้างคิวอาร์ไม่ได้ {reason}",
+    "msg.remote_qr_available_label.1d48": "สร้างคิวอาร์ได้"
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "ใช้แล้ว\nสร้างคิวอาร์โค้ดใหม่ด้านล่าง",
+    "msg.settings_brand_tagline.1d53": "ใช้งาน AI ภายในเครื่องได้ง่าย · ถอดเสียงแบบส่วนตัวบนอุปกรณ์",
+    "msg.settings_downloaded_models_aria.1d53": "โมเดล RDT Connect ที่ดาวน์โหลดแล้ว",
+    "msg.settings_delete_models_title.1d53": "ลบเฉพาะโมเดล RDT Connect ที่ดาวน์โหลดและเลือกไว้เท่านั้น"
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "ติดตั้งการอัปเดตโดยอัตโนมัติเมื่อเริ่มใหม่ครั้งถัดไป",
   "msg.install_verified_updates_on_app_restart.1d30": "เมื่อเลือกเริ่ม RDT Connect ใหม่ ระบบจะดาวน์โหลดและตรวจสอบการอัปเดตก่อนเปิดแอปอีกครั้ง แอปจะไม่เริ่มใหม่เอง"

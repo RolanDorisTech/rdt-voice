@@ -222,6 +222,62 @@ fn application_support_dir(app_name: &str) -> Result<PathBuf, String> {
     }
 }
 
+fn ensure_private_directory(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(format!(
+                    "Application support path {} is not a safe regular directory.",
+                    path.display()
+                ));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(path).map_err(|error| {
+                format!(
+                    "Could not create private application support directory {}: {error}",
+                    path.display()
+                )
+            })?;
+        }
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect application support directory {}: {error}",
+                path.display()
+            ));
+        }
+    }
+
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("Could not verify application support directory: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("Application support directory changed to an unsafe filesystem object.".into());
+    }
+
+    set_private_permissions(path, 0o700).map_err(|error| {
+        format!("Could not restrict application support directory permissions: {error}")
+    })?;
+
+    let verified = fs::symlink_metadata(path).map_err(|error| {
+        format!("Could not verify private application support directory: {error}")
+    })?;
+    if verified.file_type().is_symlink() || !verified.is_dir() {
+        return Err("Private application support directory failed final verification.".into());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if verified.permissions().mode() & 0o077 != 0 {
+            return Err(
+                "Application support directory is not private (expected mode 0700).".into(),
+            );
+        }
+    }
+
+    Ok(())
+}
+
 fn application_log_dir(app_name: &str) -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
@@ -264,12 +320,14 @@ fn app_version_label() -> String {
     format!("v{version}")
 }
 const BUILD_ID: &str = env!("RDT_BUILD_ID");
+const BUILD_TIMESTAMP: &str = env!("RDT_BUILD_TIMESTAMP");
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppBuildInfo {
     version: String,
     build_id: String,
+    built_at_utc: String,
 }
 
 // Stop Previous Server captures a detailed, secret-free trace in memory and in
@@ -386,6 +444,7 @@ struct BackendState {
     menu_bar_pref_path: PathBuf,
     https_dir: PathBuf,
     tls_config_path: PathBuf,
+    tailscale_ownership_path: PathBuf,
     model_storage_config_path: PathBuf,
     app_language_pref_path: PathBuf,
     offline_only_mode_pref_path: PathBuf,
@@ -578,6 +637,7 @@ struct LocalHttpsStatus {
 #[serde(rename_all = "camelCase")]
 struct PairingQr {
     pairing_url: String,
+    origin: String,
     qr_data_url: String,
     expires_at: f64,
 }
@@ -669,12 +729,14 @@ impl BackendState {
         let lock_path = app_support.join("rdt-connect-backend.lock");
         let menu_bar_pref_path = app_support.join("show-in-menu-bar");
         let rdt_support = application_support_dir("RDT Connect")?;
+        ensure_private_directory(&rdt_support)?;
         let https_dir = rdt_support.join("https");
         fs::create_dir_all(&https_dir)
             .map_err(|e| format!("Could not create the local HTTPS settings folder: {e}"))?;
         let _ = set_private_permissions(&rdt_support, 0o700);
         let _ = set_private_permissions(&https_dir, 0o700);
         let tls_config_path = rdt_support.join("local-https.json");
+        let tailscale_ownership_path = rdt_support.join("tailscale-serve-ownership.json");
         let model_storage_config_path = rdt_support.join("model-storage.json");
         let app_language_pref_path = rdt_support.join("app-language");
         let offline_only_mode_pref_path = rdt_support.join("offline-only-mode");
@@ -710,6 +772,7 @@ impl BackendState {
             menu_bar_pref_path,
             https_dir,
             tls_config_path,
+            tailscale_ownership_path,
             model_storage_config_path,
             app_language_pref_path,
             offline_only_mode_pref_path,
@@ -854,18 +917,18 @@ impl BackendState {
                 inner.applied_inference_device_preference.clone(),
             )
         };
-        // Remember the actual managed listener before releasing process ownership.
-        let verification_port =
-            if managed_serve_port.is_some() || process_group.is_some() || child.is_some() {
-                managed_serve_port.or(old_port)
-            } else {
-                None
-            };
+        // Verify only the local backend port. Tailscale Serve ownership is
+        // verified separately using its durable full-configuration record.
+        let verification_port = if process_group.is_some() || child.is_some() {
+            old_port
+        } else {
+            None
+        };
         let stopped_pid = process_group
             .or_else(|| child.as_ref().map(|process| process.id()))
             .unwrap_or(0);
-        if let Some(port) = managed_serve_port {
-            disable_serve_port(port);
+        if let Err(error) = cleanup_tailscale_owned_routes(&self.tailscale_ownership_path) {
+            eprintln!("[RDT] Tailscale cleanup was not verified; unverified routes were preserved: {error}");
         }
         let terminated = if let Some(group) = process_group {
             terminate_process_group(group, child.as_mut())
@@ -2785,6 +2848,10 @@ fn stop_owned_and_orphan_backends(state: &BackendState) -> Result<(), String> {
     }
     if state.status().running {
         state.stop()?;
+    } else if other_manager_instance_exists() {
+        return Ok(());
+    } else if let Err(error) = cleanup_tailscale_owned_routes(&state.tailscale_ownership_path) {
+        eprintln!("[RDT] Stopped-backend Tailscale cleanup was not verified; unverified routes were preserved: {error}");
     }
     if other_manager_instance_exists() {
         return Ok(());
@@ -4431,7 +4498,7 @@ fn set_local_transport(
     Ok(local_https_status_from_config(&config))
 }
 
-const RDT_MODEL_LOCK_JSON: &str = include_str!("../../backend/rdt_model_lock.json");
+const RDT_MODEL_LOCK_JSON: &str = include_str!("../../../backend/rdt_model_lock.json");
 
 fn model_lock_entry(model: &str) -> Option<Value> {
     static LOCK: OnceLock<Value> = OnceLock::new();
@@ -5465,6 +5532,9 @@ fn start_model_download_blocking(
         .map_err(|_| "Model-download state is unavailable.".to_string())? = initial.clone();
     let _ = app.emit("rdt-model-download-status", initial.clone());
 
+    // Production transcription and benchmark candidates share this exact
+    // backend process launcher and runtime environment. Candidate selection
+    // below changes only the inference provider, never CPU thread-pool limits.
     let mut command = Command::new(&exe);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
@@ -7550,6 +7620,7 @@ fn get_app_build_info() -> AppBuildInfo {
     AppBuildInfo {
         version: app_version_label(),
         build_id: BUILD_ID.to_string(),
+        built_at_utc: BUILD_TIMESTAMP.to_string(),
     }
 }
 
@@ -8721,15 +8792,11 @@ fn start_backend_blocking_with_options_once(
             return Err("HTTPS is selected, but the operating system has not verified the configured local certificate for 127.0.0.1. Open Settings → Local HTTPS and complete trusted certificate setup. No HTTP fallback was attempted.".into());
         }
     }
-    // If the managed backend died unexpectedly, remove only a Serve route that
-    // this still-running manager knows it created before starting a replacement.
-    let stale_serve_port = {
+    // The legacy in-memory port is only a hint, never ownership proof.
+    let _legacy_managed_serve_port = {
         let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.managed_serve_port.take()
     };
-    if let Some(port) = stale_serve_port {
-        disable_serve_port(port);
-    }
 
     // Prevent two independent RDT Connect app instances from starting servers concurrently.
     // The file lock is held until Stop/Exit has terminated the managed process group.
@@ -8742,6 +8809,10 @@ fn start_backend_blocking_with_options_once(
             format!("{error} If the previous app closed but its matching backend remained, refresh diagnostics and use Stop verified orphaned backend; no new process was started.")
         } else { error }
     })?;
+
+    if let Err(error) = cleanup_tailscale_owned_routes(&state.tailscale_ownership_path) {
+        eprintln!("[RDT] Stale Tailscale cleanup was not verified; unverified routes were preserved: {error}");
+    }
 
     let exe = backend_executable_path(&state.resource_dir);
     if !exe.is_file() {
@@ -8830,6 +8901,14 @@ fn start_backend_blocking_with_options_once(
         )
         .env("HF_ENDPOINT", "https://huggingface.co")
         .env("RDT_CONNECT_MANAGED", "1")
+        .env(
+            "RDT_TAILSCALE_HTTP_UPSTREAM_PORT_FILE",
+            state
+                .tailscale_ownership_path
+                .with_file_name("tailscale-http-upstream-port"),
+        )
+        // Keep the managed primary backend on loopback; Tailscale uses its verified secondary listener.
+        .env("RDT_TAILSCALE", "0")
         .env("HF_HOME", &model_storage_root)
         .env("HF_HUB_CACHE", &hub_cache)
         .env("HUGGINGFACE_HUB_CACHE", &hub_cache)
@@ -9634,6 +9713,7 @@ fn get_remote_access_diagnostics(state: State<'_, BackendState>) -> Result<Value
 
 #[tauri::command]
 fn enable_private_access(state: State<'_, BackendState>) -> Result<Value, String> {
+    let _lifecycle = state.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
     let response = api_request_with_timeout(
         &state,
         "POST",
@@ -9641,44 +9721,103 @@ fn enable_private_access(state: State<'_, BackendState>) -> Result<Value, String
         Some(json!({})),
         Duration::from_secs(45),
     )?;
-    let created = response.get("reused").and_then(Value::as_bool) == Some(false);
-    let port = response
-        .get("serve_port")
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            response
-                .get("public_url")
-                .and_then(Value::as_str)
-                .and_then(|u| url::Url::parse(u).ok())
-                .and_then(|u| u.port().map(|p| p as u64))
-        })
-        .map(|p| p as u16);
-    if created {
+    if response.get("reused").and_then(Value::as_bool) == Some(false) {
+        let entry = register_tailscale_serve_ownership(&state.tailscale_ownership_path, &response)?;
         let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
-        inner.managed_serve_port = port;
+        inner.managed_serve_port = Some(entry.serve_port);
     }
     Ok(response)
+}
+
+/// Canonical `https://host[:port]` for a Tailscale name only; None for anything
+/// else (plain http, `https+insecure`, localhost, userinfo, path, query, fragment).
+fn private_https_origin(raw: &str) -> Option<String> {
+    let u = url::Url::parse(raw.trim()).ok()?;
+    let host = u.host_str()?.to_ascii_lowercase();
+    let host = host.trim_end_matches('.');
+    if u.scheme() != "https"
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+        || !(u.path().is_empty() || u.path() == "/")
+        || !(host.ends_with(".ts.net") || host.ends_with(".tailscale.net"))
+    {
+        return None;
+    }
+    Some(match u.port() {
+        Some(p) => format!("https://{host}:{p}"),
+        None => format!("https://{host}"),
+    })
+}
+
+/// Backend contract: `pairing_url` is `<origin>/pair#<urlsafe token>`. Returns its
+/// canonical origin, or None if the shape is wrong. The fragment is never logged.
+fn pairing_url_origin(raw: &str) -> Option<String> {
+    let u = url::Url::parse(raw).ok()?;
+    let fragment = u.fragment()?;
+    if u.path() != "/pair"
+        || u.query().is_some()
+        || fragment.len() < 20
+        || fragment.len() > 128
+        || !fragment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let mut bare = u.clone();
+    bare.set_path("");
+    bare.set_fragment(None);
+    private_https_origin(bare.as_str())
+}
+
+/// Authoritative-boundary readiness check on the backend's status answer.
+fn verified_status_origin(ts: &Value) -> Result<String, String> {
+    let healthy = ts.get("ready").and_then(Value::as_bool) == Some(true)
+        && ts.get("route_state").and_then(Value::as_str) == Some("healthy")
+        && ts
+            .pointer("/route_health/selected_port")
+            .and_then(Value::as_u64)
+            .is_some();
+    if !healthy {
+        return Err(
+            "Private access isn't verified yet, so no pairing code was created.".to_string(),
+        );
+    }
+    ts.get("public_url")
+        .and_then(Value::as_str)
+        .and_then(private_https_origin)
+        .ok_or_else(|| "Private access did not report a valid private HTTPS address.".to_string())
+}
+
+fn validate_pairing_qr_expiry(response: &Value, now_unix: f64) -> Result<f64, String> {
+    let expires_at = response
+        .get("expires_at")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| "The backend did not return a valid QR expiry timestamp.".to_string())?;
+
+    if !now_unix.is_finite() || !expires_at.is_finite() {
+        return Err("The backend returned an invalid QR expiry timestamp.".to_string());
+    }
+    if expires_at <= now_unix {
+        return Err(
+            "The backend returned an expired QR code. Generate a fresh QR code.".to_string(),
+        );
+    }
+
+    Ok(expires_at)
 }
 
 #[tauri::command]
 fn generate_pairing_qr(state: State<'_, BackendState>) -> Result<PairingQr, String> {
     let ts = api_request(&state, "GET", "/auth/tailscale/status", None)?;
-    if ts.get("ready").and_then(Value::as_bool) != Some(true) {
-        return Err(ts
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("Enable private HTTPS access first.")
-            .to_string());
-    }
-    let public_url = ts
-        .get("public_url")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Tailscale did not return a private HTTPS URL.".to_string())?;
+    let origin = verified_status_origin(&ts)?;
     let response = api_request(
         &state,
         "POST",
         "/auth/pair/start",
-        Some(json!({ "public_origin": public_url })),
+        Some(json!({ "public_origin": origin })),
     )?;
     let svg = response
         .get("qr_svg")
@@ -9687,26 +9826,41 @@ fn generate_pairing_qr(state: State<'_, BackendState>) -> Result<PairingQr, Stri
     let pairing_url = response
         .get("pairing_url")
         .and_then(Value::as_str)
-        .unwrap_or_default()
+        .ok_or_else(|| "The backend did not return a pairing link.".to_string())?
         .to_string();
-    let expires_at = response
-        .get("expires_at")
-        .and_then(Value::as_f64)
-        .unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs_f64()
-                + 60.0
-        });
+    if pairing_url_origin(&pairing_url).as_deref() != Some(origin.as_str()) {
+        return Err(
+            "The pairing link did not match the verified private address and was discarded."
+                .to_string(),
+        );
+    }
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "The system clock is before the Unix epoch.".to_string())?
+        .as_secs_f64();
+    let expires_at = validate_pairing_qr_expiry(&response, now_unix)?;
     Ok(PairingQr {
         pairing_url,
+        origin,
         qr_data_url: format!(
             "data:image/svg+xml;base64,{}",
             BASE64.encode(svg.as_bytes())
         ),
         expires_at,
     })
+}
+
+#[tauri::command]
+fn retire_pairing_qr(state: State<'_, BackendState>, code: String) -> Result<Value, String> {
+    if !(32..=160).contains(&code.len()) {
+        return Err("The pairing code to retire is invalid.".into());
+    }
+    api_request(
+        &state,
+        "POST",
+        "/auth/pair/retire",
+        Some(json!({ "code": code })),
+    )
 }
 
 #[tauri::command]
@@ -9784,15 +9938,738 @@ fn tailscale_cli() -> Option<PathBuf> {
     None
 }
 
-fn disable_serve_port(port: u16) {
-    if let Some(cli) = tailscale_cli() {
-        let serve_arg = format!("--https={port}");
-        let _ = Command::new(cli)
-            .args(["serve", serve_arg.as_str(), "off"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+static TAILSCALE_OWNERSHIP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+const TAILSCALE_OWNERSHIP_SCHEMA: &str = "rdt-connect-tailscale-serve-ownership-v1";
+const TAILSCALE_OWNERSHIP_MAX_BYTES: u64 = 1048576;
+const TAILSCALE_OWNERSHIP_MAX_ENTRIES: usize = 512;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct TailscaleServeOwnershipEntry {
+    listener_url: String,
+    dns_name: String,
+    serve_port: u16,
+    upstream_url: String,
+    upstream_port: u16,
+    config_sha256: String,
+    created_at_unix_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct TailscaleServeOwnershipManifest {
+    schema: String,
+    updated_at_unix_ms: u64,
+    entries: Vec<TailscaleServeOwnershipEntry>,
+}
+
+fn empty_tailscale_ownership_manifest() -> TailscaleServeOwnershipManifest {
+    TailscaleServeOwnershipManifest {
+        schema: TAILSCALE_OWNERSHIP_SCHEMA.to_string(),
+        updated_at_unix_ms: u64::try_from(unix_epoch_millis()).unwrap_or(u64::MAX),
+        entries: Vec::new(),
+    }
+}
+
+fn validate_tailscale_ownership_entry(entry: &TailscaleServeOwnershipEntry) -> Result<(), String> {
+    let canonical = private_https_origin(&entry.listener_url).ok_or_else(|| {
+        "Owned Tailscale listener URL is not a canonical private HTTPS origin.".to_string()
+    })?;
+    if canonical != entry.listener_url {
+        return Err("Owned Tailscale listener URL is not normalized.".into());
+    }
+    let parsed = url::Url::parse(&canonical)
+        .map_err(|_| "Owned Tailscale listener URL could not be parsed.".to_string())?;
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| "Owned Tailscale listener has no valid HTTPS port.".to_string())?;
+
+    if host != entry.dns_name
+        || !(host.ends_with(".ts.net") || host.ends_with(".tailscale.net"))
+        || port != entry.serve_port
+        || entry.upstream_port == 0
+        || entry.upstream_url != format!("http://127.0.0.1:{}", entry.upstream_port)
+        || entry.created_at_unix_ms == 0
+        || entry.config_sha256.len() != 64
+        || !entry
+            .config_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        || entry.config_sha256 != entry.config_sha256.to_ascii_lowercase()
+    {
+        return Err("Owned Tailscale listener record failed validation.".into());
+    }
+    Ok(())
+}
+
+fn read_tailscale_ownership_manifest(
+    path: &Path,
+) -> Result<TailscaleServeOwnershipManifest, String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(empty_tailscale_ownership_manifest());
+        }
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect Tailscale ownership manifest: {error}"
+            ))
+        }
+    };
+    if metadata.file_type().is_symlink()
+        || !metadata.is_file()
+        || metadata.len() > TAILSCALE_OWNERSHIP_MAX_BYTES
+    {
+        return Err("Tailscale ownership manifest is not a safe regular file or exceeds its size limit; it was preserved.".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(
+                "Tailscale ownership manifest permissions are not private; it was preserved."
+                    .into(),
+            );
+        }
+    }
+
+    let bytes = fs::read(path)
+        .map_err(|error| format!("Could not read Tailscale ownership manifest: {error}"))?;
+    let manifest: TailscaleServeOwnershipManifest =
+        serde_json::from_slice(&bytes).map_err(|error| {
+            format!("Tailscale ownership manifest is invalid JSON; it was preserved: {error}")
+        })?;
+    if manifest.schema != TAILSCALE_OWNERSHIP_SCHEMA
+        || manifest.updated_at_unix_ms == 0
+        || manifest.entries.len() > TAILSCALE_OWNERSHIP_MAX_ENTRIES
+    {
+        return Err("Tailscale ownership manifest schema, timestamp or entry count is unsupported; it was preserved.".into());
+    }
+
+    let mut seen = Vec::new();
+    for entry in &manifest.entries {
+        validate_tailscale_ownership_entry(entry)?;
+        if seen.iter().any(|url: &String| url == &entry.listener_url) {
+            return Err("Tailscale ownership manifest contains duplicate listener identities; it was preserved.".into());
+        }
+        seen.push(entry.listener_url.clone());
+    }
+    Ok(manifest)
+}
+
+fn write_tailscale_ownership_manifest(
+    path: &Path,
+    manifest: &TailscaleServeOwnershipManifest,
+) -> Result<(), String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect Tailscale ownership manifest destination; it was not replaced: {error}"
+            ));
+        }
+    };
+
+    if let Some(metadata) = metadata.as_ref() {
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err("Tailscale ownership manifest path is unsafe; it was not replaced.".into());
+        }
+    }
+
+    if manifest.schema != TAILSCALE_OWNERSHIP_SCHEMA
+        || manifest.updated_at_unix_ms == 0
+        || manifest.entries.len() > TAILSCALE_OWNERSHIP_MAX_ENTRIES
+    {
+        return Err("Refusing to write an invalid Tailscale ownership manifest.".into());
+    }
+
+    let mut seen: Vec<&str> = Vec::new();
+    for entry in &manifest.entries {
+        validate_tailscale_ownership_entry(entry)?;
+        if seen.contains(&entry.listener_url.as_str()) {
+            return Err("Refusing to write duplicate Tailscale listener identities.".into());
+        }
+        seen.push(entry.listener_url.as_str());
+    }
+
+    let bytes = serde_json::to_vec_pretty(manifest)
+        .map_err(|error| format!("Could not encode Tailscale ownership manifest: {error}"))?;
+    if bytes.len() as u64 > TAILSCALE_OWNERSHIP_MAX_BYTES {
+        return Err("Tailscale ownership manifest would exceed its size limit.".into());
+    }
+    write_private_atomic(path, &bytes)
+}
+
+fn tailscale_config_fingerprint(listener_url: &str, config: &Value) -> Result<String, String> {
+    let canonical = json!({"listenerUrl": listener_url, "config": config});
+    let bytes = serde_json::to_vec(&canonical).map_err(|error| {
+        format!("Could not canonicalize Tailscale listener configuration: {error}")
+    })?;
+    Ok(format!("{:x}", Sha256::digest(&bytes)))
+}
+
+fn verify_tailscale_config_fingerprint(
+    listener_url: &str,
+    config: &Value,
+    expected: &str,
+) -> Result<String, String> {
+    if expected.len() != 64
+        || !expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || expected != expected.to_ascii_lowercase()
+    {
+        return Err(
+            "Backend did not provide a valid captured Tailscale listener fingerprint; route ownership was not recorded."
+                .into(),
+        );
+    }
+
+    let actual = tailscale_config_fingerprint(listener_url, config)?;
+    if actual != expected {
+        return Err(
+            "Tailscale listener configuration changed between backend verification and native ownership registration; the route was not claimed."
+                .into(),
+        );
+    }
+    Ok(actual)
+}
+
+fn collect_tailscale_proxy_targets(value: &Value, targets: &mut Vec<Option<String>>) {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                if key.eq_ignore_ascii_case("proxy") {
+                    targets.push(child.as_str().map(str::to_string));
+                }
+                collect_tailscale_proxy_targets(child, targets);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_tailscale_proxy_targets(child, targets);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn tailscale_config_has_exact_http_upstream(config: &Value, upstream_port: u16) -> bool {
+    if upstream_port == 0 {
+        return false;
+    }
+    let mut targets = Vec::new();
+    collect_tailscale_proxy_targets(config, &mut targets);
+    !targets.is_empty()
+        && targets.into_iter().all(|target| {
+            let Some(target) = target else { return false };
+            let Ok(url) = url::Url::parse(&target) else {
+                return false;
+            };
+            url.scheme() == "http"
+                && url.host_str() == Some("127.0.0.1")
+                && url.port() == Some(upstream_port)
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+}
+
+fn canonical_tailscale_listener_key(value: &str) -> Option<String> {
+    private_https_origin(value)
+        .or_else(|| private_https_origin(&format!("https://{}", value.trim())))
+}
+
+fn tailscale_web_listener_config(
+    status: &Value,
+    listener_url: &str,
+) -> Result<Option<Value>, String> {
+    let Some(web) = status.get("Web") else {
+        return Ok(None);
+    };
+    let Some(web) = web.as_object() else {
+        return Err(
+            "Tailscale Serve Web status is not an object; ownership was not changed.".into(),
+        );
+    };
+    let mut found: Option<Value> = None;
+    for (listener, config) in web {
+        if canonical_tailscale_listener_key(listener).as_deref() == Some(listener_url) {
+            if found.is_some() {
+                return Err(
+                    "Tailscale Serve status contains an ambiguous duplicate listener identity."
+                        .into(),
+                );
+            }
+            found = Some(config.clone());
+        }
+    }
+    Ok(found)
+}
+
+fn tailscale_serve_status_json(cli: &Path) -> Result<Value, String> {
+    let output = Command::new(cli)
+        .args(["serve", "status", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("Could not query Tailscale Serve status: {error}"))?;
+    if !output.status.success() {
+        return Err("Tailscale Serve status query failed; owned routes were preserved.".into());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| {
+        format!("Tailscale Serve status JSON was invalid; owned routes were preserved: {error}")
+    })
+}
+
+fn disable_verified_tailscale_entry(
+    cli: &Path,
+    entry: &TailscaleServeOwnershipEntry,
+) -> Result<(), String> {
+    validate_tailscale_ownership_entry(entry)?;
+    let status = tailscale_serve_status_json(cli)?;
+    let Some(config) = tailscale_web_listener_config(&status, &entry.listener_url)? else {
+        return Ok(());
+    };
+    if tailscale_config_fingerprint(&entry.listener_url, &config)? != entry.config_sha256
+        || !tailscale_config_has_exact_http_upstream(&config, entry.upstream_port)
+    {
+        return Err(format!(
+            "Tailscale listener {} no longer matches its saved configuration fingerprint; it was preserved.",
+            entry.serve_port
+        ));
+    }
+
+    let serve_arg = format!("--https={}", entry.serve_port);
+    let output = Command::new(cli)
+        .args(["serve", serve_arg.as_str(), "off"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("Could not disable verified owned Tailscale listener: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Tailscale refused to disable verified owned listener {}; its ownership record was retained.",
+            entry.serve_port
+        ));
+    }
+    let after = tailscale_serve_status_json(cli)?;
+    if tailscale_web_listener_config(&after, &entry.listener_url)?.is_some() {
+        return Err(format!(
+            "Tailscale listener {} remains after disable; its ownership record was retained.",
+            entry.serve_port
+        ));
+    }
+    Ok(())
+}
+
+fn cleanup_tailscale_owned_routes(path: &Path) -> Result<(), String> {
+    let _ownership_guard = TAILSCALE_OWNERSHIP_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let mut manifest = read_tailscale_ownership_manifest(path)?;
+    if manifest.entries.is_empty() {
+        return Ok(());
+    }
+    let cli = tailscale_cli()
+        .ok_or_else(|| "Tailscale CLI is unavailable; saved routes were preserved.".to_string())?;
+    let mut retained = Vec::new();
+    let mut problems = Vec::new();
+
+    for entry in &manifest.entries {
+        if let Err(error) = disable_verified_tailscale_entry(&cli, entry) {
+            retained.push(entry.clone());
+            problems.push(error);
+        }
+    }
+    if retained.len() != manifest.entries.len() {
+        manifest.entries = retained;
+        manifest.updated_at_unix_ms = u64::try_from(unix_epoch_millis()).unwrap_or(u64::MAX);
+        write_tailscale_ownership_manifest(path, &manifest)?;
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join(" "))
+    }
+}
+
+fn build_tailscale_ownership_entry(
+    response: &Value,
+) -> Result<TailscaleServeOwnershipEntry, String> {
+    if response.get("reused").and_then(Value::as_bool) != Some(false) {
+        return Err("Only a newly created Tailscale route can be registered as app-owned.".into());
+    }
+    let raw_origin = response
+        .get("public_url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "New Tailscale setup response did not contain a public URL.".to_string())?;
+    let listener_url = private_https_origin(raw_origin).ok_or_else(|| {
+        "New Tailscale setup returned an invalid private HTTPS origin.".to_string()
+    })?;
+    let parsed = url::Url::parse(&listener_url)
+        .map_err(|_| "New Tailscale public origin could not be parsed.".to_string())?;
+    let dns_name = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let response_dns = response
+        .get("dns_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let serve_port = response
+        .get("serve_port")
+        .and_then(Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port != 0)
+        .ok_or_else(|| {
+            "New Tailscale setup response did not contain a valid Serve port.".to_string()
+        })?;
+    let upstream_port = response
+        .get("upstream_port")
+        .and_then(Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port != 0)
+        .ok_or_else(|| {
+            "New Tailscale setup response did not contain a valid loopback upstream port."
+                .to_string()
+        })?;
+
+    if response_dns != dns_name || parsed.port_or_known_default() != Some(serve_port) {
+        return Err(
+            "New Tailscale route identity does not match its returned DNS name and Serve port."
+                .into(),
+        );
+    }
+    let cli = tailscale_cli().ok_or_else(|| {
+        "Tailscale CLI is unavailable; the new route cannot be safely registered.".to_string()
+    })?;
+    let status = tailscale_serve_status_json(&cli)?;
+    let config = tailscale_web_listener_config(&status, &listener_url)?.ok_or_else(|| {
+        "New Tailscale listener was not present in fresh Serve status.".to_string()
+    })?;
+    if !tailscale_config_has_exact_http_upstream(&config, upstream_port) {
+        return Err("New Tailscale listener does not have the exact expected HTTP loopback proxy configuration.".into());
+    }
+    Ok(TailscaleServeOwnershipEntry {
+        listener_url: listener_url.clone(),
+        dns_name,
+        serve_port,
+        upstream_url: format!("http://127.0.0.1:{upstream_port}"),
+        upstream_port,
+        config_sha256: verify_tailscale_config_fingerprint(
+            &listener_url,
+            &config,
+            response
+                .get("serve_config_sha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )?,
+        created_at_unix_ms: u64::try_from(unix_epoch_millis()).unwrap_or(u64::MAX),
+    })
+}
+
+fn register_tailscale_serve_ownership(
+    path: &Path,
+    response: &Value,
+) -> Result<TailscaleServeOwnershipEntry, String> {
+    let _ownership_guard = TAILSCALE_OWNERSHIP_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let entry = build_tailscale_ownership_entry(response)?;
+    let persist = (|| -> Result<(), String> {
+        let mut manifest = read_tailscale_ownership_manifest(path)?;
+        if let Some(existing) = manifest
+            .entries
+            .iter()
+            .find(|existing| existing.listener_url == entry.listener_url)
+        {
+            if existing == &entry {
+                return Ok(());
+            }
+            return Err("A different saved ownership record already exists for this Tailscale listener; it was not overwritten.".into());
+        }
+        if manifest.entries.len() >= TAILSCALE_OWNERSHIP_MAX_ENTRIES {
+            return Err(
+                "Tailscale ownership manifest is full; no existing records were replaced.".into(),
+            );
+        }
+        manifest.entries.push(entry.clone());
+        manifest.updated_at_unix_ms = u64::try_from(unix_epoch_millis()).unwrap_or(u64::MAX);
+        write_tailscale_ownership_manifest(path, &manifest)
+    })();
+
+    if let Err(error) = persist {
+        let rollback = match tailscale_cli() {
+            Some(cli) => disable_verified_tailscale_entry(&cli, &entry),
+            None => Err("Tailscale CLI was unavailable for exact rollback.".into()),
+        };
+        return Err(match rollback {
+            Ok(()) => format!("{error} Registration failed; the exact newly created listener was removed."),
+            Err(rollback_error) => format!(
+                "{error} The route was not registered as owned and was preserved because safe rollback could not be verified: {rollback_error}"
+            ),
+        });
+    }
+    Ok(entry)
+}
+
+#[cfg(test)]
+mod tailscale_serve_ownership_tests {
+    use super::*;
+
+    fn ownership_test_dir(label: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "rdt-connect-tailscale-ownership-{label}-{}-{}",
+            std::process::id(),
+            unix_epoch_millis()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn ownership_test_entry() -> TailscaleServeOwnershipEntry {
+        let config = json!({
+            "Other": {"enabled": true},
+            "Handlers": {
+                "/": {"Proxy": "http://127.0.0.1:48991"}
+            }
+        });
+        let listener_url = "https://machine.ts.net:8451";
+        TailscaleServeOwnershipEntry {
+            listener_url: listener_url.to_string(),
+            dns_name: "machine.ts.net".to_string(),
+            serve_port: 8451,
+            upstream_url: "http://127.0.0.1:48991".to_string(),
+            upstream_port: 48991,
+            config_sha256: tailscale_config_fingerprint(listener_url, &config).unwrap(),
+            created_at_unix_ms: 1,
+        }
+    }
+
+    #[test]
+    fn fingerprint_matches_python_canonical_json_contract() {
+        let entry = ownership_test_entry();
+        assert_eq!(
+            entry.config_sha256,
+            "a411c97a2c9c17a5b1fc6a32a30dd5f004b8d56fe49cf1eb489e035459e635b6"
+        );
+    }
+
+    #[test]
+    fn missing_manifest_is_empty_and_valid_manifest_round_trips() {
+        let root = ownership_test_dir("roundtrip");
+        let path = root.join("tailscale-serve-ownership.json");
+
+        let missing = read_tailscale_ownership_manifest(&path).unwrap();
+        assert!(missing.entries.is_empty());
+
+        let entry = ownership_test_entry();
+        let mut manifest = empty_tailscale_ownership_manifest();
+        manifest.entries.push(entry.clone());
+
+        write_tailscale_ownership_manifest(&path, &manifest).unwrap();
+        let loaded = read_tailscale_ownership_manifest(&path).unwrap();
+
+        assert_eq!(loaded.schema, TAILSCALE_OWNERSHIP_SCHEMA);
+        assert_eq!(loaded.entries, vec![entry]);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn corrupt_manifest_is_rejected_without_modification() {
+        let root = ownership_test_dir("corrupt");
+        let path = root.join("tailscale-serve-ownership.json");
+        let original = b"{ malformed manifest";
+        fs::write(&path, original).unwrap();
+        set_private_permissions(&path, 0o600).unwrap();
+
+        assert!(read_tailscale_ownership_manifest(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn insecure_manifest_permissions_are_rejected_and_preserved() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = ownership_test_dir("unsafe-permissions");
+        let path = root.join("tailscale-serve-ownership.json");
+        let original = b"{ malformed but private content";
+        fs::write(&path, original).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        assert!(read_tailscale_ownership_manifest(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_manifest_is_rejected_and_preserved() {
+        use std::os::unix::fs::symlink;
+
+        let root = ownership_test_dir("symlink");
+        let target = root.join("target.json");
+        let link = root.join("tailscale-serve-ownership.json");
+        let original = b"foreign target must remain unchanged";
+
+        fs::write(&target, original).unwrap();
+        symlink(&target, &link).unwrap();
+
+        assert!(read_tailscale_ownership_manifest(&link).is_err());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), original);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ownership_support_directory_is_private() {
+        let root = ownership_test_dir("private-directory");
+        let directory = root.join("support");
+        ensure_private_directory(&directory).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&directory).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ownership_support_directory_rejects_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = ownership_test_dir("private-directory-symlink");
+        let target = root.join("target");
+        let link = root.join("support-link");
+
+        fs::create_dir(&target).unwrap();
+        symlink(&target, &link).unwrap();
+
+        assert!(ensure_private_directory(&link).is_err());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fingerprint_is_stable_for_equivalent_json() {
+        let a = json!({"Handlers": {"/": {"Proxy": "http://127.0.0.1:8891"}}, "Other": true});
+        let b = json!({"Other": true, "Handlers": {"/": {"Proxy": "http://127.0.0.1:8891"}}});
+        assert_eq!(
+            tailscale_config_fingerprint("https://machine.ts.net:8445", &a).unwrap(),
+            tailscale_config_fingerprint("https://machine.ts.net:8445", &b).unwrap()
+        );
+    }
+
+    #[test]
+    fn fingerprint_changes_when_proxy_changes() {
+        let a = json!({"Handlers": {"/": {"Proxy": "http://127.0.0.1:8891"}}});
+        let b = json!({"Handlers": {"/": {"Proxy": "http://127.0.0.1:8892"}}});
+        assert_ne!(
+            tailscale_config_fingerprint("https://machine.ts.net:8445", &a).unwrap(),
+            tailscale_config_fingerprint("https://machine.ts.net:8445", &b).unwrap()
+        );
+    }
+
+    #[test]
+    fn native_registration_requires_exact_backend_fingerprint() {
+        let config = json!({
+            "Other": {"enabled": true},
+            "Handlers": {"/": {"Proxy": "http://127.0.0.1:48991"}}
+        });
+        let listener = "https://machine.ts.net:8451";
+        let digest = tailscale_config_fingerprint(listener, &config).unwrap();
+
+        assert_eq!(
+            verify_tailscale_config_fingerprint(listener, &config, &digest).unwrap(),
+            digest
+        );
+        assert!(verify_tailscale_config_fingerprint(listener, &config, "").is_err());
+        assert!(verify_tailscale_config_fingerprint(listener, &config, &"0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn only_exact_http_loopback_proxy_is_accepted() {
+        let good = json!({"Handlers": {"/": {"Proxy": "http://127.0.0.1:8891"}}});
+        let bad_host = json!({"Handlers": {"/": {"Proxy": "http://192.168.1.2:8891"}}});
+        let bad_scheme = json!({"Handlers": {"/": {"Proxy": "https://127.0.0.1:8891"}}});
+        let insecure = json!({"Handlers": {"/": {"Proxy": "https+insecure://127.0.0.1:8891"}}});
+        let mixed = json!({"Handlers": {
+            "/": {"Proxy": "http://127.0.0.1:8891"},
+            "/extra": {"Proxy": "http://127.0.0.1:8892"}
+        }});
+        assert!(tailscale_config_has_exact_http_upstream(&good, 8891));
+        assert!(!tailscale_config_has_exact_http_upstream(&bad_host, 8891));
+        assert!(!tailscale_config_has_exact_http_upstream(&bad_scheme, 8891));
+        assert!(!tailscale_config_has_exact_http_upstream(&insecure, 8891));
+        assert!(!tailscale_config_has_exact_http_upstream(&mixed, 8891));
+    }
+
+    #[test]
+    fn listener_lookup_is_exact() {
+        let status = json!({"Web": {
+            "https://machine.ts.net:8445": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8891"}}},
+            "machine.ts.net:8446": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8892"}}}
+        }});
+        assert!(
+            tailscale_web_listener_config(&status, "https://machine.ts.net:8445")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            tailscale_web_listener_config(&status, "https://machine.ts.net:8446")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            tailscale_web_listener_config(&status, "https://machine.ts.net:8447")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn ownership_record_rejects_changed_upstream_and_digest() {
+        let entry = TailscaleServeOwnershipEntry {
+            listener_url: "https://machine.ts.net:8445".into(),
+            dns_name: "machine.ts.net".into(),
+            serve_port: 8445,
+            upstream_url: "http://127.0.0.1:8891".into(),
+            upstream_port: 8891,
+            config_sha256: "a".repeat(64),
+            created_at_unix_ms: 1,
+        };
+        assert!(validate_tailscale_ownership_entry(&entry).is_ok());
+        let mut changed = entry.clone();
+        changed.upstream_url = "http://127.0.0.1:8892".into();
+        assert!(validate_tailscale_ownership_entry(&changed).is_err());
+        let mut bad = entry;
+        bad.config_sha256 = "invalid".into();
+        assert!(validate_tailscale_ownership_entry(&bad).is_err());
     }
 }
 
@@ -10410,6 +11287,9 @@ fn show_about_panel_on_top() {
     unsafe {
         application.orderFrontStandardAboutPanelWithOptions(&options);
     }
+
+    // Reactivate after creating the panel, before ordering its window forward.
+    application.activate();
 
     // Locate the actual standard About panel; keyWindow() may refer to another window.
     let windows = application.windows();
@@ -14815,7 +15695,7 @@ fn main() {
             get_model_download_status, start_model_download, cancel_model_download, delete_rdt_model_caches, open_easywhisper_model_manager,
             get_local_https_status, pick_tls_file, setup_local_https_certificate, link_local_https_certificate, trust_local_https_ca, remove_rdt_https_trust, set_local_transport,
             get_tailscale_status, get_remote_access_diagnostics, enable_private_access, generate_pairing_qr,
-            list_pair_requests, approve_pair_request, deny_pair_request,
+            retire_pairing_qr, list_pair_requests, approve_pair_request, deny_pair_request,
             list_paired_devices, revoke_paired_device, open_about_link, open_windows_installation_guide, open_youtube_channel, get_apple_gpu_display_label, get_lifetime_statistics, get_server_token, get_inference_device_preference, set_inference_device_preference, set_native_benchmark_starting, is_hardware_optimization_supported, is_first_run_hardware_optimization_required, start_hardware_candidate_backend, stop_hardware_candidate_backend, run_hardware_native_benchmark, get_native_benchmark_diagnostics, finalize_hardware_optimization, get_hardware_optimization_profile, apply_hardware_optimization_profile, clear_hardware_optimization_active_profile, cancel_native_benchmark, get_hardware_candidate_demotions, record_hardware_candidate_outcome
         ])
         .build(context)
@@ -16402,5 +17282,90 @@ mod model_download_registration_lock_tests {
         .join();
 
         assert!(lock_model_download_registration_stores(&pid_store, log_store.as_ref(),).is_err());
+    }
+}
+
+#[cfg(test)]
+mod remote_pairing_origin_tests {
+    use super::*;
+
+    const O: &str = "https://mac.tail1234.ts.net:8444";
+    fn url_with(token: &str) -> String {
+        format!("{O}/pair#{token}")
+    }
+
+    #[test]
+    fn accepts_actual_backend_pairing_shape() {
+        let token = "a".repeat(43);
+        assert_eq!(pairing_url_origin(&url_with(&token)).as_deref(), Some(O));
+        assert_eq!(private_https_origin(&format!("{O}/")).as_deref(), Some(O));
+    }
+
+    #[test]
+    fn rejects_malformed_or_unsafe_shapes() {
+        let token = "a".repeat(43);
+        for bad in [
+            format!("{O}/pair"),
+            format!("{O}/pair#short"),
+            format!("{O}/other#{token}"),
+            format!("{O}/pair?x=1#{token}"),
+            format!("https+insecure://mac.ts.net:8446/pair#{token}"),
+            format!("http://mac.ts.net/pair#{token}"),
+            format!("https://127.0.0.1:8888/pair#{token}"),
+            format!("https://u@mac.ts.net/pair#{token}"),
+        ] {
+            assert!(pairing_url_origin(&bad).is_none());
+        }
+        assert!(private_https_origin("https+insecure://mac.ts.net:8446").is_none());
+    }
+
+    #[test]
+    fn status_must_be_verified_healthy() {
+        let ok = json!({"ready": true, "route_state": "healthy", "public_url": O, "route_health": {"selected_port": 8444}});
+        assert_eq!(verified_status_origin(&ok).unwrap(), O);
+        for bad in [
+            json!({"ready": true, "public_url": O}),
+            json!({"ready": true, "route_state": "unhealthy", "public_url": O, "route_health": {"selected_port": 8444}}),
+            json!({"ready": false, "route_state": "healthy", "public_url": O, "route_health": {"selected_port": 8444}}),
+            json!({"ready": true, "route_state": "healthy", "public_url": O, "route_health": {"selected_port": null}}),
+            json!({"ready": true, "route_state": "healthy", "public_url": "https+insecure://mac.ts.net:8446", "route_health": {"selected_port": 8446}}),
+        ] {
+            assert!(verified_status_origin(&bad).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod pairing_qr_expiry_validation_tests {
+    use super::validate_pairing_qr_expiry;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_future_numeric_expiry_unchanged() {
+        let response = json!({"expires_at": 101.25});
+        assert_eq!(
+            validate_pairing_qr_expiry(&response, 100.0).unwrap(),
+            101.25
+        );
+    }
+
+    #[test]
+    fn rejects_missing_null_and_nonnumeric_expiry() {
+        assert!(validate_pairing_qr_expiry(&json!({}), 100.0).is_err());
+        assert!(validate_pairing_qr_expiry(&json!({"expires_at": null}), 100.0).is_err());
+        assert!(validate_pairing_qr_expiry(&json!({"expires_at": "101.0"}), 100.0).is_err());
+        assert!(validate_pairing_qr_expiry(&json!({"expires_at": true}), 100.0).is_err());
+    }
+
+    #[test]
+    fn rejects_expired_and_boundary_expiry() {
+        assert!(validate_pairing_qr_expiry(&json!({"expires_at": 99.0}), 100.0).is_err());
+        assert!(validate_pairing_qr_expiry(&json!({"expires_at": 100.0}), 100.0).is_err());
+    }
+
+    #[test]
+    fn rejects_nonfinite_current_clock() {
+        assert!(validate_pairing_qr_expiry(&json!({"expires_at": 101.0}), f64::NAN).is_err());
+        assert!(validate_pairing_qr_expiry(&json!({"expires_at": 101.0}), f64::INFINITY).is_err());
     }
 }

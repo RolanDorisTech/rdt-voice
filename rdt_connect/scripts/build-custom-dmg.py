@@ -145,8 +145,8 @@ def main():
     if not source_guide.is_file():
         stop(f"approved repository Installation_Guide.html is missing: {source_guide}")
     TEMPLATE.parent.mkdir(parents=True, exist_ok=True)
-    # Preserve the checked-in guide's macOS FinderInfo and ResourceFork.
-    # Path.write_bytes() silently drops both extended attributes.
+    # Repository source defines guide content, not machine-local Finder metadata.
+    # Stage identical HTML bytes, then create Finder metadata on the staged file.
     def read_xattr_bytes(path, attr, label):
         result = subprocess.run(
             ["/usr/bin/xattr", "-px", attr, str(path)],
@@ -162,6 +162,12 @@ def main():
         except ValueError:
             stop(f"could not decode {attr} metadata for {label}")
 
+    # Remove only the generated staging file so stale attributes cannot pass.
+    if TEMPLATE.is_symlink() or TEMPLATE.is_file():
+        TEMPLATE.unlink()
+    elif TEMPLATE.exists():
+        stop(f"generated guide staging path is not a regular file: {TEMPLATE}")
+
     copy_result = subprocess.run(
         [
             "/usr/bin/ditto", "--rsrc", "--extattr", "--acl",
@@ -173,14 +179,12 @@ def main():
         check=False,
     )
     if copy_result.returncode != 0:
-        stop(f"could not stage Installation_Guide.html with metadata: {copy_result.stderr.strip()}")
+        stop(f"could not stage Installation_Guide.html: {copy_result.stderr.strip()}")
 
-    for attr in ("com.apple.FinderInfo", "com.apple.ResourceFork"):
-        source_value = read_xattr_bytes(source_guide, attr, "repository guide")
-        staged_value = read_xattr_bytes(TEMPLATE, attr, "staged guide")
-        if source_value != staged_value:
-            stop(f"staged guide metadata differs from repository source: {attr}")
-    print("PASS: staged Installation Guide preserves FinderInfo and ResourceFork exactly.")
+    if not TEMPLATE.is_file() or TEMPLATE.read_bytes() != source_guide.read_bytes():
+        stop("staged guide HTML is not byte-identical to the approved repository source.")
+
+    print("PASS: staged Installation Guide HTML is byte-identical to repository source.")
     print(f"Staged approved Installation Guide: {TEMPLATE}")
     # Apply the permanent repository icon to the staged guide, never Downloads.
     guide_icon = ROOT / "assets" / "macos-dmg-template" / "rdt_connect_guide_icon_240.png"

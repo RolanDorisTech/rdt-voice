@@ -26,10 +26,6 @@ WORKER_REPLACEMENTS = [
         'const ORT_WASM_DIST = new URL("./assets/rdt-offline-runtime/modern/", import.meta.url).href;',
     ),
     (
-        'import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/transformers.min.js";',
-        'import { pipeline, env } from "./assets/rdt-offline-runtime/modern/transformers.min.js";',
-    ),
-    (
         'new URL("./rdt-easywhisper-compat-sequential-r71.min.js", import.meta.url).href',
         'new URL("./assets/rdt-offline-runtime/modern/rdt-easywhisper-compat-sequential-r71.min.js", import.meta.url).href',
     ),
@@ -42,6 +38,46 @@ WORKER_REPLACEMENTS = [
         'new URL("./assets/rdt-offline-runtime/legacy/ort-wasm.wasm", import.meta.url).href',
     ),
 ]
+
+WORKER_STATIC_IMPORT = (
+    'import { pipeline, env } from '
+    '"https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/transformers.min.js";'
+)
+WORKER_STATIC_IMPORT_LOCAL = (
+    'import { pipeline, env } from "./assets/rdt-offline-runtime/modern/transformers.min.js";'
+)
+WORKER_DYNAMIC_IMPORT = (
+    'const { pipeline, env } = await import(TF_DIST + "transformers.min.js");'
+)
+WORKER_LOCAL_TF_DIST = (
+    'const TF_DIST = new URL("./assets/rdt-offline-runtime/modern/", import.meta.url).href;'
+)
+
+
+def patch_worker_source(worker):
+    for old, new in WORKER_REPLACEMENTS:
+        count = worker.count(old)
+        if count != 1:
+            fail(f"worker patch expected one match, found {count}: {old[:90]}")
+        worker = worker.replace(old, new, 1)
+
+    static_count = worker.count(WORKER_STATIC_IMPORT)
+    dynamic_count = worker.count(WORKER_DYNAMIC_IMPORT)
+    local_tf_dist_count = worker.count(WORKER_LOCAL_TF_DIST)
+
+    if static_count == 1 and dynamic_count == 0:
+        worker = worker.replace(WORKER_STATIC_IMPORT, WORKER_STATIC_IMPORT_LOCAL, 1)
+    elif static_count == 0 and dynamic_count == 1 and local_tf_dist_count == 1:
+        pass
+    else:
+        fail(
+            "worker Transformers import form is not uniquely supported "
+            f"(static={static_count}, dynamic={dynamic_count}, "
+            f"local_tf_dist={local_tf_dist_count})"
+        )
+
+    return worker
+
 
 def fail(message):
     raise SystemExit("STOP: " + message)
@@ -132,6 +168,127 @@ def refresh_inline_script_csp(document):
         fail(f"CSP inline script hashes remain missing: {len(missing)}")
     return document
 
+
+REMOTE_ORIGIN_TRANSFORM = "rdt-connect-offline-easywhisper-remote-origin-v3"
+REMOTE_ORIGIN_MARKER = "/* RDT_CONNECT_REMOTE_ORIGIN_V1 */"
+
+def patch_connect_remote_backend_origin(index_html):
+    def replace_once(document, old, new, label):
+        count = document.count(old)
+        if count != 1:
+            fail(f'{label}: expected one source match, found {count}')
+        return document.replace(old, new, 1)
+    """Give paired remote HTTPS pages a same-origin API default; preserve local defaults."""
+    if REMOTE_ORIGIN_MARKER in index_html:
+        fail("Connect remote-origin transformation is already present")
+    old_helper = re.compile(
+        r"function rdtDefaultLocalBackendUrl\(port = FALLBACK_PORT\)\s*\{.*?"
+        r"const RDT_DEFAULT_BACKEND_URL = rdtDefaultLocalBackendUrl\(FALLBACK_PORT\);[^\n]*\n"
+        r"\s*const RDT_LOOPBACK_HOSTS = \[\"127\.0\.0\.1\",\"localhost\"\];[^\n]*",
+        re.S,
+    )
+    new_helper = """/* RDT_CONNECT_REMOTE_ORIGIN_V1 */
+const RDT_LOOPBACK_HOSTS = ["127.0.0.1","localhost","::1"];
+function rdtDefaultLocalBackendUrl(port = FALLBACK_PORT){
+  const scheme = (typeof window !== "undefined" && window.location.protocol === "https:") ? "https" : "http";
+  return `${scheme}://127.0.0.1:${String(port || FALLBACK_PORT)}`;
+}
+function rdtIsRemoteBackendPage(){
+  if(typeof window === "undefined" || !window.location) return false;
+  const loc = window.location;
+  if(loc.protocol !== "https:" || RDT_LOOPBACK_HOSTS.includes(loc.hostname)) return false;
+  return !(loc.hostname.toLowerCase() === "rolandoristech.github.io" &&
+    String(loc.pathname || "").startsWith("/rdt-voice/"));
+}
+function rdtDefaultBackendUrl(port = FALLBACK_PORT){
+  return rdtIsRemoteBackendPage() ? window.location.origin : rdtDefaultLocalBackendUrl(port);
+}
+const RDT_DEFAULT_BACKEND_URL = rdtDefaultBackendUrl(FALLBACK_PORT);"""
+    index_html, count = old_helper.subn(new_helper, index_html, count=1)
+    if count != 1:
+        fail("remote-origin transformation could not identify the original default URL helper")
+
+    index_html = replace_once(
+        index_html,
+        "const h = u.hostname;",
+        "const h = u.hostname;\n"
+        "    if(rdtIsRemoteBackendPage() && u.origin === window.location.origin) return true;",
+        "same-origin backend URL allow rule",
+    )
+    index_html = replace_once(
+        index_html,
+        "const [backends,setBackends]=useState([{id:\"default\",url:RDT_DEFAULT_BACKEND_URL,name:\"Local 8888\",selected:true}]);",
+        "const [backends,setBackends]=useState([{id:\"default\",url:RDT_DEFAULT_BACKEND_URL,name:rdtIsRemoteBackendPage() ? \"RDT Voice\" : \"Local 8888\",selected:true}]);",
+        "initial default backend row",
+    )
+    index_html = replace_once(
+        index_html,
+        "const defaultBaseUrl = useMemo(()=>rdtDefaultLocalBackendUrl(port), [port]);",
+        "const defaultBaseUrl = useMemo(()=>rdtDefaultBackendUrl(port), [port]);",
+        "settings default backend URL",
+    )
+
+    lines = index_html.splitlines(keepends=True)
+    starts = [
+        i for i, line in enumerate(lines)
+        if line.strip() == "const preferred = new URL(rdtDefaultLocalBackendUrl(savedPort));"
+    ]
+    if len(starts) != 1:
+        fail(f"saved default backend migration anchor count was {len(starts)}")
+    start = starts[0]
+    ends = [
+        i for i in range(start + 1, min(len(lines), start + 8))
+        if "return {...p,url:u.toString().replace(/\\/$/,\"\"),name:`Local ${savedPort}`};" in lines[i]
+    ]
+    if len(ends) != 1:
+        fail("saved default backend migration return was not found exactly once")
+    end = ends[0]
+    indent = lines[start][:len(lines[start]) - len(lines[start].lstrip())]
+    lines[start:end + 1] = [
+        indent + "const preferred = new URL(rdtDefaultBackendUrl(savedPort));\n",
+        indent + "return {...p,url:preferred.origin,name:rdtIsRemoteBackendPage() ? \"RDT Voice\" : `Local ${savedPort}`};\n",
+    ]
+    index_html = "".join(lines)
+
+    index_html = replace_once(
+        index_html,
+        "catch(e){return {...p,url:rdtDefaultLocalBackendUrl(savedPort),name:`Local ${savedPort}`}}",
+        "catch(e){return {...p,url:rdtDefaultBackendUrl(savedPort),name:rdtIsRemoteBackendPage() ? \"RDT Voice\" : `Local ${savedPort}`}}",
+        "malformed saved-default fallback",
+    )
+    index_html = replace_once(
+        index_html,
+        'const migrated = migratedRaw.length ? migratedRaw : [{id:"default",url:rdtDefaultLocalBackendUrl(savedPort),name:`Local ${savedPort}`,selected:true}];',
+        'const migrated = migratedRaw.length ? migratedRaw : [{id:"default",url:rdtDefaultBackendUrl(savedPort),name:rdtIsRemoteBackendPage() ? "RDT Voice" : `Local ${savedPort}`,selected:true}];',
+        "empty saved-default fallback",
+    )
+
+    lines = index_html.splitlines(keepends=True)
+    effects = [
+        i for i, line in enumerate(lines)
+        if 'useEffect(()=>{ setBackends(prev=>prev.map(b=>{ if(b.id==="default"){' in line
+        and '},[port]);' in line
+    ]
+    if len(effects) != 1:
+        fail(f"default-backend port-change effect count was {len(effects)}")
+    i = effects[0]
+    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    lines[i:i + 1] = [
+        indent + 'useEffect(()=>{ setBackends(prev=>prev.map(b=>{\n',
+        indent + '  if(b.id==="default"){\n',
+        indent + '    try{const u=new URL(b.url); if(!RDT_LOOPBACK_HOSTS.includes(u.hostname)) return b;}catch(e){}\n',
+        indent + '    return {...b,url:rdtDefaultBackendUrl(port),name:rdtIsRemoteBackendPage() ? "RDT Voice" : `Local ${port}`};\n',
+        indent + '  }\n',
+        indent + '  return b;\n',
+        indent + '})); },[port]);\n',
+    ]
+    index_html = "".join(lines)
+
+    if index_html.count(REMOTE_ORIGIN_MARKER) != 1:
+        fail("remote-origin transformation marker count is not one")
+    return index_html
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo-root", required=True)
@@ -207,6 +364,7 @@ def main():
         if guard not in index_html:
             fail(f"verified Alpha index is missing Connect protection: {guard}")
     index_html = index_html.replace("</head>", marker + "\n</head>", 1)
+    index_html = patch_connect_remote_backend_origin(index_html)
     index_html = refresh_inline_script_csp(index_html)
     index_path.write_text(index_html, encoding="utf-8")
 
@@ -217,10 +375,7 @@ def main():
     if sha256(worker_path) != source_worker_sha256:
         fail("staged worker.js does not match the verified Alpha source before transformation")
     worker = worker_path.read_text(encoding="utf-8")
-    for old, new in WORKER_REPLACEMENTS:
-        if worker.count(old) != 1:
-            fail(f"worker patch expected one match, found {worker.count(old)}: {old[:90]}")
-        worker = worker.replace(old, new, 1)
+    worker = patch_worker_source(worker)
 
     modern_transformers = runtime / "modern/transformers.min.js"
     compat_text = compat.read_text(encoding="utf-8")
@@ -317,7 +472,7 @@ def main():
             "staged_sha256": sha256(worker_path),
         },
         "index.html": {
-            "transform": "rdt-connect-offline-easywhisper-v2",
+            "transform": REMOTE_ORIGIN_TRANSFORM,
             "source_sha256": source_index_sha256,
             "staged_sha256": sha256(index_path),
         },
@@ -392,6 +547,9 @@ def main():
         fail("embedded transformed index hash does not match staged index")
     if index_path.read_text(encoding="utf-8").count('<meta name="rdt-connect-offline-easywhisper" content="disabled">') != 1:
         fail("offline EasyWhisper marker must occur exactly once in staged index.html")
+    staged_index = index_path.read_text(encoding="utf-8")
+    if staged_index.count(REMOTE_ORIGIN_MARKER) != 1 or "function rdtDefaultBackendUrl(" not in staged_index:
+        fail("Connect remote-origin transformation is missing from staged index.html")
 
     print(f"PASS: verified all {len(entries)} deployed runtime files and hashes")
     print(f"PASS: verified all {len(actual_files)} embedded web files and hashes")

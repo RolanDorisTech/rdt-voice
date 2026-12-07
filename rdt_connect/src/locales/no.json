@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Bygget {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Generer en ny QR-kode når privat tilgang er klar.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Generer en QR-kode med kort levetid når privat tilgang er klar.",
     "msg.generate_qr.b8192405": "Generer QR",
+    "msg.regenerate_qr.83b7a2ce": "Generer QR på nytt",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Generer QR-koden med kort levetid, skann den med telefonen, og godkjenn deretter forespørselen i trinn 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Gjør denne modellen klar",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Fortsett",
     "msg.open_model_storage_folder.1d43": "Åpne",
     "msg.stop_server_to_change_default_folder.1d43": "Stopp serveren før du endrer standardmappen.",
-    "msg.could_not_open_model_storage_folder.1d43": "Kunne ikke åpne denne mappen: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Kunne ikke åpne denne mappen: {error}",
+    "msg.remote_server_stopped.1d48": "Start den lokale serveren for å bruke fjerntilgang.",
+    "msg.remote_server_starting.1d48": "Den lokale serveren starter. Fjerntilgang kontrolleres automatisk.",
+    "msg.remote_server_stopping.1d48": "Den lokale serveren stoppes.",
+    "msg.remote_checking.1d48": "Kontrollerer privat fjerntilgang…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale er ikke tilgjengelig. Installer Tailscale og logg inn; RDT Connect oppdager det automatisk.",
+    "msg.remote_backend_outdated.1d48": "Serveren som kjører er fra en eldre versjon og kan ikke verifisere privat tilgang. Stopp og start den lokale serveren på nytt.",
+    "msg.remote_route_absent.1d48": "Setter opp privat HTTPS-tilgang automatisk…",
+    "msg.remote_route_mismatch.1d48": "En Tailscale-rute for denne porten bruker en annen tilkoblingstype og ble latt være uendret. Du kan opprette en separat privat rute.",
+    "msg.remote_route_unhealthy.1d48": "En privat rute finnes, men svarer ikke ennå. RDT Connect fortsetter å kontrollere uten å endre den.",
+    "msg.remote_ready.1d48": "Privat HTTPS-tilgang er verifisert og klar.",
+    "msg.remote_route_absent_manual.1d48": "Privat HTTPS-tilgang er ikke satt opp ennå. Velg Sett opp fjerntilgang.",
+    "msg.remote_busy_operation.1d48": "Vent til den pågående operasjonen er ferdig, og prøv igjen.",
+    "msg.remote_check_again.1d48": "Kontroller på nytt",
+    "msg.remote_pairing_link_retired.1d48": "Paringslenken ble trukket tilbake fordi den private tilgangen endret seg. Opprett en ny QR-kode.",
+    "msg.remote_qr_unavailable_label.1d48": "QR-generering er ikke tilgjengelig. {reason}",
+    "msg.remote_qr_available_label.1d48": "QR-generering er tilgjengelig."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Brukt\nGenerer en ny QR-kode nedenfor.",
+    "msg.settings_brand_tagline.1d53": "Lokal KI gjort enkelt · Privat transkribering på enheten",
+    "msg.settings_downloaded_models_aria.1d53": "Nedlastede RDT Connect-modeller",
+    "msg.settings_delete_models_title.1d53": "Bare de nedlastede RDT Connect-modellene du velger, blir slettet."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Installer oppdateringer automatisk ved neste omstart",
   "msg.install_verified_updates_on_app_restart.1d30": "Når du velger å starte RDT Connect på nytt, lastes oppdateringen ned og verifiseres før appen åpnes igjen. Appen starter aldri på nytt av seg selv."

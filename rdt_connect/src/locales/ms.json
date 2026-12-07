@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Dibina pada {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Jana kod QR baharu selepas akses peribadi sedia.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Jana kod QR yang sah untuk tempoh singkat selepas akses peribadi sedia.",
     "msg.generate_qr.b8192405": "Jana QR",
+    "msg.regenerate_qr.83b7a2ce": "Jana Semula QR",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Jana kod QR jangka pendek, imbas dengan telefon, kemudian luluskan permintaan dalam langkah 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Sediakan model ini",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Teruskan",
     "msg.open_model_storage_folder.1d43": "Buka",
     "msg.stop_server_to_change_default_folder.1d43": "Hentikan pelayan dahulu untuk menukar folder lalai.",
-    "msg.could_not_open_model_storage_folder.1d43": "Tidak dapat membuka folder ini: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Tidak dapat membuka folder ini: {error}",
+    "msg.remote_server_stopped.1d48": "Mulakan pelayan setempat untuk menggunakan akses jauh.",
+    "msg.remote_server_starting.1d48": "Pelayan setempat sedang dimulakan. Akses jauh akan disemak secara automatik.",
+    "msg.remote_server_stopping.1d48": "Pelayan setempat sedang dihentikan.",
+    "msg.remote_checking.1d48": "Menyemak akses jauh peribadi…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale tidak tersedia. Pasang Tailscale dan log masuk; RDT Connect akan mengesannya secara automatik.",
+    "msg.remote_backend_outdated.1d48": "Pelayan yang berjalan ialah binaan lama dan tidak dapat mengesahkan akses peribadi. Henti dan mulakan semula pelayan setempat.",
+    "msg.remote_route_absent.1d48": "Menyediakan akses HTTPS peribadi secara automatik…",
+    "msg.remote_route_mismatch.1d48": "Laluan Tailscale untuk port ini menggunakan jenis sambungan berbeza dan dibiarkan tidak berubah. Anda boleh mencipta laluan peribadi yang berasingan.",
+    "msg.remote_route_unhealthy.1d48": "Laluan peribadi wujud tetapi belum membalas. RDT Connect terus menyemak tanpa mengubahnya.",
+    "msg.remote_ready.1d48": "Akses HTTPS peribadi telah disahkan dan sedia.",
+    "msg.remote_route_absent_manual.1d48": "Akses HTTPS peribadi belum disediakan. Pilih Sediakan akses jauh.",
+    "msg.remote_busy_operation.1d48": "Tunggu sehingga operasi semasa selesai, kemudian cuba lagi.",
+    "msg.remote_check_again.1d48": "Semak semula",
+    "msg.remote_pairing_link_retired.1d48": "Pautan pemasangan ditarik balik kerana akses peribadi berubah. Jana kod QR baharu.",
+    "msg.remote_qr_unavailable_label.1d48": "Penjanaan QR tidak tersedia. {reason}",
+    "msg.remote_qr_available_label.1d48": "Penjanaan QR tersedia."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Telah digunakan\nJana kod QR baharu di bawah.",
+    "msg.settings_brand_tagline.1d53": "AI setempat dengan mudah · Transkripsi peribadi pada peranti",
+    "msg.settings_downloaded_models_aria.1d53": "Model RDT Connect yang dimuat turun",
+    "msg.settings_delete_models_title.1d53": "Hanya model RDT Connect yang dimuat turun dan dipilih akan dipadamkan."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Pasang kemas kini secara automatik pada mula semula seterusnya",
   "msg.install_verified_updates_on_app_restart.1d30": "Apabila anda memilih untuk memulakan semula RDT Connect, kemas kini dimuat turun dan disahkan sebelum dibuka semula. Aplikasi tidak dimulakan semula dengan sendiri."

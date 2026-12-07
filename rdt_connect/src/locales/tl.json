@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Binuo noong {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Gumawa ng bagong QR kapag handa na ang pribadong access.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Gumawa ng panandaliang QR kapag handa na ang pribadong access.",
     "msg.generate_qr.b8192405": "Gumawa ng QR",
+    "msg.regenerate_qr.83b7a2ce": "Muling bumuo ng QR",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Gumawa ng panandaliang QR, i-scan ito gamit ang telepono, pagkatapos aprubahan ang request sa step 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Ihanda ang modelong ito",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Magpatuloy",
     "msg.open_model_storage_folder.1d43": "Buksan",
     "msg.stop_server_to_change_default_folder.1d43": "Ihinto muna ang server upang mapalitan ang default na folder.",
-    "msg.could_not_open_model_storage_folder.1d43": "Hindi mabuksan ang folder na ito: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Hindi mabuksan ang folder na ito: {error}",
+    "msg.remote_server_stopped.1d48": "Simulan ang lokal na server para magamit ang remote access.",
+    "msg.remote_server_starting.1d48": "Sinisimulan ang lokal na server. Awtomatikong susuriin ang remote access.",
+    "msg.remote_server_stopping.1d48": "Pinipigilan ang lokal na server.",
+    "msg.remote_checking.1d48": "Sinusuri ang pribadong remote access…",
+    "msg.remote_tailscale_unavailable.1d48": "Hindi available ang Tailscale. I-install ang Tailscale at mag-sign in; awtomatiko itong made-detect ng RDT Connect.",
+    "msg.remote_backend_outdated.1d48": "Mas lumang build ang tumatakbong server at hindi nito ma-verify ang pribadong access. Ihinto at muling simulan ang lokal na server.",
+    "msg.remote_route_absent.1d48": "Awtomatikong inaayos ang pribadong HTTPS access…",
+    "msg.remote_route_mismatch.1d48": "Ibang uri ng koneksyon ang gamit ng Tailscale route para sa port na ito at hindi ito ginalaw. Maaari kang gumawa ng hiwalay na pribadong route.",
+    "msg.remote_route_unhealthy.1d48": "May pribadong route pero hindi pa ito tumutugon. Patuloy itong susuriin ng RDT Connect nang hindi binabago.",
+    "msg.remote_ready.1d48": "Na-verify at handa na ang pribadong HTTPS access.",
+    "msg.remote_route_absent_manual.1d48": "Hindi pa naka-set up ang pribadong HTTPS access. Piliin ang Mag-set up ng remote access.",
+    "msg.remote_busy_operation.1d48": "Hintaying matapos ang kasalukuyang operasyon, saka subukan ulit.",
+    "msg.remote_check_again.1d48": "Suriin ulit",
+    "msg.remote_pairing_link_retired.1d48": "Binawi ang pairing link dahil nagbago ang pribadong access. Gumawa ng bagong QR code.",
+    "msg.remote_qr_unavailable_label.1d48": "Hindi available ang paggawa ng QR. {reason}",
+    "msg.remote_qr_available_label.1d48": "Available ang paggawa ng QR."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Nagamit na\nGumawa ng bagong QR code sa ibaba.",
+    "msg.settings_brand_tagline.1d53": "Madaling gamitin ang lokal na AI · Pribadong transkripsyon sa device",
+    "msg.settings_downloaded_models_aria.1d53": "Mga na-download na modelo ng RDT Connect",
+    "msg.settings_delete_models_title.1d53": "Ang mga napiling na-download na modelo lang ng RDT Connect ang tatanggalin."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Awtomatikong i-install ang mga update sa susunod na pag-restart",
   "msg.install_verified_updates_on_app_restart.1d30": "Kapag pinili mong i-restart ang RDT Connect, ida-download at ibe-verify ang update bago muling magbukas. Hindi ito kusang magre-restart."

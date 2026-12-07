@@ -1,6 +1,23 @@
 #!/bin/bash
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MARKER_FILE="$SCRIPT_DIR/build-id-sequence.txt"
+if [[ ! -s "$MARKER_FILE" ]]; then
+  echo "ERROR: authoritative macOS build sequence file is missing: $MARKER_FILE" >&2
+  exit 2
+fi
+SEQUENCE_MARKER="$(tr -d '[:space:]' < "$MARKER_FILE")"
+if [[ ! "$SEQUENCE_MARKER" =~ ^1[A-KM-Z][0-9]{2}$ ]]; then
+  echo "ERROR: invalid macOS build marker in sequence file: $SEQUENCE_MARKER" >&2
+  exit 2
+fi
+if [[ -n "${RDT_BUILD_ID:-}" && "$RDT_BUILD_ID" != "$SEQUENCE_MARKER" ]]; then
+  echo "ERROR: inherited RDT_BUILD_ID conflicts with the authoritative sequence file: $RDT_BUILD_ID != $SEQUENCE_MARKER" >&2
+  exit 2
+fi
+export RDT_BUILD_ID="$SEQUENCE_MARKER"
+echo "macOS resource build marker: $RDT_BUILD_ID"
+
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT_INPUT="${1:-}"
 if [[ -z "$REPO_ROOT_INPUT" ]]; then
@@ -43,9 +60,27 @@ echo "PASS: normalized repository root and all pinned runtime inputs verified."
 VOICE_WEB_SOURCE="${RDT_VOICE_WEB_SOURCE:-$HOME/dev/rdt-voice/alpha_testing}"
 if [[ ! -d "$VOICE_WEB_SOURCE" ]]; then echo "ERROR: canonical RDT Voice Alpha Testing source missing: $VOICE_WEB_SOURCE" >&2; exit 2; fi
 VOICE_WEB_SOURCE="$(cd "$VOICE_WEB_SOURCE" && pwd)"
-CONNECT_BACKEND_SOURCE="${RDT_VOICE_BACKEND_SOURCE:-$HOME/dev/rdt-voice/backend/server.py}"
-if [[ ! -s "$CONNECT_BACKEND_SOURCE" ]]; then echo "ERROR: canonical RDT Voice backend source missing: $CONNECT_BACKEND_SOURCE" >&2; exit 2; fi
-echo "PASS: using canonical RDT Voice frontend and backend sources."
+EXPECTED_CONNECT_BACKEND_SOURCE="$REPO_ROOT/backend/apple/server.py"
+if [[ ! -s "$EXPECTED_CONNECT_BACKEND_SOURCE" ]]; then
+  echo "ERROR: repository-owned Connect Apple backend source missing: $EXPECTED_CONNECT_BACKEND_SOURCE" >&2
+  exit 2
+fi
+EXPECTED_CONNECT_BACKEND_SOURCE="$(cd "$(dirname "$EXPECTED_CONNECT_BACKEND_SOURCE")" && pwd)/server.py"
+if [[ -n "${RDT_VOICE_BACKEND_SOURCE:-}" ]]; then
+  REQUESTED_BACKEND_SOURCE="$(cd "$(dirname "$RDT_VOICE_BACKEND_SOURCE")" 2>/dev/null && pwd)/$(basename "$RDT_VOICE_BACKEND_SOURCE")" || {
+    echo "ERROR: RDT_VOICE_BACKEND_SOURCE override does not resolve." >&2
+    exit 2
+  }
+  if [[ "$REQUESTED_BACKEND_SOURCE" != "$EXPECTED_CONNECT_BACKEND_SOURCE" ]]; then
+    echo "ERROR: refusing a non-Connect backend source override: $REQUESTED_BACKEND_SOURCE" >&2
+    echo "Required source: $EXPECTED_CONNECT_BACKEND_SOURCE" >&2
+    exit 2
+  fi
+fi
+CONNECT_BACKEND_SOURCE="$EXPECTED_CONNECT_BACKEND_SOURCE"
+export RDT_VOICE_BACKEND_SOURCE="$CONNECT_BACKEND_SOURCE"
+echo "PASS: canonical RDT Voice frontend and repository-owned Connect Apple backend selected."
+echo "Connect backend source: $CONNECT_BACKEND_SOURCE"
 # Keep PyInstaller analysis inside this candidate; ignore paths inherited
 # from the user's interactive shell and unrelated repository checkouts.
 cd "$PROJECT_DIR"
@@ -112,6 +147,9 @@ cp -R "$VOICE_WEB_SOURCE/locales" "$WEB/locales"
 find "$WEB/locales" -type f \( -name "*.bak" -o -name "*.bak.*" \) -delete
 mkdir -p "$WEB/assets"
 cp -R "$REPO_ROOT/assets/." "$WEB/assets/"
+"$PY" "$SCRIPT_DIR/refresh-alpha-source-manifest.py" \
+  --source "$VOICE_WEB_SOURCE" --web-root "$WEB" \
+  --manifest "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
 "$PY" "$SCRIPT_DIR/prepare-offline-runtime.py" --repo-root "$REPO_ROOT" --web-root "$WEB" --notices "$NOTICES"
 LOGO_SOURCE="$REPO_ROOT/assets/rdt_logo_BIG_yellow_halo_trans_bg.png"
 if [[ ! -s "$PROJECT_DIR/public/rdt-brand-icon.png" ]] || ! cmp -s "$LOGO_SOURCE" "$PROJECT_DIR/public/rdt-brand-icon.png"; then
@@ -238,9 +276,15 @@ print(f"PASS: all {len(required)} required runtime paths exist")
 print(f"PASS: no CDN references in {len(scan)} staged worker/runtime JS files")
 RDT_RUNTIME_FINAL_CHECK
 
-python3 "$SCRIPT_DIR/verify-alpha-r82-staging.py" \
+python3 "$SCRIPT_DIR/verify-alpha-staging.py" \
   "$VOICE_WEB_SOURCE" "$WEB" "$RESOURCES/rdt_voice_web/assets" \
   "${RDT_VOICE_BUNDLE_VERSION:-alpha-testing-current}" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
+
+python3 "$SCRIPT_DIR/verify-macos-backend-provenance.py" create \
+  --resource-dir "$BACKEND" \
+  --source "$CONNECT_BACKEND_SOURCE" \
+  --patcher "$SCRIPT_DIR/patch_desktop_backend.py" \
+  --staged "$STAGE/server.py"
 
 echo
 echo "Preservation-safe macOS resources staged successfully."

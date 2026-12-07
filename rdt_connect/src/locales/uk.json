@@ -7,6 +7,7 @@
     "source": "RDT Connect native app only"
   },
   "messages": {
+    "msg.build_timestamp_utc.1d53": "Зібрано: {timestamp} (UTC)",
     "msg.0_mb.adc353d5": "0 MB",
     "msg.144_mb.b51ba705": "~144 MB",
     "msg.1_61_gb.ef442216": "~1.61 GB",
@@ -387,6 +388,7 @@
     "msg.generate_a_fresh_qr_after_private_access_is.914d36e5": "Створіть новий QR-код, коли приватний доступ буде готовий.",
     "msg.generate_a_short_lived_qr_after_private_acce.63734d7e": "Створіть QR-код із коротким строком дії, коли приватний доступ буде готовий.",
     "msg.generate_qr.b8192405": "Створити QR-код",
+    "msg.regenerate_qr.83b7a2ce": "Згенерувати QR-код знову",
     "msg.generate_the_short_lived_qr_scan_it_with_you.4ba85b9a": "Створіть QR-код із коротким строком дії, відскануйте його телефоном, а потім схваліть запит на кроці 2.",
     "msg.generated_toisostring.6f0c6a0a": "Generated: {timestamp}",
     "msg.get_this_model_ready.d07c0483": "Підготувати цю модель",
@@ -1290,7 +1292,28 @@
     "msg.update_success_continue.1d40": "Продовжити",
     "msg.open_model_storage_folder.1d43": "Відкрити",
     "msg.stop_server_to_change_default_folder.1d43": "Спочатку зупиніть сервер, щоб змінити типову папку.",
-    "msg.could_not_open_model_storage_folder.1d43": "Не вдалося відкрити цю папку: {error}"
+    "msg.could_not_open_model_storage_folder.1d43": "Не вдалося відкрити цю папку: {error}",
+    "msg.remote_server_stopped.1d48": "Запустіть локальний сервер, щоб користуватися віддаленим доступом.",
+    "msg.remote_server_starting.1d48": "Локальний сервер запускається. Віддалений доступ буде перевірено автоматично.",
+    "msg.remote_server_stopping.1d48": "Локальний сервер зупиняється.",
+    "msg.remote_checking.1d48": "Перевірка приватного віддаленого доступу…",
+    "msg.remote_tailscale_unavailable.1d48": "Tailscale недоступний. Встановіть Tailscale і ввійдіть в обліковий запис — RDT Connect виявить його автоматично.",
+    "msg.remote_backend_outdated.1d48": "Запущений сервер зі старішої збірки й не може перевірити приватний доступ. Зупиніть і знову запустіть локальний сервер.",
+    "msg.remote_route_absent.1d48": "Автоматичне налаштування приватного HTTPS-доступу…",
+    "msg.remote_route_mismatch.1d48": "Маршрут Tailscale для цього порту використовує інший тип з’єднання й залишений без змін. Можна створити окремий приватний маршрут.",
+    "msg.remote_route_unhealthy.1d48": "Приватний маршрут існує, але ще не відповідає. RDT Connect продовжує перевірку, не змінюючи його.",
+    "msg.remote_ready.1d48": "Приватний HTTPS-доступ перевірено, він готовий.",
+    "msg.remote_route_absent_manual.1d48": "Приватний HTTPS-доступ ще не налаштовано. Виберіть «Налаштувати віддалений доступ».",
+    "msg.remote_busy_operation.1d48": "Зачекайте завершення поточної операції та повторіть спробу.",
+    "msg.remote_check_again.1d48": "Перевірити знову",
+    "msg.remote_pairing_link_retired.1d48": "Посилання для з’єднання скасовано, бо приватний доступ змінився. Створіть новий QR-код.",
+    "msg.remote_qr_unavailable_label.1d48": "Створення QR-коду недоступне. {reason}",
+    "msg.remote_qr_available_label.1d48": "Створення QR-коду доступне."
+  ,
+    "msg.qr_used_generate_a_new_one_below.1d52": "Використано\nСтворіть новий QR-код нижче.",
+    "msg.settings_brand_tagline.1d53": "Локальний ШІ — це просто · Приватне транскрибування на пристрої",
+    "msg.settings_downloaded_models_aria.1d53": "Завантажені моделі RDT Connect",
+    "msg.settings_delete_models_title.1d53": "Буде видалено лише вибрані завантажені моделі RDT Connect."
   },
   "msg.automatically_install_updates_on_next_restart.1d30": "Автоматично встановлювати оновлення під час наступного перезапуску",
   "msg.install_verified_updates_on_app_restart.1d30": "Коли ви виберете перезапуск RDT Connect, оновлення буде завантажено та перевірено. Застосунок ніколи не перезапускається самостійно."

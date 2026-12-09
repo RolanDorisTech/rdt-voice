@@ -87,7 +87,7 @@ jobs:
         run: |
           git config --local core.autocrlf false
           if ($LASTEXITCODE -ne 0) { throw 'Failed to disable Windows Git line-ending conversion.' }
-          $roots = @('site', 'assets', 'licenses/third-party/opencc-js')
+          $roots = @('site', 'assets', 'licenses/third-party/opencc-js', 'rdt_connect/vendor/rdt-offline-runtime')
           foreach ($rootPath in $roots) {
             $tracked = @(git ls-files -- $rootPath)
             if ($LASTEXITCODE -ne 0) { throw "Failed to enumerate tracked inputs under $rootPath." }
@@ -100,6 +100,8 @@ jobs:
           }
           python -c "import hashlib,pathlib,sys; p=pathlib.Path('site/_headers'); actual=hashlib.sha256(p.read_bytes()).hexdigest(); expected='401cee68df5967f0aa509a1b978a83f06e8e830deca1433964703e7a1ac2c646'; print(f'site/_headers SHA-256: {actual}'); sys.exit(0 if actual == expected else 1)"
           if ($LASTEXITCODE -ne 0) { throw 'Restored site/_headers does not match the pinned R99 SHA-256.' }
+          python -c "import hashlib,pathlib,sys; p=pathlib.Path('rdt_connect/vendor/rdt-offline-runtime/rdt-easywhisper-compat-sequential-r71.min.js'); actual=hashlib.sha256(p.read_bytes()).hexdigest(); expected='fa4920ab9a38da96ace2e08d2c0e36d9bf936787c4782308237ff1f6b79f3b3c'; print('compatibility module SHA-256: ' + actual); sys.exit(0 if actual == expected else 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Vendored compatibility module does not match its pinned SHA-256.' }
       - name: Generate and verify embedded RDT Voice Dev13/R99 resources
         working-directory: rdt_connect
         run: python scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE

@@ -131,6 +131,20 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
             "R82 resources must be generated before Python tests inspect embedded resources",
         )
 
+    def test_node_syntax_check_uses_utf8_and_bounded_child_process(self):
+        preparer = (CONNECT / "scripts/prepare-offline-runtime.py").read_text(
+            encoding="utf-8"
+        )
+        start = preparer.index("def syntax_check(")
+        end = preparer.index("\ndef ", start + len("def syntax_check("))
+        syntax_check = preparer[start:end]
+        self.assertIn(
+            'input=path.read_text(encoding="utf-8")',
+            syntax_check,
+        )
+        self.assertEqual(syntax_check.count('encoding="utf-8"'), 2)
+        self.assertIn("timeout=60", syntax_check)
+
 
 if __name__ == "__main__":
     unittest.main()

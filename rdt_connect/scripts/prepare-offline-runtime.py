@@ -101,7 +101,10 @@ def syntax_check(path, node):
     result = subprocess.run(
         [node, "--input-type=module", "--check"],
         input=path.read_text(encoding="utf-8"),
-        text=True, capture_output=True,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        timeout=60,
     )
     if result.returncode:
         fail(f"JavaScript syntax check failed for {path.name}: {result.stderr.strip()}")

@@ -123,7 +123,19 @@ class FirstStartTauriCancellationContractTests(unittest.TestCase):
         once_end = self.source.index("\nfn ", once_start + 4)
         once = self.source[once_start:once_end]
 
+        call_start = internal.index(
+            "let result = start_backend_blocking_with_options_once("
+        )
+        call_end = internal.index("\n        );", call_start)
+        startup_call = internal[call_start:call_end]
+        self.assertIn(
+            "inference_device_override,\n            startup_deadline,\n            cleanup_deadline,",
+            startup_call,
+        )
+        self.assertNotIn("startup_timeout", startup_call)
+
         self.assertIn("startup_deadline: Instant", once)
+        self.assertNotIn("startup_timeout", once)
         self.assertIn("let deadline = startup_deadline;", once)
         self.assertIn(
             "if Instant::now() >= startup_deadline",

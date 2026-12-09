@@ -15,6 +15,23 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 
+class _FirstStartCancellationFile:
+    """Poll a native-owned marker without introducing a second runner."""
+
+    def __init__(self, path: Path | None):
+        self.path = path
+        if path is not None and path.is_symlink():
+            raise ValueError("first_start_cancel_path_is_symlink")
+
+    def is_set(self) -> bool:
+        if self.path is None:
+            return False
+        try:
+            return self.path.is_file()
+        except OSError:
+            return False
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -82,6 +99,7 @@ def build_first_start_runtime_identity(candidates, cpu_worker_path=None):
         "worker_build": hashlib.sha256(
             json.dumps(worker_hashes, sort_keys=True).encode("utf-8")
         ).hexdigest(),
+        "worker_hashes": worker_hashes,
         "candidates": candidates,
     }
 
@@ -196,6 +214,134 @@ def _load_json_object(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+FIRST_START_RETRY_LIMIT = 2
+
+
+def _first_start_attempt_state_path(profile_path: Path) -> Path:
+    profile = Path(profile_path)
+    return profile.with_name(profile.name + ".attempt-state.json")
+
+
+def _load_interrupted_attempt_state(path: Path) -> dict[str, Any]:
+    value = _load_json_object(path)
+    if not isinstance(value, dict) or value.get("schema") != 1:
+        value = {}
+
+    def read_count(key: str) -> int:
+        count = value.get(key, 0)
+        if type(count) is not int or count < 0:
+            return 0
+        return min(count, FIRST_START_RETRY_LIMIT)
+
+    interrupted = read_count("interrupted_attempts")
+    unqualified = read_count("unqualified_comparisons")
+    return {
+        "schema": 1,
+        "interrupted_attempts": interrupted,
+        "unqualified_comparisons": unqualified,
+        "last_interrupted_run_id": value.get("last_interrupted_run_id"),
+        "last_unqualified_run_id": value.get("last_unqualified_run_id"),
+        "disabled": (
+            value.get("disabled") is True
+            or interrupted >= FIRST_START_RETRY_LIMIT
+            or unqualified >= FIRST_START_RETRY_LIMIT
+        ),
+    }
+
+
+def _record_interrupted_attempt(
+    path: Path, run_id: str | None = None
+) -> dict[str, Any]:
+    state = _load_interrupted_attempt_state(path)
+    if state["disabled"]:
+        return state
+    if run_id and state.get("last_interrupted_run_id") == run_id:
+        return state
+    state["interrupted_attempts"] = min(
+        FIRST_START_RETRY_LIMIT, state["interrupted_attempts"] + 1
+    )
+    state["last_interrupted_run_id"] = run_id or None
+    state["disabled"] = (
+        state["interrupted_attempts"] >= FIRST_START_RETRY_LIMIT
+        or state["unqualified_comparisons"] >= FIRST_START_RETRY_LIMIT
+    )
+    write_json_private(path, state)
+    return state
+
+
+def _record_unqualified_comparison(
+    path: Path, run_id: str | None = None
+) -> dict[str, Any]:
+    state = _load_interrupted_attempt_state(path)
+    if state["disabled"]:
+        return state
+    if run_id and state.get("last_unqualified_run_id") == run_id:
+        return state
+    state["unqualified_comparisons"] = min(
+        FIRST_START_RETRY_LIMIT, state["unqualified_comparisons"] + 1
+    )
+    state["last_unqualified_run_id"] = run_id or None
+    state["disabled"] = (
+        state["interrupted_attempts"] >= FIRST_START_RETRY_LIMIT
+        or state["unqualified_comparisons"] >= FIRST_START_RETRY_LIMIT
+    )
+    write_json_private(path, state)
+    return state
+
+
+def _clear_interrupted_attempts(path: Path) -> dict[str, Any]:
+    state = _load_interrupted_attempt_state(path)
+    if state["disabled"]:
+        return state
+    state.update({
+        "interrupted_attempts": 0,
+        "unqualified_comparisons": 0,
+        "last_interrupted_run_id": None,
+        "last_unqualified_run_id": None,
+    })
+    write_json_private(path, state)
+    return state
+
+
+def _first_start_marker_was_interrupted(
+    marker_path: Path,
+    previous_report: Mapping[str, Any] | None,
+) -> bool:
+    if marker_path.exists():
+        marker = _load_json_object(marker_path)
+        if marker is not None and marker.get("status") == "checkpointed":
+            return False
+        if (
+            marker is not None
+            and isinstance(previous_report, Mapping)
+            and marker.get("run_id")
+            and marker.get("run_id") == previous_report.get("run_id")
+            and previous_report.get("completed") is True
+        ):
+            # The report was durably published; a process exit during marker
+            # cleanup is not an interruption. A completed unqualified report
+            # is accounted separately and idempotently on the next launch.
+            return False
+        if marker is None:
+            return True
+        return marker.get("status") in {"preparing", "running"} or (
+            marker.get("status") not in {"checkpointed", "completed"}
+        )
+    return (
+        isinstance(previous_report, Mapping)
+        and previous_report.get("status") == "running"
+        and previous_report.get("completed") is not True
+    )
+
+
+def _report_is_unqualified_comparison(report: Mapping[str, Any] | None) -> bool:
+    return bool(
+        isinstance(report, Mapping)
+        and report.get("completed") is True
+        and report.get("unqualified_comparison") is True
+    )
+
+
 def _fsync_directory(path: Path) -> None:
     if os.name == "nt":
         return
@@ -303,7 +449,27 @@ def provisional_report(reason: str) -> dict[str, Any]:
 
 
 CPU_READINESS_TIMEOUT_ENV = "RDT_BENCHMARK_CPU_READINESS_TIMEOUT_SECONDS"
+FIRST_START_SESSION_TIMEOUT_ENV = "RDT_BENCHMARK_SESSION_TIMEOUT_SECONDS"
+FIRST_START_SESSION_TIMEOUT_MAX_SECONDS = 180.0
 FIRST_START_NEW_CANDIDATE_RESERVE_SECONDS = 15.0
+
+
+def _configured_first_start_session_timeout_seconds() -> float:
+    """Accept a native-provided remaining budget, never exceeding 180 seconds."""
+    raw = os.environ.get(FIRST_START_SESSION_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return FIRST_START_SESSION_TIMEOUT_MAX_SECONDS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("first_start_session_timeout_configuration_invalid") from None
+    if (
+        not math.isfinite(value)
+        or value <= 0
+        or value > FIRST_START_SESSION_TIMEOUT_MAX_SECONDS
+    ):
+        raise ValueError("first_start_session_timeout_configuration_invalid")
+    return value
 
 
 def _configured_cpu_readiness_timeout_seconds() -> float | None:
@@ -354,7 +520,7 @@ def _usable_successful_profile(report: Mapping[str, Any]) -> bool:
         report.get("completed") is not True
         or report.get("completion_schema") != 1
         or str(report.get("status") or "").lower()
-            in {"failed", "incomplete", "running"}
+            in {"failed", "incomplete", "running", "not-required"}
     ):
         return False
     profile = report.get("engine_profile")
@@ -443,6 +609,24 @@ def _best_partial_qualified_candidate(
     return min(qualified, key=lambda item: item[0])[1] if qualified else None
 
 
+
+def _identity_verified_first_start_candidates(
+    candidates: Iterable[Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    """Return every eligible candidate accepted by the benchmark identity gate."""
+    from .benchmark import _candidate_identity_valid
+
+    verified = []
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping) or not candidate.get("eligible", True):
+            continue
+        try:
+            if _candidate_identity_valid(candidate):
+                verified.append(candidate)
+        except (TypeError, ValueError):
+            continue
+    return verified
+
 def execute_first_start_benchmark(
     model_path: Path,
     model_id: str,
@@ -455,7 +639,8 @@ def execute_first_start_benchmark(
     from .discovery import discover_hardware_candidates
     from .runner import run_candidate_benchmark, run_cpu_readiness
 
-    session_deadline = time.monotonic() + 180.0
+    session_budget_seconds = _configured_first_start_session_timeout_seconds()
+    session_deadline = time.monotonic() + session_budget_seconds
     model = Path(model_path).expanduser().resolve(strict=True)
     profile = Path(profile_path).expanduser().resolve()
     report_file = Path(report_path).expanduser().resolve()
@@ -473,6 +658,7 @@ def execute_first_start_benchmark(
         except (OSError, UnicodeError, json.JSONDecodeError):
             pass
     marker = profile.with_name(profile.name + ".running")
+    attempt_state_path = _first_start_attempt_state_path(profile)
     requested_run_id = os.environ.get("RDT_BENCHMARK_RUN_ID", "").strip()
     valid_run_id = (
         bool(requested_run_id)
@@ -484,18 +670,54 @@ def execute_first_start_benchmark(
 
     # Lock covers discovery, inference, profile-cache write and report publish.
     with _profile_run_lock(profile):
-        recovered = marker.exists()
         previous_report = _load_json_object(report_file)
-        if (
+        marker_value = _load_json_object(marker) if marker.exists() else None
+        recovered = marker.exists() or (
             previous_report is not None
             and previous_report.get("status") == "running"
             and previous_report.get("completed") is not True
-        ):
-            recovered = True
+        )
+        attempt_state = _load_interrupted_attempt_state(attempt_state_path)
+        retry_state_write_failed = False
 
+        if _report_is_unqualified_comparison(previous_report):
+            try:
+                attempt_state = _record_unqualified_comparison(
+                    attempt_state_path,
+                    str(previous_report.get("run_id") or "") or None,
+                )
+            except OSError as exc:
+                retry_state_write_failed = True
+                print(
+                    "[RDT Connect] Could not persist the completed comparison "
+                    f"failure count ({type(exc).__name__}); skipping mandatory retry."
+                )
+
+        if _first_start_marker_was_interrupted(marker, previous_report):
+            interrupted_run_id = (
+                marker_value.get("run_id") if isinstance(marker_value, dict) else None
+            ) or (
+                str(previous_report.get("run_id") or "")
+                if isinstance(previous_report, Mapping) else ""
+            )
+            try:
+                attempt_state = _record_interrupted_attempt(
+                    attempt_state_path, interrupted_run_id or None
+                )
+            except OSError as exc:
+                retry_state_write_failed = True
+                print(
+                    "[RDT Connect] Could not persist the interrupted benchmark "
+                    f"count ({type(exc).__name__}); skipping mandatory retry."
+                )
+
+        disabled_for_this_start = attempt_state["disabled"] or retry_state_write_failed
         started_at = _utc_now()
         progress_raw = os.environ.get("RDT_BENCHMARK_PROGRESS_PATH", "").strip()
         progress_file = Path(progress_raw).expanduser().resolve() if progress_raw else None
+        cancel_raw = os.environ.get("RDT_BENCHMARK_CANCEL_PATH", "").strip()
+        cancel_file = Path(cancel_raw).expanduser() if cancel_raw else None
+        cancel_event = _FirstStartCancellationFile(cancel_file)
 
         def report_progress(event: Mapping[str, Any]) -> None:
             if progress_file is None:
@@ -510,6 +732,41 @@ def execute_first_start_benchmark(
                 write_json_private(progress_file, payload)
             except OSError:
                 pass
+
+        if disabled_for_this_start:
+            skipped_report = {
+                "schema": 1,
+                "status": "skipped-after-retry-limit",
+                "selection_kind": "capability-fallback",
+                "completed": True,
+                "completion_schema": 1,
+                "completed_at": _utc_now(),
+                "run_id": run_id,
+                "reason": (
+                    "retry_state_unavailable"
+                    if retry_state_write_failed
+                    else "mandatory_benchmark_disabled_after_two_interrupted_or_unqualified_comparisons"
+                ),
+                "retry_state": attempt_state,
+                "candidate_results": [],
+                "candidate_order": [],
+                "excluded_candidates": [],
+                "pending_candidate_ids": [],
+                "selected_candidate_id": None,
+                "selected_runtime": None,
+                "engine_profile": None,
+                "partial_engine_profile": None,
+            }
+            write_json_private(report_file, skipped_report)
+            if not retry_state_write_failed:
+                _remove_run_marker(marker)
+            report_progress({
+                "phase": "benchmark-skipped",
+                "status": skipped_report["status"],
+                "selection_kind": "capability-fallback",
+                "reason": skipped_report["reason"],
+            })
+            return skipped_report
 
         report_progress({"phase": "cpu-readiness"})
         write_json_private(marker, {
@@ -654,9 +911,13 @@ def execute_first_start_benchmark(
                 ):
                     item["fallback_usable"] = True
 
+            benchmarkable_candidates = (
+                _identity_verified_first_start_candidates(candidates)
+            )
             report_progress({
                 "phase": "hardware-discovered",
                 "eligible_count": sum(1 for item in candidates if item.get("eligible", True)),
+                "benchmarkable_count": len(benchmarkable_candidates),
                 "discovered_count": len(candidates),
             })
 
@@ -696,20 +957,43 @@ def execute_first_start_benchmark(
                 "candidate_ids": [
                     str(item.get("candidate_id", "")) for item in candidates
                 ],
-                "worker_hashes": worker_hashes,
+                "worker_hashes": runtime_identity["worker_hashes"],
                 "cpu_readiness": cpu_readiness,
             })
 
-            report = run_first_start_benchmark(
-                candidates,
-                context,
-                lambda candidate, ctx: run_candidate_benchmark(
-                    candidate, ctx, model, fixture
-                ),
-                cache_path=profile,
-                force=recovered,
-                progress_callback=report_progress,
-            )
+            if len(benchmarkable_candidates) >= 2:
+                report = run_first_start_benchmark(
+                    candidates,
+                    context,
+                    lambda candidate, ctx: run_candidate_benchmark(
+                        candidate, ctx, model, fixture,
+                        cancel_event=cancel_event,
+                    ),
+                    cache_path=profile,
+                    force=recovered,
+                    progress_callback=report_progress,
+                    cancel_event=cancel_event,
+                )
+            else:
+                report = {
+                    "schema": 1,
+                    "status": "not-required",
+                    "selection_kind": "capability-fallback",
+                    "reason": "fewer_than_two_identity_verified_candidates",
+                    "eligible_candidate_count": sum(
+                        1 for item in candidates if item.get("eligible", True)
+                    ),
+                    "benchmarkable_candidate_count": len(benchmarkable_candidates),
+                    "benchmarkable_candidate_ids": [
+                        str(item.get("candidate_id", ""))
+                        for item in benchmarkable_candidates
+                    ],
+                    "candidate_results": [],
+                    "candidate_order": [],
+                    "excluded_candidates": [],
+                    "selected_candidate_id": None,
+                    "pending_candidate_ids": [],
+                }
 
             selected_id = report.get("selected_candidate_id")
             selected = next(
@@ -719,7 +1003,21 @@ def execute_first_start_benchmark(
                 ),
                 None,
             )
-            is_incomplete = report.get("status") in {"incomplete", "failed"}
+            pending_values = report.get("pending_candidate_ids")
+            has_pending_candidates = (
+                isinstance(pending_values, list) and bool(pending_values)
+            )
+            is_incomplete = (
+                report.get("status") == "incomplete"
+                or (
+                    report.get("status") == "failed"
+                    and has_pending_candidates
+                )
+            )
+            terminal_unqualified_comparison = (
+                report.get("status") == "failed" and not has_pending_candidates
+            )
+            is_not_required = report.get("status") == "not-required"
             if (
                 selected is None
                 and not selected_id
@@ -796,17 +1094,23 @@ def execute_first_start_benchmark(
                 if selected is not None else None
             )
             report["engine_profile"] = (
-                profile_data if profile_data is not None and not is_incomplete else None
+                profile_data
+                if profile_data is not None and not is_incomplete and not is_not_required
+                else None
             )
             report["partial_engine_profile"] = (
-                profile_data if profile_data is not None and is_incomplete else None
+                profile_data
+                if profile_data is not None and is_incomplete and not is_not_required
+                else None
             )
             report.update({
                 "run_id": run_id,
-                "completed": not is_incomplete,
+                "completed": not is_incomplete and not is_not_required,
                 "recovered_interrupted_run": recovered,
+                "unqualified_comparison": terminal_unqualified_comparison,
+                "retry_state": _load_interrupted_attempt_state(attempt_state_path),
             })
-            if is_incomplete:
+            if is_incomplete or is_not_required:
                 report["completion_schema"] = None
                 report["pending_candidate_ids"] = list(
                     report.get("pending_candidate_ids", [])
@@ -815,7 +1119,7 @@ def execute_first_start_benchmark(
                 report["completion_schema"] = 1
                 report["completed_at"] = _utc_now()
             write_json_private(report_file, report)
-            if not is_incomplete:
+            if not is_incomplete and not is_not_required:
                 try:
                     _persist_last_successful_engine_profile(report_file, report)
                 except OSError as exc:
@@ -824,7 +1128,11 @@ def execute_first_start_benchmark(
                         f"the previous one is preserved ({type(exc).__name__})."
                     )
             report_progress({
-                "phase": "incomplete" if is_incomplete else "complete",
+                "phase": (
+                    "benchmark-not-required"
+                    if report.get("status") == "not-required"
+                    else ("incomplete" if is_incomplete else "complete")
+                ),
                 "status": report.get("status"),
                 "selection_kind": report.get("selection_kind"),
                 "selected_candidate_id": report.get("selected_candidate_id"),
@@ -832,7 +1140,47 @@ def execute_first_start_benchmark(
                 "reason": report.get("reason"),
                 "cpu_readiness_verified": bool(cpu_readiness.get("verified")),
             })
-            if not is_incomplete:
+            if is_incomplete:
+                checkpoint_marker = _load_json_object(marker) or {}
+                checkpoint_marker.update({
+                    "schema": 1,
+                    "status": "checkpointed",
+                    "run_id": run_id,
+                    "checkpointed_at": _utc_now(),
+                    "reason": str(
+                        report.get("reason") or report.get("status") or "incomplete"
+                    ),
+                    "pending_candidate_ids": list(
+                        report.get("pending_candidate_ids", [])
+                    ),
+                })
+                write_json_private(marker, checkpoint_marker)
+            elif terminal_unqualified_comparison:
+                try:
+                    attempt_state = _record_unqualified_comparison(
+                        attempt_state_path, run_id
+                    )
+                    report["retry_state"] = attempt_state
+                    write_json_private(report_file, report)
+                    _remove_run_marker(marker)
+                except OSError as state_error:
+                    # Keep the running marker as a recovery witness. The completed
+                    # report carries an idempotent unqualified-comparison flag.
+                    print(
+                        "[RDT Connect] Could not persist the completed comparison "
+                        f"failure count ({type(state_error).__name__}); preserving its marker."
+                    )
+            else:
+                if not is_not_required:
+                    try:
+                        attempt_state = _clear_interrupted_attempts(attempt_state_path)
+                        report["retry_state"] = attempt_state
+                        write_json_private(report_file, report)
+                    except OSError as state_error:
+                        print(
+                            "[RDT Connect] Could not reset the first-start retry streak "
+                            f"({type(state_error).__name__})."
+                        )
                 _remove_run_marker(marker)
             return report
 

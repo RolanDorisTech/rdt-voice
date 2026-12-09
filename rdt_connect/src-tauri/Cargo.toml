@@ -39,7 +39,11 @@ tauri-plugin-updater = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.56.0"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # Prevent macOS 27 from rejecting stripped procedural-macro libraries.
 [profile.release.build-override]
 strip = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"

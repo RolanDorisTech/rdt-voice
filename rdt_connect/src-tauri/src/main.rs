@@ -15,6 +15,8 @@ use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 #[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -31,8 +33,26 @@ use tauri::{
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use tauri_plugin_deep_link::DeepLinkExt;
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
+#[cfg(windows)]
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+};
+#[cfg(windows)]
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, OpenThread, ResumeThread, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
+};
 
 mod updater_version_policy;
 
@@ -413,6 +433,11 @@ fn signal_name(signal: i32) -> &'static str {
     }
 }
 
+#[cfg(windows)]
+type ManagedWindowsJob = OwnedHandle;
+#[cfg(not(windows))]
+type ManagedWindowsJob = ();
+
 #[derive(Default)]
 struct BackendInner {
     child: Option<Child>,
@@ -424,12 +449,23 @@ struct BackendInner {
     managed_serve_port: Option<u16>,
     // Holds an OS-level flock for as long as this manager owns a backend.
     managed_lock: Option<File>,
+    windows_job: Option<ManagedWindowsJob>,
+}
+
+#[derive(Default)]
+struct FirstStartControl {
+    active: bool,
+    cpu_ready: bool,
+    cancel_requested: bool,
+    finished: bool,
+    cancel_path: Option<PathBuf>,
 }
 
 struct BackendState {
     inner: Mutex<BackendInner>,
     // Serialize lifecycle operations so concurrent Start/Stop invocations cannot orphan a process.
     lifecycle: Mutex<()>,
+    first_start_control: Mutex<FirstStartControl>,
     model_download_status: Arc<Mutex<ModelDownloadStatus>>,
     // Exact spawned-process identity, including start time and command. PID alone is
     // not sufficient ownership evidence for signaling a process group.
@@ -760,6 +796,7 @@ impl BackendState {
         Ok(Self {
             inner: Mutex::new(BackendInner::default()),
             lifecycle: Mutex::new(()),
+            first_start_control: Mutex::new(FirstStartControl::default()),
             model_download_status: Arc::new(Mutex::new(ModelDownloadStatus::default())),
             model_download_pid: Arc::new(Mutex::new(None)),
             model_download_log_path: Arc::new(Mutex::new(None)),
@@ -785,6 +822,11 @@ impl BackendState {
         })
     }
 
+    fn has_managed_process(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.child.is_some() || inner.process_group.is_some() || inner.windows_job.is_some()
+    }
+
     fn status(&self) -> BackendStatus {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let child_alive = match inner.child.as_mut() {
@@ -798,6 +840,18 @@ impl BackendState {
         };
         // The Python/MLX parent can exit before a spawned worker does. Treat the
         // managed process group as live until every member has gone away.
+        #[cfg(windows)]
+        let group_alive = if let Some(job) = inner.windows_job.as_ref() {
+            windows_job_active_processes(job)
+                .map(|active| active > 0)
+                .unwrap_or(true)
+        } else {
+            inner
+                .process_group
+                .map(process_group_alive)
+                .unwrap_or(false)
+        };
+        #[cfg(not(windows))]
         let group_alive = inner
             .process_group
             .map(process_group_alive)
@@ -811,6 +865,7 @@ impl BackendState {
             inner.managed_serve_port = None;
             inner.uses_https = false;
             inner.managed_lock = None;
+            inner.windows_job = None;
         }
         let running = (child_alive || group_alive) && inner.port.is_some();
         BackendStatus {
@@ -905,6 +960,7 @@ impl BackendState {
             old_port,
             old_model,
             old_applied_inference_device_preference,
+            windows_job,
         ) = {
             let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             (
@@ -915,6 +971,7 @@ impl BackendState {
                 inner.port,
                 inner.model.clone(),
                 inner.applied_inference_device_preference.clone(),
+                inner.windows_job.take(),
             )
         };
         // Verify only the local backend port. Tailscale Serve ownership is
@@ -930,6 +987,26 @@ impl BackendState {
         if let Err(error) = cleanup_tailscale_owned_routes(&self.tailscale_ownership_path) {
             eprintln!("[RDT] Tailscale cleanup was not verified; unverified routes were preserved: {error}");
         }
+        #[cfg(windows)]
+        let terminated = if let Some(job) = windows_job.as_ref() {
+            terminate_windows_job_until(
+                job,
+                child.as_mut(),
+                Instant::now() + Duration::from_secs(17),
+            )
+            .is_ok()
+        } else if let Some(group) = process_group {
+            // Preserve the existing descendant-aware cleanup for ordinary
+            // Windows backends that have not yet been moved into a Job Object.
+            terminate_process_group(group, child.as_mut())
+        } else if let Some(child) = child.as_mut() {
+            // A retained child without a Job Object is the benchmark that
+            // never left its suspended primary thread.
+            terminate_windows_child_until(child, Instant::now() + Duration::from_secs(17)).is_ok()
+        } else {
+            true
+        };
+        #[cfg(not(windows))]
         let terminated = if let Some(group) = process_group {
             terminate_process_group(group, child.as_mut())
         } else if let Some(child) = child.as_mut() {
@@ -939,6 +1016,8 @@ impl BackendState {
         } else {
             true
         };
+        #[cfg(not(windows))]
+        let _ = windows_job;
         if !terminated {
             // Keep ownership and the lock if any descendant is still alive. The UI
             // must not claim STOPPED or allow another Start while workers remain.
@@ -952,6 +1031,7 @@ impl BackendState {
                 old_applied_inference_device_preference.clone();
             inner.managed_serve_port = managed_serve_port;
             inner.managed_lock = managed_lock;
+            inner.windows_job = windows_job;
             return Err(format!("Stop did not complete: managed process group {} is still alive after termination was requested. Ownership was retained; retry Stop or inspect the process details.", group.unwrap_or(0)));
         }
         // Process-group exit alone is not enough: prove the managed listener
@@ -968,6 +1048,7 @@ impl BackendState {
                     old_applied_inference_device_preference.clone();
                 inner.managed_serve_port = managed_serve_port;
                 inner.managed_lock = managed_lock;
+                inner.windows_job = windows_job;
                 return Err(format!(
                     "The managed backend process group terminated, but TCP port {port} could not be verified free. The lifecycle lock was retained; RDT Connect did not stop another process. {error}"
                 ));
@@ -1060,6 +1141,293 @@ fn windows_taskkill_command(pid: u32, is_tree: bool, force: bool) -> Command {
         command.arg("/F");
     }
     command
+}
+
+#[cfg(windows)]
+const WINDOWS_CREATE_SUSPENDED: u32 = 0x0000_0004;
+
+#[cfg(windows)]
+fn create_windows_job() -> Result<ManagedWindowsJob, String> {
+    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if raw.is_null() {
+        return Err(format!(
+            "Could not create the Windows process job: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let job = unsafe { OwnedHandle::from_raw_handle(raw as RawHandle) };
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+    let configured = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle() as HANDLE,
+            JobObjectExtendedLimitInformation,
+            &limits as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if configured == 0 {
+        return Err(format!(
+            "Could not enable kill-on-close for the Windows process job: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(job)
+}
+
+#[cfg(windows)]
+fn assign_windows_child_to_job(child: &Child, job: &ManagedWindowsJob) -> Result<(), String> {
+    let raw_process = unsafe {
+        OpenProcess(
+            PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            child.id(),
+        )
+    };
+    if raw_process.is_null() {
+        return Err(format!(
+            "Could not open suspended PID {} for Job Object assignment: {}",
+            child.id(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(raw_process as RawHandle) };
+    let assigned = unsafe {
+        AssignProcessToJobObject(
+            job.as_raw_handle() as HANDLE,
+            process.as_raw_handle() as HANDLE,
+        )
+    };
+    if assigned == 0 {
+        return Err(format!(
+            "Could not assign suspended PID {} to its Windows process job: {}",
+            child.id(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn resume_windows_suspended_child(child: &Child) -> Result<(), String> {
+    let raw_snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if raw_snapshot.is_null() || raw_snapshot as isize == -1 {
+        return Err(format!(
+            "Could not enumerate the suspended benchmark's primary thread: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(raw_snapshot as RawHandle) };
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+
+    if unsafe { Thread32First(snapshot.as_raw_handle() as HANDLE, &mut entry) } == 0 {
+        return Err(format!(
+            "Could not read the Windows thread snapshot: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    let mut thread_id = None;
+    loop {
+        if entry.th32OwnerProcessID == child.id() && thread_id.replace(entry.th32ThreadID).is_some()
+        {
+            return Err(
+                "The suspended benchmark unexpectedly has more than one thread; refusing to resume it."
+                    .into(),
+            );
+        }
+        if unsafe { Thread32Next(snapshot.as_raw_handle() as HANDLE, &mut entry) } == 0 {
+            let error = unsafe { GetLastError() };
+            if error != 18 {
+                return Err(format!(
+                    "Windows thread enumeration failed before completion (error {error})."
+                ));
+            }
+            break;
+        }
+    }
+
+    let thread_id = thread_id.ok_or_else(|| {
+        "The suspended benchmark's primary thread could not be identified.".to_string()
+    })?;
+    let raw_thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread_id) };
+    if raw_thread.is_null() {
+        return Err(format!(
+            "Could not open the suspended benchmark's primary thread: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let thread = unsafe { OwnedHandle::from_raw_handle(raw_thread as RawHandle) };
+    let previous_suspend_count = unsafe { ResumeThread(thread.as_raw_handle() as HANDLE) };
+    if previous_suspend_count == u32::MAX {
+        return Err(format!(
+            "Could not resume the benchmark's primary thread: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if previous_suspend_count != 1 {
+        return Err(format!(
+            "Unexpected primary-thread suspend count {previous_suspend_count}; terminating rather than running ambiguously."
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_job_active_processes(job: &ManagedWindowsJob) -> Result<u32, String> {
+    let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+    let queried = unsafe {
+        QueryInformationJobObject(
+            job.as_raw_handle() as HANDLE,
+            JobObjectBasicAccountingInformation,
+            &mut accounting as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if queried == 0 {
+        return Err(format!(
+            "Could not verify the Windows job's active-process count: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(accounting.ActiveProcesses)
+}
+
+#[cfg(windows)]
+fn wait_windows_job_empty_until(
+    job: &ManagedWindowsJob,
+    mut child: Option<&mut Child>,
+    deadline: Instant,
+) -> Result<(), String> {
+    const POLL: Duration = Duration::from_millis(20);
+    loop {
+        let active = windows_job_active_processes(job)?;
+        let child_reaped = match child.as_deref_mut() {
+            Some(process) => match process.try_wait() {
+                Ok(Some(_)) => true,
+                Ok(None) => false,
+                Err(error) => {
+                    return Err(format!(
+                        "Could not reap the Windows job's root process: {error}"
+                    ));
+                }
+            },
+            None => true,
+        };
+        if active == 0 && child_reaped {
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "Windows process job cleanup deadline expired with {active} active process(es)."
+            ));
+        }
+        thread::sleep(remaining.min(POLL));
+    }
+}
+
+#[cfg(windows)]
+fn terminate_windows_job_until(
+    job: &ManagedWindowsJob,
+    child: Option<&mut Child>,
+    deadline: Instant,
+) -> Result<(), String> {
+    let grace_deadline = deadline.min(Instant::now() + Duration::from_millis(400));
+    let mut child = child;
+    if wait_windows_job_empty_until(job, child.as_deref_mut(), grace_deadline).is_ok() {
+        return Ok(());
+    }
+
+    let terminated = unsafe { TerminateJobObject(job.as_raw_handle() as HANDLE, 1) };
+    if terminated == 0 {
+        let active = windows_job_active_processes(job)?;
+        if active > 0 {
+            return Err(format!(
+                "TerminateJobObject failed while {active} owned process(es) remained: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+    wait_windows_job_empty_until(job, child, deadline)
+}
+
+#[cfg(windows)]
+fn terminate_windows_child_until(child: &mut Child, deadline: Instant) -> Result<(), String> {
+    const POLL: Duration = Duration::from_millis(20);
+    let kill_error = child.kill().err();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not confirm termination of suspended PID {}: {error}",
+                    child.id()
+                ));
+            }
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "Could not confirm termination of suspended PID {} before the cleanup deadline. Kill result: {}",
+                child.id(),
+                kill_error
+                    .map(|error| error.to_string())
+                    .unwrap_or_else(|| "termination request returned success".into())
+            ));
+        }
+        thread::sleep(remaining.min(POLL));
+    }
+}
+
+#[cfg(windows)]
+fn reset_first_start_control_after_unlaunched_benchmark(
+    state: &BackendState,
+    cancel_path: &Path,
+    progress_path: &Path,
+) {
+    let mut control = state
+        .first_start_control
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    *control = FirstStartControl::default();
+    drop(control);
+    let _ = fs::remove_file(cancel_path);
+    let _ = fs::remove_file(progress_path);
+}
+
+#[cfg(windows)]
+fn retain_first_start_windows_process(
+    state: &BackendState,
+    child: Child,
+    job: Option<ManagedWindowsJob>,
+    model: &str,
+    reason: &str,
+) -> String {
+    let child_pid = child.id();
+    // A Job Object owns the benchmark descendants. Without one, assignment
+    // failed while the process was still suspended, so retain only its exact
+    // Child handle and do not claim a process-group identity.
+    let process_group = job.as_ref().map(|_| child_pid);
+    let retained_lock = state.acquire_manager_lock().ok();
+    let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
+    inner.child = Some(child);
+    inner.process_group = process_group;
+    inner.windows_job = job;
+    inner.port = None;
+    inner.model = Some(model.to_string());
+    inner.applied_inference_device_preference = None;
+    inner.managed_serve_port = None;
+    if inner.managed_lock.is_none() {
+        inner.managed_lock = retained_lock;
+    }
+    format!(
+        "{FIRST_START_CLEANUP_UNCONFIRMED_MARKER}: {reason}. Exact Child/job ownership was retained for Stop retry; the server was not started."
+    )
 }
 
 #[cfg(windows)]
@@ -1263,6 +1631,562 @@ fn terminate_process_group(group_id: u32, mut child: Option<&mut Child>) -> bool
         thread::sleep(Duration::from_millis(100));
     }
     !process_group_alive(group_id)
+}
+
+#[cfg(windows)]
+static WINDOWS_COMMAND_CAPTURE_SEQUENCE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
+const WINDOWS_COMMAND_CAPTURE_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+#[cfg(windows)]
+struct WindowsCommandCapture {
+    stdout_path: Option<PathBuf>,
+    stderr_path: Option<PathBuf>,
+}
+
+#[cfg(windows)]
+impl Drop for WindowsCommandCapture {
+    fn drop(&mut self) {
+        if let Some(path) = self.stdout_path.as_ref() {
+            let _ = fs::remove_file(path);
+        }
+        if let Some(path) = self.stderr_path.as_ref() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn create_windows_command_capture_file(stream: &str) -> Result<(PathBuf, std::fs::File), String> {
+    for _ in 0..16 {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let sequence =
+            WINDOWS_COMMAND_CAPTURE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "rdt-connect-command-{}-{nonce}-{sequence}-{stream}.tmp",
+            std::process::id()
+        ));
+
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Could not create a private Windows command-output file: {error}"
+                ));
+            }
+        }
+    }
+
+    Err("Could not allocate unique Windows command-output files.".into())
+}
+
+#[cfg(windows)]
+fn read_windows_command_capture(path: &Path, stream: &str) -> Result<Vec<u8>, String> {
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("Could not inspect Windows command {stream} capture: {error}"))?;
+
+    if metadata.len() > WINDOWS_COMMAND_CAPTURE_MAX_BYTES {
+        return Err(format!(
+            "Windows command {stream} capture exceeded the {}-byte safety limit.",
+            WINDOWS_COMMAND_CAPTURE_MAX_BYTES
+        ));
+    }
+
+    fs::read(path)
+        .map_err(|error| format!("Could not read Windows command {stream} capture: {error}"))
+}
+
+#[cfg(windows)]
+fn windows_command_capture_limit_violation(
+    capture: &WindowsCommandCapture,
+) -> Result<Option<String>, String> {
+    let captures = [
+        ("stdout", capture.stdout_path.as_deref()),
+        ("stderr", capture.stderr_path.as_deref()),
+    ];
+
+    for (stream, path) in captures {
+        let path =
+            path.ok_or_else(|| format!("Windows command {stream} capture path was lost."))?;
+        let metadata = fs::metadata(path).map_err(|error| {
+            format!("Could not inspect Windows command {stream} capture while running: {error}")
+        })?;
+        let size = metadata.len();
+
+        if size > WINDOWS_COMMAND_CAPTURE_MAX_BYTES {
+            return Ok(Some(format!(
+                "Windows command {stream} capture exceeded the {}-byte live output limit (observed {size} bytes).",
+                WINDOWS_COMMAND_CAPTURE_MAX_BYTES
+            )));
+        }
+    }
+
+    Ok(None)
+}
+
+#[cfg(windows)]
+fn terminate_windows_command_until(
+    child: &mut std::process::Child,
+    deadline: Instant,
+    description: &str,
+) -> Result<(), String> {
+    const KILL_REAP_GRACE: Duration = Duration::from_millis(400);
+    const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+    // Child::kill targets the process represented by this Child handle rather
+    // than resolving a potentially reused PID. A failed kill is not considered
+    // success unless try_wait subsequently proves that the process has exited.
+    let kill_error = child.kill().err();
+    let reap_deadline = deadline.min(Instant::now() + KILL_REAP_GRACE);
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {
+                let remaining = reap_deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                thread::sleep(remaining.min(POLL_INTERVAL));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not confirm that {description} exited after termination was requested: {error}. Kill result: {}",
+                    kill_error
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| "termination request returned success".into())
+                ));
+            }
+        }
+    }
+
+    Err(format!(
+        "{description} is still running or its exit could not be confirmed before the cleanup deadline. Kill result: {}",
+        kill_error
+            .map(|error| error.to_string())
+            .unwrap_or_else(|| "termination request returned success".into())
+    ))
+}
+
+#[cfg(windows)]
+fn run_windows_command_until(
+    mut command: Command,
+    deadline: Instant,
+    description: &str,
+) -> Result<std::process::Output, String> {
+    const COMMAND_LIMIT: Duration = Duration::from_secs(2);
+    const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+    let command_deadline = deadline.min(Instant::now() + COMMAND_LIMIT);
+    if Instant::now() >= command_deadline {
+        return Err(format!(
+            "{description} was not started because the cleanup deadline was reached."
+        ));
+    }
+
+    // Use regular files rather than pipes. Descendants cannot keep Rust reader
+    // threads blocked by inheriting stdout/stderr after the command leader exits.
+    let mut capture = WindowsCommandCapture {
+        stdout_path: None,
+        stderr_path: None,
+    };
+
+    let (stdout_path, stdout_file) = create_windows_command_capture_file("stdout")?;
+    capture.stdout_path = Some(stdout_path);
+
+    let (stderr_path, stderr_file) = create_windows_command_capture_file("stderr")?;
+    capture.stderr_path = Some(stderr_path);
+
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::from(stderr_file));
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not start {description}: {error}"))?;
+
+    let status = loop {
+        // Check both files during execution, not only after the command exits.
+        // Polling bounds normal command output growth; the post-exit check below
+        // remains as a final guard against a write racing with process exit.
+        match windows_command_capture_limit_violation(&capture) {
+            Ok(Some(reason)) => {
+                return match terminate_windows_command_until(&mut child, deadline, description) {
+                    Ok(()) => Err(reason),
+                    Err(cleanup_error) => Err(format!(
+                        "{reason} Process cleanup is unconfirmed: {cleanup_error}"
+                    )),
+                };
+            }
+            Err(error) => {
+                let reason = format!(
+                    "{description} output capture could not be verified while running: {error}"
+                );
+                return match terminate_windows_command_until(&mut child, deadline, description) {
+                    Ok(()) => Err(reason),
+                    Err(cleanup_error) => Err(format!(
+                        "{reason} Process cleanup is unconfirmed: {cleanup_error}"
+                    )),
+                };
+            }
+            Ok(None) => {}
+        }
+
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < command_deadline => {
+                thread::sleep(POLL_INTERVAL);
+            }
+            Ok(None) => {
+                let reason = format!("{description} exceeded its bounded command window.");
+                return match terminate_windows_command_until(&mut child, deadline, description) {
+                    Ok(()) => Err(reason),
+                    Err(cleanup_error) => Err(format!(
+                        "{reason} Process cleanup is unconfirmed: {cleanup_error}"
+                    )),
+                };
+            }
+            Err(error) => {
+                let reason = format!("Could not monitor {description}: {error}");
+                return match terminate_windows_command_until(&mut child, deadline, description) {
+                    Ok(()) => Err(reason),
+                    Err(cleanup_error) => Err(format!(
+                        "{reason} Process cleanup is unconfirmed: {cleanup_error}"
+                    )),
+                };
+            }
+        }
+    };
+
+    let stdout_path = capture
+        .stdout_path
+        .as_deref()
+        .ok_or_else(|| format!("{description} stdout capture path was lost."))?;
+    let stderr_path = capture
+        .stderr_path
+        .as_deref()
+        .ok_or_else(|| format!("{description} stderr capture path was lost."))?;
+
+    // Re-check after exit to catch output written between the last live poll
+    // and process termination.
+    if let Some(reason) = windows_command_capture_limit_violation(&capture)? {
+        return Err(reason);
+    }
+
+    let stdout = read_windows_command_capture(stdout_path, "stdout")?;
+    let stderr = read_windows_command_capture(stderr_path, "stderr")?;
+
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+#[cfg(windows)]
+fn process_snapshot_result_until(deadline: Instant) -> Result<Vec<ProcessSnapshot>, String> {
+    const SCRIPT: &str = "$ErrorActionPreference='Stop'; Get-CimInstance -ClassName Win32_Process | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
+
+    let mut command = Command::new("powershell.exe");
+    command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
+    command.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        SCRIPT,
+    ]);
+
+    let output = run_windows_command_until(command, deadline, "the Windows process-table query")?;
+
+    let command_output = Ok((
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    ));
+
+    let mut snapshot = checked_process_snapshot_output(
+        "Get-CimInstance Win32_Process",
+        command_output,
+        |stdout: &str| {
+            let value = serde_json::from_str::<Value>(stdout)
+                .map_err(|error| format!("Could not parse the Windows process table: {error}"))?;
+            parse_windows_process_snapshot(value)
+        },
+    )?;
+
+    assign_windows_process_groups(&mut snapshot);
+    Ok(snapshot)
+}
+
+#[cfg(windows)]
+fn process_group_alive_until(group_id: u32, deadline: Instant) -> Result<bool, String> {
+    let snapshot = process_snapshot_result_until(deadline)?;
+    Ok(snapshot
+        .iter()
+        .any(|item| item.pid == group_id && !item.stat.starts_with('Z'))
+        || snapshot
+            .iter()
+            .any(|item| item.pgid == group_id && !item.stat.starts_with('Z'))
+        || !windows_descendant_pids(group_id, &snapshot).is_empty())
+}
+
+#[cfg(windows)]
+fn send_signal_checked_until(target: i32, signal: i32, deadline: Instant) -> Result<(), String> {
+    let is_tree = target < 0;
+    let pid = target.unsigned_abs();
+    if pid < 2 {
+        return Err("Safety check refused to signal an invalid Windows process ID.".into());
+    }
+
+    let snapshot = process_snapshot_result_until(deadline)?;
+    let process_is_present = snapshot
+        .iter()
+        .any(|item| item.pid == pid && !item.stat.starts_with('Z'));
+    let descendants = windows_descendant_pids(pid, &snapshot);
+    let present = if is_tree {
+        process_is_present
+            || snapshot
+                .iter()
+                .any(|item| item.pgid == pid && !item.stat.starts_with('Z'))
+            || !descendants.is_empty()
+    } else {
+        process_is_present
+    };
+
+    if !present {
+        return Ok(());
+    }
+
+    if is_tree {
+        let Some(root) = snapshot
+            .iter()
+            .find(|item| item.pid == pid && !item.stat.starts_with('Z'))
+        else {
+            if !descendants.is_empty() {
+                return Err(
+                    "The Windows backend leader exited while descendants remain. \
+                     The old root PID cannot safely be targeted."
+                        .into(),
+                );
+            }
+            return Err("The Windows process-tree root could not be verified; \
+                 no termination request was sent."
+                .into());
+        };
+
+        if !is_windows_executable(&root.command, "rdt_voice_backend.exe")
+            && !is_windows_executable(&root.command, "rdt_voice_backend")
+        {
+            return Err("Safety check refused to terminate a Windows process tree \
+                 because the root PID no longer identifies the expected \
+                 RDT backend."
+                .into());
+        }
+    }
+
+    append_stop_trace(format!(
+        "WINDOWS FIRST-START TERMINATION REQUEST: PID={pid}; tree={is_tree}; force={}",
+        signal == SIGNAL_KILL
+    ));
+
+    let command = windows_taskkill_command(pid, is_tree, signal == SIGNAL_KILL);
+    let output =
+        run_windows_command_until(command, deadline, "the bounded Windows taskkill request")?;
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let after = process_snapshot_result_until(deadline)?;
+    let still_present = if is_tree {
+        after
+            .iter()
+            .any(|item| item.pid == pid && !item.stat.starts_with('Z'))
+            || after
+                .iter()
+                .any(|item| item.pgid == pid && !item.stat.starts_with('Z'))
+            || !windows_descendant_pids(pid, &after).is_empty()
+    } else {
+        after
+            .iter()
+            .any(|item| item.pid == pid && !item.stat.starts_with('Z'))
+    };
+
+    if !still_present {
+        return Ok(());
+    }
+
+    let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(format!(
+        "Windows taskkill did not confirm termination of PID {pid}: {}",
+        if detail.is_empty() {
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        } else {
+            detail
+        }
+    ))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn first_start_child_is_reaped(child: &mut Option<&mut Child>) -> bool {
+    match child.as_mut() {
+        Some(child_ref) => matches!(child_ref.try_wait(), Ok(Some(_))),
+        None => true,
+    }
+}
+
+#[cfg(windows)]
+fn terminate_process_group_until(
+    group_id: u32,
+    mut child: Option<&mut Child>,
+    deadline: Instant,
+) -> bool {
+    if group_id < 2 || Instant::now() >= deadline {
+        return false;
+    }
+
+    match process_group_alive_until(group_id, deadline) {
+        Ok(false) => return first_start_child_is_reaped(&mut child),
+        Ok(true) => {}
+        Err(_) => return false,
+    }
+
+    let _ = send_signal_checked_until(-(group_id as i32), SIGNAL_TERM, deadline);
+
+    let grace_ceiling = deadline
+        .checked_sub(Duration::from_secs(5))
+        .unwrap_or(deadline);
+    let grace_deadline = grace_ceiling.min(Instant::now() + Duration::from_secs(4));
+
+    while Instant::now() < grace_deadline {
+        if let Some(child_ref) = child.as_mut() {
+            if child_ref.try_wait().is_err() {
+                return false;
+            }
+        }
+        let remaining = grace_deadline.saturating_duration_since(Instant::now());
+        thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
+
+    match process_group_alive_until(group_id, deadline) {
+        Ok(false) => return first_start_child_is_reaped(&mut child),
+        Ok(true) => {}
+        Err(_) => return false,
+    }
+
+    if Instant::now() >= deadline {
+        return false;
+    }
+
+    let _ = send_signal_checked_until(-(group_id as i32), SIGNAL_KILL, deadline);
+
+    while Instant::now() < deadline {
+        let probe_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+        match process_group_alive_until(group_id, probe_deadline) {
+            Ok(false) => return first_start_child_is_reaped(&mut child),
+            Ok(true) => {}
+            Err(_) => return false,
+        }
+
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
+
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn process_group_alive_until(group_id: u32, deadline: Instant) -> Result<bool, String> {
+    if Instant::now() >= deadline {
+        return Err("The first-start cleanup deadline was reached.".into());
+    }
+    Ok(process_group_alive(group_id))
+}
+
+#[cfg(target_os = "linux")]
+fn terminate_process_group_until(
+    group_id: u32,
+    mut child: Option<&mut Child>,
+    deadline: Instant,
+) -> bool {
+    if group_id < 2 || Instant::now() >= deadline {
+        return false;
+    }
+
+    if !process_group_alive(group_id) {
+        return first_start_child_is_reaped(&mut child);
+    }
+
+    let _ = send_signal_checked(-(group_id as i32), SIGNAL_TERM);
+
+    let grace_ceiling = deadline
+        .checked_sub(Duration::from_secs(3))
+        .unwrap_or(deadline);
+    let grace_deadline = grace_ceiling.min(Instant::now() + Duration::from_secs(4));
+
+    while Instant::now() < grace_deadline {
+        if let Some(child_ref) = child.as_mut() {
+            if child_ref.try_wait().is_err() {
+                return false;
+            }
+        }
+        if !process_group_alive(group_id) {
+            return first_start_child_is_reaped(&mut child);
+        }
+        let remaining = grace_deadline.saturating_duration_since(Instant::now());
+        thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
+
+    if Instant::now() < deadline && process_group_alive(group_id) {
+        let _ = send_signal_checked(-(group_id as i32), SIGNAL_KILL);
+    }
+
+    while Instant::now() < deadline {
+        if let Some(child_ref) = child.as_mut() {
+            if child_ref.try_wait().is_err() {
+                return false;
+            }
+        }
+        if !process_group_alive(group_id) {
+            return first_start_child_is_reaped(&mut child);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
+
+    false
+}
+
+fn terminate_startup_process_group(
+    group_id: u32,
+    child: Option<&mut Child>,
+    cleanup_deadline: Option<Instant>,
+) -> bool {
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(deadline) = cleanup_deadline {
+        return terminate_process_group_until(group_id, child, deadline);
+    }
+
+    let _ = cleanup_deadline;
+    terminate_process_group(group_id, child)
 }
 
 #[cfg(unix)]
@@ -2846,7 +3770,12 @@ fn stop_owned_and_orphan_backends(state: &BackendState) -> Result<(), String> {
             "The backend cannot be stopped while a hardware benchmark request is active.".into(),
         );
     }
-    if state.status().running {
+    // A retained child/process-group identity can require cleanup even when
+    // no listening port exists (for example, a failed first-start benchmark).
+    // Route that state through BackendState::stop before considering another
+    // manager instance or scanning unrelated orphan processes.
+    let status = state.status();
+    if status.running || state.has_managed_process() {
         state.stop()?;
     } else if other_manager_instance_exists() {
         return Ok(());
@@ -2981,7 +3910,7 @@ fn save_local_tls_config(state: &BackendState, config: &LocalTlsConfig) -> Resul
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn sha256_file_hex(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path)
         .map_err(|error| format!("Could not read a file for integrity verification: {error}"))?;
@@ -8607,10 +9536,54 @@ fn tray_location_name() -> &'static str {
 }
 
 #[tauri::command]
+#[cfg(target_os = "linux")]
+fn linux_status_notifier_watcher_available() -> bool {
+    use std::time::Duration;
+
+    let connection = match dbus::blocking::Connection::new_session() {
+        Ok(connection) => connection,
+        Err(error) => {
+            eprintln!(
+                "[RDT Connect] Linux session D-Bus unavailable; close-to-tray is disabled: {error}"
+            );
+            return false;
+        }
+    };
+
+    let proxy = connection.with_proxy(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        Duration::from_millis(500),
+    );
+    let owner: Result<(bool,), _> = proxy.method_call(
+        "org.freedesktop.DBus",
+        "NameHasOwner",
+        ("org.kde.StatusNotifierWatcher",),
+    );
+
+    match owner {
+        Ok((available,)) => available,
+        Err(error) => {
+            eprintln!(
+                "[RDT Connect] Linux tray-host check failed; close-to-tray is disabled: {error}"
+            );
+            false
+        }
+    }
+}
+
+#[tauri::command]
 fn get_tray_location_name() -> String {
     tray_location_name().to_string()
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn get_keep_in_menu_bar(state: State<'_, BackendState>) -> bool {
+    state.keep_in_menu_bar() && linux_status_notifier_watcher_available()
+}
+
+#[cfg(not(target_os = "linux"))]
 #[tauri::command]
 fn get_keep_in_menu_bar(state: State<'_, BackendState>) -> bool {
     state.keep_in_menu_bar()
@@ -8622,6 +9595,14 @@ fn set_keep_in_menu_bar(
     state: State<'_, BackendState>,
     enabled: bool,
 ) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if enabled && !linux_status_notifier_watcher_available() {
+        return Err(
+            "No Linux system-tray host is available. The main window will remain visible."
+                .to_string(),
+        );
+    }
+
     let previous = state.keep_in_menu_bar();
     state.set_keep_in_menu_bar(enabled)?;
     let Some(tray) = app.tray_by_id("rdt-connect-menu-bar") else {
@@ -8643,31 +9624,735 @@ async fn start_backend(
     app: AppHandle,
     model: String,
     preferred_port: u16,
+    show_first_start_ui: Option<bool>,
 ) -> Result<BackendStatus, String> {
+    if NATIVE_BENCHMARK_STARTING.load(Ordering::SeqCst) {
+        return Err(
+            "The local server cannot be started while hardware optimization owns the lifecycle."
+                .into(),
+        );
+    }
     let worker_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        start_backend_blocking(worker_app, model, preferred_port)
+        start_backend_blocking(
+            worker_app,
+            model,
+            preferred_port,
+            show_first_start_ui.unwrap_or(false),
+        )
     })
     .await
     .map_err(|error| format!("Server startup worker failed: {error}"))?
 }
 
+#[tauri::command]
+fn start_now_first_start(state: State<'_, BackendState>) -> Result<bool, String> {
+    let mut control = state
+        .first_start_control
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+
+    if !control.active || control.finished {
+        return Ok(false);
+    }
+    if !control.cpu_ready {
+        return Err("Start now is available only after CPU readiness has been verified.".into());
+    }
+    if control.cancel_requested {
+        return Ok(true);
+    }
+
+    let path = control
+        .cancel_path
+        .as_ref()
+        .ok_or_else(|| "The first-start cancellation path is unavailable.".to_string())?;
+
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => {
+            return Err(
+                "The first-start cancellation marker already exists or is not a new regular file."
+                    .into(),
+            );
+        }
+        Err(error) => {
+            return Err(format!(
+                "Could not verify the first-start cancellation path: {error}"
+            ));
+        }
+    }
+
+    let mut marker = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("Could not request first-start cancellation: {error}"))?;
+
+    if let Err(error) = marker
+        .write_all(b"start-now\n")
+        .and_then(|()| marker.sync_all())
+    {
+        drop(marker);
+        let _ = fs::remove_file(path);
+        return Err(format!(
+            "Could not persist the first-start cancellation request: {error}"
+        ));
+    }
+
+    control.cancel_requested = true;
+    Ok(true)
+}
+
 const NORMAL_BACKEND_STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+
+#[cfg(any(windows, target_os = "linux"))]
+const FIRST_START_SESSION_BUDGET: Duration = Duration::from_secs(180);
+
+#[cfg(any(windows, target_os = "linux"))]
+const FIRST_START_NATIVE_CLEANUP_RESERVE: Duration = Duration::from_secs(20);
+
+const FIRST_START_CLEANUP_UNCONFIRMED_MARKER: &str = "startup_process_cleanup_unconfirmed";
+
+#[cfg(any(windows, target_os = "linux"))]
+fn first_start_path_is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn first_start_report_is_usable(report_path: &Path, model: &str) -> bool {
+    let Ok(bytes) = fs::read(report_path) else {
+        return false;
+    };
+    let Ok(report) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let Some(profile) = report.get("engine_profile") else {
+        return false;
+    };
+    let Some(runtime) = profile.get("selected_runtime") else {
+        return false;
+    };
+
+    let digest = runtime
+        .get("worker_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let provider = runtime
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let candidate_id = runtime
+        .get("candidate_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let identity_kind = runtime
+        .get("identity_kind")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let identity_value = runtime
+        .get("identity_value")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let selection_kind = profile
+        .get("selection_kind")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    report.get("completed").and_then(Value::as_bool) == Some(true)
+        && profile.get("schema").and_then(Value::as_u64) == Some(1)
+        && profile.get("completed").and_then(Value::as_bool) == Some(true)
+        && profile.get("model_id").and_then(Value::as_str) == Some(model)
+        && !selection_kind.is_empty()
+        && selection_kind != "none"
+        && !candidate_id.is_empty()
+        && matches!(provider, "cpu" | "cuda" | "vulkan")
+        && digest.len() == 64
+        && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !identity_kind.is_empty()
+        && !identity_value.is_empty()
+        && !matches!(
+            identity_kind.to_ascii_lowercase().as_str(),
+            "unknown" | "none" | "-"
+        )
+        && !matches!(
+            identity_value.to_ascii_lowercase().as_str(),
+            "unknown" | "none" | "-"
+        )
+}
+
+fn first_start_progress_event(progress: &Value) -> Option<Value> {
+    let phase = progress.get("phase").and_then(Value::as_str)?;
+    if phase.is_empty()
+        || phase.len() > 64
+        || !phase
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return None;
+    }
+
+    let mut payload = json!({"phase": phase});
+    for key in [
+        "verified",
+        "status",
+        "eligible_count",
+        "benchmarkable_count",
+        "discovered_count",
+        "completed_count",
+        "pending_count",
+        "candidate_index",
+        "candidate_count",
+        "total_ms",
+        "selection_kind",
+        "cpu_readiness_verified",
+    ] {
+        if let Some(value) = progress.get(key) {
+            payload[key] = value.clone();
+        }
+    }
+    Some(payload)
+}
+
+fn first_start_cpu_readiness_passed(progress: &Value) -> bool {
+    progress.get("phase").and_then(Value::as_str) == Some("cpu-readiness-complete")
+        && progress.get("verified").and_then(Value::as_bool) == Some(true)
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn ensure_windows_linux_first_start_benchmark(
+    app: &AppHandle,
+    model: &str,
+    publish_first_start_ui: bool,
+    work_deadline: Instant,
+    cleanup_deadline: Instant,
+) -> Result<(), String> {
+    let state = app.state::<BackendState>();
+    let _lifecycle = state.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+
+    {
+        let control = state
+            .first_start_control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if control.active {
+            return Err("A first-start benchmark or backend handoff is already active.".into());
+        }
+    }
+
+    validate_model(model)?;
+    if state.status().running {
+        return Err(
+            "The first-start hardware benchmark cannot run while the local backend is already running."
+                .into(),
+        );
+    }
+    if state.has_managed_process() {
+        return Err(
+            "A previous backend process cleanup is still pending. Use Stop to finish cleanup before starting another benchmark."
+                .into(),
+        );
+    }
+    if state
+        .model_download_status
+        .lock()
+        .map(|status| status.active)
+        .unwrap_or(true)
+    {
+        return Err(
+            "Finish or cancel the model download before the first-start hardware benchmark.".into(),
+        );
+    }
+
+    // Revalidate HTTPS trust at the native boundary, not only in the frontend.
+    let tls_config = load_local_tls_config(&state)?;
+    if tls_config.mode.eq_ignore_ascii_case("http") {
+        return Err("The first-start hardware benchmark requires trusted local HTTPS.".into());
+    }
+    validate_tls_material(&tls_config)?;
+    if !configured_certificate_trusted(&tls_config) {
+        return Err(
+            "Local HTTPS is not trusted yet. Complete certificate trust before benchmarking."
+                .into(),
+        );
+    }
+
+    let (model_storage_root, model_cached) = resolve_model_storage_root(&state, model)?;
+    if !model_cached {
+        return Err(
+            "The selected model is not fully cached. Download and verify it before benchmarking."
+                .into(),
+        );
+    }
+
+    let hardware_dir = model_storage_root.join("hardware");
+    fs::create_dir_all(&hardware_dir)
+        .map_err(|error| format!("Could not create the private hardware folder: {error}"))?;
+    set_private_permissions(&hardware_dir, 0o700)
+        .map_err(|error| format!("Could not secure the hardware folder: {error}"))?;
+
+    let report_path = hardware_dir.join(format!("first-start-{model}.json"));
+    let profile_path = hardware_dir.join(format!("first-start-profile-{model}.json"));
+    if first_start_path_is_symlink(&report_path) || first_start_path_is_symlink(&profile_path) {
+        return Err("The first-start report path is not a safe app-owned file.".into());
+    }
+    if first_start_report_is_usable(&report_path, model) {
+        eprintln!(
+            "[RDT Connect] Existing completed report found; revalidating current model, hardware inventory, workers and runtime fingerprint."
+        );
+    }
+
+    let resource_dir = resolve_resource_dir(app)?;
+    let executable = backend_executable_path(&resource_dir);
+    if !executable.is_file() {
+        return Err(format!(
+            "The packaged backend executable is missing at {}.",
+            executable.display()
+        ));
+    }
+    let bundle_dir = executable
+        .parent()
+        .ok_or_else(|| "Could not resolve the packaged backend folder.".to_string())?;
+
+    let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+    let runtime_path = std::env::join_paths(
+        std::iter::once(bundle_dir.to_path_buf()).chain(std::env::split_paths(&inherited_path)),
+    )
+    .map_err(|error| format!("Could not prepare backend runtime PATH: {error}"))?;
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("Could not create a first-start run identity: {error}"))?
+        .as_nanos();
+    let run_token = format!("{}-{nonce}", std::process::id());
+    let progress_path = hardware_dir.join(format!("first-start-{model}-{run_token}.progress.json"));
+    let cancel_path = hardware_dir.join(format!("first-start-{model}-{run_token}.cancel"));
+
+    for path in [&progress_path, &cancel_path] {
+        if first_start_path_is_symlink(path) || path.exists() {
+            return Err("A first-start control path is not a new app-owned file.".into());
+        }
+    }
+
+    // Reuse the private backend log. Unread piped output could fill and deadlock
+    // the benchmark child after converting Command::output() to Command::spawn().
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&state.log_path)
+        .map_err(|error| format!("Could not open the backend log: {error}"))?;
+    let stdout_log = log
+        .try_clone()
+        .map_err(|error| format!("Could not duplicate the backend log handle: {error}"))?;
+
+    let mut command = Command::new(&executable);
+    #[cfg(windows)]
+    let windows_job = match create_windows_job() {
+        Ok(job) => job,
+        Err(error) => {
+            eprintln!(
+                "[RDT Connect] Windows Job Objects could not be created ({error}); skipping the first-start benchmark and using capability-aware fallback."
+            );
+            return Ok(());
+        }
+    };
+    #[cfg(windows)]
+    command.creation_flags(WINDOWS_CREATE_NO_WINDOW | WINDOWS_CREATE_SUSPENDED);
+
+    command
+        .arg("--benchmark-first-start")
+        .arg("--benchmark-report")
+        .arg(&report_path)
+        .arg("--benchmark-profile")
+        .arg(&profile_path)
+        .current_dir(bundle_dir)
+        .env("PATH", runtime_path)
+        .env("WHISPER_MODEL_ID", model)
+        .env("RDT_GGML_MODEL_DIR", model_storage_root.join("ggml"))
+        .env("RDT_BENCHMARK_REPORT_PATH", &report_path)
+        .env("RDT_BENCHMARK_PROFILE_PATH", &profile_path)
+        .env("RDT_BENCHMARK_PROGRESS_PATH", &progress_path)
+        .env("RDT_BENCHMARK_CANCEL_PATH", &cancel_path)
+        .env("RDT_BENCHMARK_RUN_ID", &run_token)
+        .env_remove("RDT_WHISPER_WORKER_EXE")
+        .env_remove("RDT_WHISPER_PROVIDER")
+        .env_remove("RDT_WHISPER_WORKER_VARIANT")
+        .env_remove("RDT_WHISPER_DEVICE_SELECTOR")
+        .env_remove("RDT_WHISPER_DEVICE_INDEX")
+        .env_remove("RDT_WHISPER_EXPECTED_DEVICE_IDENTITY_KIND")
+        .env_remove("RDT_WHISPER_EXPECTED_DEVICE_IDENTITY_VALUE")
+        .env_remove("HF_TOKEN")
+        .env_remove("HF_READ_TOKEN")
+        .env_remove("HF_WRITE_TOKEN")
+        .env_remove("HUGGING_FACE_HUB_TOKEN")
+        .stdout(Stdio::from(stdout_log))
+        .stderr(Stdio::from(log));
+
+    #[cfg(unix)]
+    command.process_group(0);
+
+    if let Ok(parent_exe) = std::env::current_exe() {
+        command
+            .env("RDT_CONNECT_PARENT_PID", std::process::id().to_string())
+            .env("RDT_CONNECT_PARENT_EXE", parent_exe);
+    }
+
+    // Pass only the remaining portion of the original Start Server budget.
+    // The small handoff margin prevents process launch from extending the cap.
+    let work_remaining = work_deadline.saturating_duration_since(Instant::now());
+    let session_budget = work_remaining.saturating_sub(Duration::from_millis(250));
+    if session_budget.is_zero() {
+        eprintln!(
+            "[RDT Connect] First-start preflight exhausted the comparison budget; continuing with capability-aware backend fallback."
+        );
+        return Ok(());
+    }
+    command.env(
+        "RDT_BENCHMARK_SESSION_TIMEOUT_SECONDS",
+        format!("{:.6}", session_budget.as_secs_f64()),
+    );
+
+    {
+        let mut control = state
+            .first_start_control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if control.active {
+            return Err("A first-start benchmark is already active.".into());
+        }
+        *control = FirstStartControl {
+            active: true,
+            cpu_ready: false,
+            cancel_requested: false,
+            finished: false,
+            cancel_path: Some(cancel_path.clone()),
+        };
+    }
+
+    eprintln!(
+        "[RDT Connect] Running mandatory Windows/Linux first-start benchmark for model {model}"
+    );
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let mut control = state
+                .first_start_control
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            *control = FirstStartControl::default();
+            eprintln!(
+                "[RDT Connect] First-start benchmark could not launch ({error}); using capability-aware backend fallback."
+            );
+            return Ok(());
+        }
+    };
+
+    // Tauri retains the Child handle and process-group identity until the whole
+    // benchmark process tree is confirmed stopped.
+    let child_pid = child.id();
+
+    #[cfg(windows)]
+    if let Err(error) = assign_windows_child_to_job(&child, &windows_job) {
+        match terminate_windows_child_until(&mut child, cleanup_deadline) {
+            Ok(()) => {
+                reset_first_start_control_after_unlaunched_benchmark(
+                    &state,
+                    &cancel_path,
+                    &progress_path,
+                );
+                eprintln!(
+                    "[RDT Connect] Benchmark could not enter a Windows Job Object; its suspended child was stopped and capability-aware fallback will be used: {error}"
+                );
+                return Ok(());
+            }
+            Err(cleanup_error) => {
+                return Err(retain_first_start_windows_process(
+                    &state,
+                    child,
+                    None,
+                    model,
+                    &format!(
+                        "Job Object assignment failed ({error}) and suspended-child cleanup is unconfirmed ({cleanup_error})"
+                    ),
+                ));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    if let Err(error) = resume_windows_suspended_child(&child) {
+        match terminate_windows_job_until(&windows_job, Some(&mut child), cleanup_deadline) {
+            Ok(()) => {
+                reset_first_start_control_after_unlaunched_benchmark(
+                    &state,
+                    &cancel_path,
+                    &progress_path,
+                );
+                eprintln!(
+                    "[RDT Connect] Benchmark primary-thread resume was not verified; its job was stopped and capability-aware fallback will be used: {error}"
+                );
+                return Ok(());
+            }
+            Err(cleanup_error) => {
+                return Err(retain_first_start_windows_process(
+                    &state,
+                    child,
+                    Some(windows_job),
+                    model,
+                    &format!(
+                        "primary-thread resume failed ({error}) and Job Object cleanup is unconfirmed ({cleanup_error})"
+                    ),
+                ));
+            }
+        }
+    }
+
+    if publish_first_start_ui {
+        if let Err(error) = app.emit(
+            "rdt-first-start-progress",
+            json!({
+                "phase": "optimization-started",
+                "startNowAvailable": false
+            }),
+        ) {
+            eprintln!("[RDT Connect] Could not publish first-start optimization start: {error}");
+        }
+    }
+    // Python receives only the remaining work allowance. The outer session
+    // deadline is reserved for bounded process-tree cleanup.
+    let monitor_deadline = work_deadline;
+    let mut last_progress: Option<Vec<u8>> = None;
+
+    let exit_result: Result<std::process::ExitStatus, String> = loop {
+        if std::time::Instant::now() >= monitor_deadline {
+            break Err(
+                "The first-start work window expired; the owned process tree is being stopped before backend handoff."
+                    .to_string(),
+            );
+        }
+        if let Ok(bytes) = fs::read(&progress_path) {
+            if last_progress.as_ref() != Some(&bytes) {
+                last_progress = Some(bytes.clone());
+                if let Ok(progress) = serde_json::from_slice::<Value>(&bytes) {
+                    if let Some(mut payload) = first_start_progress_event(&progress) {
+                        let mut control = state
+                            .first_start_control
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        if first_start_cpu_readiness_passed(&progress) {
+                            control.cpu_ready = true;
+                        }
+                        if publish_first_start_ui {
+                            payload["startNowAvailable"] = Value::Bool(
+                                control.active
+                                    && control.cpu_ready
+                                    && !control.cancel_requested
+                                    && !control.finished,
+                            );
+                            if let Err(error) = app.emit("rdt-first-start-progress", payload) {
+                                eprintln!(
+                                    "[RDT Connect] Could not publish first-start progress: {error}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(error) => break Err(error.to_string()),
+        }
+        thread::sleep(Duration::from_millis(150));
+    };
+
+    // Always verify the complete owned process tree, even if the Python leader
+    // already exited. Cleanup cannot run beyond the outer session deadline.
+    #[cfg(windows)]
+    let stopped =
+        terminate_windows_job_until(&windows_job, Some(&mut child), cleanup_deadline).is_ok();
+    #[cfg(target_os = "linux")]
+    let stopped = terminate_process_group_until(child_pid, Some(&mut child), cleanup_deadline);
+
+    #[cfg(windows)]
+    if !stopped || !matches!(child.try_wait(), Ok(Some(_))) {
+        return Err(retain_first_start_windows_process(
+            &state,
+            child,
+            Some(windows_job),
+            model,
+            "the first-start benchmark Job Object could not be confirmed empty before backend handoff",
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    if !stopped || !matches!(child.try_wait(), Ok(Some(_))) {
+        // Retain the process-group identity and manager lock for Stop retry.
+        let retained_lock = state.acquire_manager_lock().ok();
+        {
+            let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
+            inner.child = None;
+            inner.process_group = Some(child_pid);
+            inner.port = None;
+            inner.model = Some(model.to_string());
+            inner.applied_inference_device_preference = None;
+            inner.managed_serve_port = None;
+            if inner.managed_lock.is_none() {
+                inner.managed_lock = retained_lock;
+            }
+        }
+        return Err(format!(
+            "{FIRST_START_CLEANUP_UNCONFIRMED_MARKER}: the first-start benchmark process tree could not be confirmed stopped. The server was not started."
+        ));
+    }
+
+    let (cancelled, cpu_readiness_verified) = {
+        let mut control = state
+            .first_start_control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let values = (control.cancel_requested, control.cpu_ready);
+        control.finished = true;
+        control.cpu_ready = false;
+        control.cancel_path = None;
+        values
+    };
+
+    if publish_first_start_ui {
+        let _ = app.emit(
+            "rdt-first-start-progress",
+            json!({
+                "phase": "benchmark-finished",
+                "startNowAvailable": false,
+                "cancelled": cancelled,
+                "cpuReadinessVerified": cpu_readiness_verified
+            }),
+        );
+    }
+
+    // Remove only ephemeral controls after the process tree is confirmed dead.
+    // Preserve report, profile, run marker and scheduler checkpoint for resume.
+    let _ = fs::remove_file(&cancel_path);
+    let _ = fs::remove_file(&progress_path);
+
+    if Instant::now() >= work_deadline {
+        return Err(
+            "The Start Server work window expired before backend readiness; no server was started."
+                .into(),
+        );
+    }
+
+    let exit_status = match exit_result {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!(
+                "[RDT Connect] Could not monitor the first-start child ({error}); its process tree was stopped and verified. Continuing with runtime fallback."
+            );
+            return Ok(());
+        }
+    };
+
+    if !exit_status.success() {
+        eprintln!(
+            "[RDT Connect] First-start benchmark exited with status {}; capability-aware fallback will be used.",
+            exit_status.code()
+                .map(|code| code.to_string())
+                .unwrap_or_else(|| "terminated".into())
+        );
+        return Ok(());
+    }
+
+    if cancelled {
+        eprintln!(
+            "[RDT Connect] First-start comparison was cancelled. Completed results and pending candidate checkpoints were preserved; the engine will revalidate any provisional or verified CPU profile."
+        );
+    }
+
+    if !first_start_report_is_usable(&report_path, model) {
+        eprintln!(
+            "[RDT Connect] No completed comparison profile was published. The engine will revalidate any identity-bound partial profile, then use capability-aware fallback if needed."
+        );
+        return Ok(());
+    }
+
+    eprintln!("[RDT Connect] First-start hardware profile verified.");
+    Ok(())
+}
 
 fn start_backend_blocking(
     app: AppHandle,
     model: String,
     preferred_port: u16,
+    publish_first_start_ui: bool,
 ) -> Result<BackendStatus, String> {
-    // Model resolution and the real MLX warm-up inference happen before /health
-    // is served. Allow a bounded first load without changing benchmark deadlines.
-    start_backend_blocking_with_options(
-        app,
+    #[cfg(any(windows, target_os = "linux"))]
+    let first_start_session_deadline = Instant::now() + FIRST_START_SESSION_BUDGET;
+    #[cfg(any(windows, target_os = "linux"))]
+    let first_start_work_deadline =
+        first_start_session_deadline - FIRST_START_NATIVE_CLEANUP_RESERVE;
+    #[cfg(any(windows, target_os = "linux"))]
+    ensure_windows_linux_first_start_benchmark(
+        &app,
+        &model,
+        publish_first_start_ui,
+        first_start_work_deadline,
+        first_start_session_deadline,
+    )?;
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = publish_first_start_ui;
+
+    // Model resolution and the real backend warm-up inference happen before
+    // /health is served. Windows/Linux use the original Start Server deadline;
+    // they do not receive a second independent 180-second startup window.
+    #[cfg(any(windows, target_os = "linux"))]
+    let result = if Instant::now() >= first_start_work_deadline {
+        Err(
+            "The Start Server work window expired before backend readiness; no server was started."
+                .into(),
+        )
+    } else {
+        start_backend_blocking_with_options_until(
+            app.clone(),
+            model,
+            preferred_port,
+            None,
+            first_start_work_deadline,
+            first_start_session_deadline,
+        )
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let result = start_backend_blocking_with_options(
+        app.clone(),
         model,
         preferred_port,
         None,
         NORMAL_BACKEND_STARTUP_TIMEOUT,
-    )
+    );
+
+    // Do not release the reservation when backend cleanup is unconfirmed.
+    // The explicit Stop path clears it only after BackendState::stop succeeds.
+    let cleanup_unconfirmed = match &result {
+        Err(error) => error.contains(FIRST_START_CLEANUP_UNCONFIRMED_MARKER),
+        Ok(_) => false,
+    };
+    if cleanup_unconfirmed {
+        return result;
+    }
+
+    // Keep the reservation until normal backend startup returns. This prevents
+    // a second Start from launching another benchmark during the handoff.
+    {
+        let state = app.state::<BackendState>();
+        let mut control = state
+            .first_start_control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *control = FirstStartControl::default();
+    }
+    result
 }
 
 fn start_backend_blocking_with_options(
@@ -8677,6 +10362,79 @@ fn start_backend_blocking_with_options(
     inference_device_override: Option<&str>,
     startup_timeout: Duration,
 ) -> Result<BackendStatus, String> {
+    let startup_deadline = Instant::now() + startup_timeout;
+    start_backend_blocking_with_options_internal(
+        app,
+        model,
+        preferred_port,
+        inference_device_override,
+        startup_deadline,
+        None,
+        false,
+    )
+}
+
+// Only the manual benchmark lifecycle may restore a server while its
+// reservation is held. The lower-level Start path rechecks both flags while
+// holding BackendState.lifecycle, so normal Start cannot race restoration.
+#[cfg(any(windows, target_os = "linux"))]
+fn start_backend_blocking_with_options_for_benchmark_restore(
+    app: AppHandle,
+    model: String,
+    preferred_port: u16,
+    startup_timeout: Duration,
+) -> Result<BackendStatus, String> {
+    if !NATIVE_BENCHMARK_STARTING.load(Ordering::SeqCst)
+        || !NATIVE_BENCHMARK_RUNNING.load(Ordering::SeqCst)
+    {
+        return Err(
+            "The manual benchmark no longer owns the server-restoration reservation.".into(),
+        );
+    }
+
+    let startup_deadline = Instant::now() + startup_timeout;
+    start_backend_blocking_with_options_internal(
+        app,
+        model,
+        preferred_port,
+        None,
+        startup_deadline,
+        None,
+        true,
+    )
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn start_backend_blocking_with_options_until(
+    app: AppHandle,
+    model: String,
+    preferred_port: u16,
+    inference_device_override: Option<&str>,
+    startup_deadline: Instant,
+    cleanup_deadline: Instant,
+) -> Result<BackendStatus, String> {
+    start_backend_blocking_with_options_internal(
+        app,
+        model,
+        preferred_port,
+        inference_device_override,
+        startup_deadline,
+        Some(cleanup_deadline),
+        false,
+    )
+}
+
+fn start_backend_blocking_with_options_internal(
+    app: AppHandle,
+    model: String,
+    preferred_port: u16,
+    inference_device_override: Option<&str>,
+    startup_deadline: Instant,
+    cleanup_deadline: Option<Instant>,
+    benchmark_restore: bool,
+) -> Result<BackendStatus, String> {
+    // One absolute deadline covers preflight, launch, readiness and all
+    // address-in-use retries. A retry never receives a fresh timeout.
     if preferred_port < 1024 {
         return Err("Choose a preferred port between 1024 and 65535.".into());
     }
@@ -8687,6 +10445,11 @@ fn start_backend_blocking_with_options(
     attempted_ports.push(preferred_port);
 
     for attempt in 1..=3 {
+        if Instant::now() >= startup_deadline {
+            return Err(
+                "The shared backend startup deadline expired before another port attempt.".into(),
+            );
+        }
         let port = if attempt == 1 {
             preferred_port
         } else {
@@ -8719,6 +10482,9 @@ fn start_backend_blocking_with_options(
             port,
             inference_device_override,
             startup_timeout,
+            startup_deadline,
+            cleanup_deadline,
+            benchmark_restore,
         );
 
         match result {
@@ -8730,6 +10496,9 @@ fn start_backend_blocking_with_options(
                     ));
                 }
                 return Ok(status);
+            }
+            Err(error) if error.contains(FIRST_START_CLEANUP_UNCONFIRMED_MARKER) => {
+                return Err(error);
             }
             Err(error) if native_benchmark_is_address_in_use_error(&error) && attempt < 3 => {
                 eprintln!(
@@ -8756,11 +10525,22 @@ fn start_backend_blocking_with_options_once(
     preferred_port: u16,
     inference_device_override: Option<&str>,
     startup_timeout: Duration,
+    startup_deadline: Instant,
+    cleanup_deadline: Option<Instant>,
+    benchmark_restore: bool,
 ) -> Result<BackendStatus, String> {
     // Keep this lock from the initial running check until the backend is registered or startup fails.
     // A second Start waits, then sees the first server instead of spawning another process.
     let _lifecycle = state.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
-    if inference_device_override.is_none()
+    if benchmark_restore {
+        if !NATIVE_BENCHMARK_STARTING.load(Ordering::SeqCst)
+            || !NATIVE_BENCHMARK_RUNNING.load(Ordering::SeqCst)
+        {
+            return Err(
+                "The manual benchmark reservation was lost before server restoration.".into(),
+            );
+        }
+    } else if inference_device_override.is_none()
         && (NATIVE_BENCHMARK_STARTING.load(Ordering::SeqCst)
             || NATIVE_BENCHMARK_RUNNING.load(Ordering::SeqCst))
     {
@@ -8804,11 +10584,11 @@ fn start_backend_blocking_with_options_once(
     if !orphan_pids.is_empty() {
         return Err(format!("An existing rdt_voice_backend process was found (PID {}). No new backend was started. If diagnostics identify it as an orphan from this project, use Stop verified orphaned backend first.", orphan_pids.join(", ")));
     }
-    let manager_lock = state.acquire_manager_lock().map_err(|error| {
+    let mut manager_lock = Some(state.acquire_manager_lock().map_err(|error| {
         if state.manager_lock_is_held() {
             format!("{error} If the previous app closed but its matching backend remained, refresh diagnostics and use Stop verified orphaned backend; no new process was started.")
         } else { error }
-    })?;
+    })?);
 
     if let Err(error) = cleanup_tailscale_owned_routes(&state.tailscale_ownership_path) {
         eprintln!("[RDT] Stale Tailscale cleanup was not verified; unverified routes were preserved: {error}");
@@ -8956,17 +10736,56 @@ fn start_backend_blocking_with_options_once(
             .env("RDT_CONNECT_PARENT_EXE", parent_exe);
     }
     #[cfg(any(windows, target_os = "linux"))]
-    command.env("RDT_GGML_MODEL_DIR", model_storage_root.join("ggml"));
+    {
+        command.env("RDT_GGML_MODEL_DIR", model_storage_root.join("ggml"));
+        command.env(
+            "RDT_WHISPER_FIRST_START_REPORT_PATH",
+            model_storage_root
+                .join("hardware")
+                .join(format!("first-start-{}.json", model)),
+        );
+    }
     command
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr_log));
     #[cfg(unix)]
     command.process_group(0);
 
+    if Instant::now() >= startup_deadline {
+        return Err(
+            "The shared backend startup deadline expired during preflight; no backend child was launched."
+                .into(),
+        );
+    }
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not launch the packaged Whisper backend: {e}"))?;
     let process_group = child.id();
+    let mut cleanup_startup_child = |child: &mut Child, original_error: String| {
+        if terminate_startup_process_group(process_group, Some(child), cleanup_deadline) {
+            return original_error;
+        }
+
+        // Keep the exact root PID and manager lock in BackendState. Stop can
+        // retry verification/termination; a failed cleanup must not release
+        // process ownership or permit another app instance to start.
+        let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.child = None;
+        inner.process_group = Some(process_group);
+        inner.port = Some(port);
+        inner.model = Some(model.clone());
+        inner.applied_inference_device_preference = applied_inference_device_preference.clone();
+        inner.uses_https = use_https;
+        inner.managed_serve_port = None;
+        if inner.managed_lock.is_none() {
+            inner.managed_lock = manager_lock.take();
+        }
+
+        format!(
+            "{FIRST_START_CLEANUP_UNCONFIRMED_MARKER}: backend process tree              {process_group} could not be confirmed stopped; no retry or              backend handoff is permitted. Original startup error: {original_error}"
+        )
+    };
+
     #[cfg(target_os = "macos")]
     let candidate_identity = if inference_device_override.is_some() {
         match capture_candidate_process_identity(process_group) {
@@ -8981,7 +10800,11 @@ fn start_backend_blocking_with_options_once(
                         libc::getpgid(process_group as libc::pid_t) == process_group as libc::pid_t
                     };
                 let stopped = if group_is_owned {
-                    terminate_process_group(process_group, Some(&mut child))
+                    terminate_startup_process_group(
+                        process_group,
+                        Some(&mut child),
+                        cleanup_deadline,
+                    )
                 } else {
                     // Never signal an unverified/reused PGID. Killing and waiting
                     // for the exact Child is safe, but descendants remain
@@ -9003,25 +10826,27 @@ fn start_backend_blocking_with_options_once(
     } else {
         None
     };
-    let deadline = Instant::now() + startup_timeout;
+    let deadline = startup_deadline;
     let mut is_ready = false;
     while Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(status)) => {
-                terminate_process_group(process_group, Some(&mut child));
                 let details = safe_tail_log(&state.log_path, 18);
-                return Err(format!(
+                let original_error = format!(
                     "The backend exited during startup ({status}).\n{}",
                     if details.is_empty() {
                         "Open the backend log for details."
                     } else {
                         &details
                     }
-                ));
+                );
+                return Err(cleanup_startup_child(&mut child, original_error));
             }
             Err(e) => {
-                terminate_process_group(process_group, Some(&mut child));
-                return Err(format!("Could not monitor the backend process: {e}"));
+                return Err(cleanup_startup_child(
+                    &mut child,
+                    format!("Could not monitor the backend process: {e}"),
+                ));
             }
             Ok(None) => {}
         }
@@ -9031,8 +10856,7 @@ fn start_backend_blocking_with_options_once(
                 Ok(true) => healthy(port, &tls_config),
                 Ok(false) => false,
                 Err(error) => {
-                    terminate_process_group(process_group, Some(&mut child));
-                    return Err(error);
+                    return Err(cleanup_startup_child(&mut child, error));
                 }
             }
         } else {
@@ -9042,22 +10866,35 @@ fn start_backend_blocking_with_options_once(
         let backend_ready = healthy(port, &tls_config);
 
         if backend_ready {
+            if Instant::now() >= deadline {
+                return Err(cleanup_startup_child(
+                    &mut child,
+                    "The backend became healthy after the shared Start Server work deadline."
+                        .into(),
+                ));
+            }
             is_ready = true;
             break;
         }
         thread::sleep(Duration::from_millis(300));
     }
     if !is_ready {
-        terminate_process_group(process_group, Some(&mut child));
         let details = safe_tail_log(&state.log_path, 24);
-        return Err(format!(
-            "The backend did not become healthy within {} seconds.\n{}",
-            startup_timeout.as_secs(),
+        let original_error = format!(
+            "The backend did not become healthy before the shared Start Server work deadline.\n{}",
             if details.is_empty() {
                 "Open the backend log for details."
             } else {
                 &details
             }
+        );
+        return Err(cleanup_startup_child(&mut child, original_error));
+    }
+
+    if Instant::now() >= deadline {
+        return Err(cleanup_startup_child(
+            &mut child,
+            "The Start Server work deadline expired before backend registration.".into(),
         ));
     }
 
@@ -9070,6 +10907,13 @@ fn start_backend_blocking_with_options_once(
             eprintln!("[RDT Connect] Could not persist the recent server choice: {error}");
         }
     }
+    if Instant::now() >= deadline {
+        return Err(cleanup_startup_child(
+            &mut child,
+            "The Start Server work deadline expired before backend registration.".into(),
+        ));
+    }
+    drop(cleanup_startup_child);
     {
         let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.child = Some(child);
@@ -9079,7 +10923,7 @@ fn start_backend_blocking_with_options_once(
         inner.model = Some(model);
         inner.uses_https = use_https;
         inner.managed_serve_port = None;
-        inner.managed_lock = Some(manager_lock);
+        inner.managed_lock = manager_lock.take();
     }
     let status = state.status();
     refresh_tray_menu(&app);
@@ -9150,6 +10994,13 @@ fn stop_backend_blocking(
         Err(error) => append_stop_trace(format!("FINAL RESULT: FAILURE; elapsed_ms={}; returned_error={}", started.elapsed().as_millis(), error)),
     }
     result?;
+    {
+        let mut control = state
+            .first_start_control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *control = FirstStartControl::default();
+    }
     refresh_tray_menu(&app);
     Ok(state.status())
 }
@@ -10680,6 +12531,51 @@ struct LastServerChoice {
     preferred_port: u16,
 }
 
+fn native_server_oom_message(locale: &str) -> String {
+    const MESSAGE_KEY: &str = "msg.native_server_transcription_out_of_memory.1d47";
+    const FALLBACK: &str = "The local transcription server ran out of memory. Try a smaller model or a shorter recording.";
+    let catalog = match locale {
+        "ar" => include_str!("../../src/locales/ar.json"),
+        "cs" => include_str!("../../src/locales/cs.json"),
+        "de" => include_str!("../../src/locales/de.json"),
+        "en" => include_str!("../../src/locales/en.json"),
+        "es" => include_str!("../../src/locales/es.json"),
+        "fr" => include_str!("../../src/locales/fr.json"),
+        "hi" => include_str!("../../src/locales/hi.json"),
+        "id" => include_str!("../../src/locales/id.json"),
+        "it" => include_str!("../../src/locales/it.json"),
+        "ja" => include_str!("../../src/locales/ja.json"),
+        "ko" => include_str!("../../src/locales/ko.json"),
+        "lo" => include_str!("../../src/locales/lo.json"),
+        "ms" => include_str!("../../src/locales/ms.json"),
+        "nl" => include_str!("../../src/locales/nl.json"),
+        "no" => include_str!("../../src/locales/no.json"),
+        "pl" => include_str!("../../src/locales/pl.json"),
+        "pt" => include_str!("../../src/locales/pt.json"),
+        "ru" => include_str!("../../src/locales/ru.json"),
+        "sv" => include_str!("../../src/locales/sv.json"),
+        "th" => include_str!("../../src/locales/th.json"),
+        "tl" => include_str!("../../src/locales/tl.json"),
+        "tr" => include_str!("../../src/locales/tr.json"),
+        "uk" => include_str!("../../src/locales/uk.json"),
+        "vi" => include_str!("../../src/locales/vi.json"),
+        "zh-CN" => include_str!("../../src/locales/zh-CN.json"),
+        "zh-TW" => include_str!("../../src/locales/zh-TW.json"),
+        _ => include_str!("../../src/locales/en.json"),
+    };
+    serde_json::from_str::<serde_json::Value>(catalog)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("messages")?
+                .get(MESSAGE_KEY)?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| FALLBACK.to_string())
+}
+
 fn supported_locale(locale: &str) -> bool {
     matches!(
         locale,
@@ -11164,6 +13060,7 @@ fn build_tray_menu(app: &AppHandle, state: &BackendState) -> tauri::Result<Menu<
         "About RDT Connect",
         &[],
     );
+    #[cfg(target_os = "macos")]
     let about_item = MenuItem::with_id(app, "tray-about-app", &about_label, true, None::<&str>)?;
 
     let quit = MenuItem::with_id(
@@ -11524,8 +13421,10 @@ fn open_about_link(kind: String, locale: Option<String>) -> Result<(), String> {
                 .as_deref()
                 .filter(|value| supported_locale(value))
                 .unwrap_or("en");
+            let native_oom_message = native_server_oom_message(selected_locale);
             url.query_pairs_mut()
-                .append_pair("rdt_connect_lang", selected_locale);
+                .append_pair("rdt_connect_lang", selected_locale)
+                .append_pair("rdt_connect_native_oom_message", &native_oom_message);
             url.to_string()
         }
         "email" => EMAIL.to_string(),
@@ -11651,6 +13550,19 @@ fn open_youtube_channel() -> Result<(), String> {
         open_url_windows(URL, Some("default")).map_err(|error| {
             format!("Could not open the Rolan & Doris Tech YouTube channel: {error}")
         })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(URL)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| {
+                format!("Could not open the Rolan & Doris Tech YouTube channel: {error}")
+            })
     }
 }
 
@@ -12049,6 +13961,9 @@ struct NativeBenchmarkRunGuard;
 impl Drop for NativeBenchmarkRunGuard {
     fn drop(&mut self) {
         NATIVE_BENCHMARK_CANCEL_REQUESTED.store(false, Ordering::SeqCst);
+        // STARTING is frontend-owned. Keep the reservation through command
+        // completion; the frontend outer finally releases it after this
+        // command returns. Clearing it here opens a start-race window.
         NATIVE_BENCHMARK_RUNNING.store(false, Ordering::SeqCst);
     }
 }
@@ -12997,6 +14912,620 @@ mod native_benchmark_1d30_privacy_tests {
         assert!(native_benchmark_candidate_timeout_ms("first-run", None, None).is_err());
         assert!(native_benchmark_candidate_timeout_ms("manual", Some("invalid"), None).is_err());
     }
+}
+
+#[tauri::command]
+async fn run_manual_hardware_benchmark(
+    app: AppHandle,
+    model: String,
+    run_id: String,
+    candidate_ids: Vec<String>,
+    order: String,
+    fixture: String,
+    time_limit_enabled: bool,
+) -> Result<Value, String> {
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            run_manual_hardware_benchmark_blocking(
+                app,
+                model,
+                run_id,
+                candidate_ids,
+                order,
+                fixture,
+                time_limit_enabled,
+            )
+        })
+        .await
+        .map_err(|error| format!("Manual hardware benchmark worker failed: {error}"))?
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (
+            app,
+            model,
+            run_id,
+            candidate_ids,
+            order,
+            fixture,
+            time_limit_enabled,
+        );
+        Err("The packaged manual hardware runner is available on Windows and Linux only.".into())
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn run_manual_hardware_benchmark_blocking(
+    app: AppHandle,
+    model: String,
+    run_id: String,
+    candidate_ids: Vec<String>,
+    order: String,
+    fixture: String,
+    time_limit_enabled: bool,
+) -> Result<Value, String> {
+    validate_model(&model)?;
+
+    if run_id.len() < 16
+        || run_id.len() > 128
+        || !run_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    {
+        return Err("The manual benchmark run identifier is invalid.".into());
+    }
+    if candidate_ids.is_empty()
+        || candidate_ids.len() > 256
+        || candidate_ids
+            .iter()
+            .any(|id| id.trim().is_empty() || id.len() > 512)
+    {
+        return Err("The manual benchmark candidate selection is invalid.".into());
+    }
+    let unique_ids: std::collections::BTreeSet<&str> =
+        candidate_ids.iter().map(String::as_str).collect();
+    if unique_ids.len() != candidate_ids.len() {
+        return Err("The manual benchmark candidate selection contains duplicates.".into());
+    }
+    if !matches!(order.as_str(), "recommended" | "gpu" | "cpu") {
+        return Err("The manual benchmark order is invalid.".into());
+    }
+    if !matches!(fixture.as_str(), "12s" | "21s") {
+        return Err("The manual benchmark audio fixture is invalid.".into());
+    }
+    if !NATIVE_BENCHMARK_STARTING.load(Ordering::SeqCst) {
+        return Err("The manual hardware benchmark reservation was released.".into());
+    }
+
+    // Share the native benchmark exclusion gate. This prevents a native
+    // comparison and the standalone W/L worker from running simultaneously.
+    {
+        let _control = NATIVE_BENCHMARK_CONTROL_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if NATIVE_BENCHMARK_RUNNING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("Another hardware benchmark is already running.".into());
+        }
+        NATIVE_BENCHMARK_CANCEL_REQUESTED.store(false, Ordering::SeqCst);
+    }
+    let run_guard = NativeBenchmarkRunGuard;
+
+    let state = app.state::<BackendState>();
+    let download_active = state
+        .model_download_status
+        .lock()
+        .map_err(|_| "Could not inspect model-download state.".to_string())?
+        .active;
+    if download_active {
+        drop(run_guard);
+        return Err("Finish or cancel the model download before benchmarking.".into());
+    }
+
+    let (model_storage_root, model_cached) = resolve_model_storage_root(&state, &model)?;
+    if !model_cached {
+        drop(run_guard);
+        return Err(
+            "The selected model is not fully cached. Download and verify it before benchmarking."
+                .into(),
+        );
+    }
+
+    let initial_status = state.status();
+    let original_server = if initial_status.running {
+        let original_model = initial_status.model.clone().ok_or_else(|| {
+            "The running server did not report its model; it was left untouched.".to_string()
+        })?;
+        let original_port = initial_status.port.ok_or_else(|| {
+            "The running server did not report its port; it was left untouched.".to_string()
+        })?;
+        let original_pid = initial_status.pid.ok_or_else(|| {
+            "The running server did not report its process identity; it was left untouched."
+                .to_string()
+        })?;
+        let original_protocol = initial_status
+            .local_url
+            .as_deref()
+            .and_then(|url| url.split_once("://").map(|(scheme, _)| scheme.to_owned()));
+        Some((
+            original_model,
+            original_port,
+            original_pid,
+            original_protocol,
+        ))
+    } else {
+        None
+    };
+
+    let mut runner_process_tree_cleanup_verified = true;
+    let benchmark_result = (|| -> Result<Value, String> {
+        // Stop only the backend owned by this BackendState. The standalone
+        // Python CLI then takes its own nonblocking model-use lease.
+        if initial_status.running {
+            let stop_result = state.stop();
+            if state.status().running {
+                return Err(format!(
+                    "The managed server could not be confirmed stopped; the manual benchmark was not started. {}",
+                    stop_result.err().unwrap_or_else(|| "The server is still running.".into())
+                ));
+            }
+            stop_result.map_err(|error| {
+                format!("The managed server stopped with a cleanup error; benchmarking was not started: {error}")
+            })?;
+            refresh_tray_menu(&app);
+        }
+
+        if state.status().running {
+            return Err(
+                "A managed backend is still running; manual benchmarking was refused.".into(),
+            );
+        }
+
+        let hardware_dir = model_storage_root.join("hardware");
+        let runs_dir = hardware_dir.join("manual-runs");
+        if first_start_path_is_symlink(&hardware_dir) || first_start_path_is_symlink(&runs_dir) {
+            return Err(
+                "The manual benchmark storage path is not a safe app-owned directory.".into(),
+            );
+        }
+        fs::create_dir_all(&runs_dir)
+            .map_err(|error| format!("Could not create the manual benchmark directory: {error}"))?;
+        set_private_permissions(&hardware_dir, 0o700)
+            .map_err(|error| format!("Could not secure the model hardware directory: {error}"))?;
+        set_private_permissions(&runs_dir, 0o700)
+            .map_err(|error| format!("Could not secure the manual benchmark directory: {error}"))?;
+
+        let run_dir = runs_dir.join(&run_id);
+        fs::create_dir(&run_dir).map_err(|error| {
+            format!("Could not create a unique manual benchmark run folder: {error}")
+        })?;
+        set_private_permissions(&run_dir, 0o700).map_err(|error| {
+            format!("Could not secure the manual benchmark run folder: {error}")
+        })?;
+
+        let request_path = run_dir.join("request.json");
+        let profile_path = run_dir.join("profile.json");
+        let report_path = run_dir.join("report.json");
+        let progress_path = run_dir.join("progress.json");
+        let log_path = run_dir.join("manual-benchmark.log");
+
+        let request = json!({
+            "schema": 1,
+            "run_id": run_id,
+            "candidate_ids": candidate_ids,
+            "order": order,
+            "fixture": fixture,
+            "time_limit_enabled": time_limit_enabled
+        });
+        let request_bytes = serde_json::to_vec_pretty(&request)
+            .map_err(|error| format!("Could not encode the manual benchmark request: {error}"))?;
+        let mut request_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&request_path)
+            .map_err(|error| {
+                format!("Could not create the private manual benchmark request: {error}")
+            })?;
+        request_file
+            .write_all(&request_bytes)
+            .map_err(|error| format!("Could not write the manual benchmark request: {error}"))?;
+        request_file
+            .sync_all()
+            .map_err(|error| format!("Could not flush the manual benchmark request: {error}"))?;
+        set_private_permissions(&request_path, 0o600)
+            .map_err(|error| format!("Could not secure the manual benchmark request: {error}"))?;
+
+        let resource_dir = resolve_resource_dir(&app)?;
+        let executable = backend_executable_path(&resource_dir);
+        if !executable.is_file() {
+            return Err(format!(
+                "The packaged backend executable is missing at {}.",
+                executable.display()
+            ));
+        }
+        let bundle_dir = executable
+            .parent()
+            .ok_or_else(|| "Could not resolve the packaged backend folder.".to_string())?;
+        let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+        let runtime_path = std::env::join_paths(
+            std::iter::once(bundle_dir.to_path_buf()).chain(std::env::split_paths(&inherited_path)),
+        )
+        .map_err(|error| format!("Could not prepare the backend runtime PATH: {error}"))?;
+
+        let log_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&log_path)
+            .map_err(|error| format!("Could not create the manual benchmark log: {error}"))?;
+        set_private_permissions(&log_path, 0o600)
+            .map_err(|error| format!("Could not secure the manual benchmark log: {error}"))?;
+        let stderr_log = log_file
+            .try_clone()
+            .map_err(|error| format!("Could not attach the manual benchmark error log: {error}"))?;
+
+        let mut command = Command::new(&executable);
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+
+        command
+            .arg("--benchmark-manual")
+            .arg("--benchmark-manual-request")
+            .arg(&request_path)
+            .arg("--benchmark-manual-profile")
+            .arg(&profile_path)
+            .arg("--benchmark-manual-report")
+            .arg(&report_path)
+            .arg("--benchmark-manual-progress")
+            .arg(&progress_path)
+            .current_dir(bundle_dir)
+            .env("PATH", runtime_path)
+            .env("WHISPER_MODEL_ID", &model)
+            .env("RDT_GGML_MODEL_DIR", model_storage_root.join("ggml"))
+            .env_remove("RDT_WHISPER_WORKER_EXE")
+            .env_remove("RDT_WHISPER_PROVIDER")
+            .env_remove("RDT_WHISPER_WORKER_VARIANT")
+            .env_remove("RDT_WHISPER_DEVICE_SELECTOR")
+            .env_remove("RDT_WHISPER_DEVICE_INDEX")
+            .env_remove("RDT_WHISPER_EXPECTED_DEVICE_IDENTITY_KIND")
+            .env_remove("RDT_WHISPER_EXPECTED_DEVICE_IDENTITY_VALUE")
+            .env_remove("HF_TOKEN")
+            .env_remove("HF_READ_TOKEN")
+            .env_remove("HF_WRITE_TOKEN")
+            .env_remove("HUGGING_FACE_HUB_TOKEN")
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(stderr_log));
+
+        #[cfg(unix)]
+        command.process_group(0);
+
+        if let Ok(parent_exe) = std::env::current_exe() {
+            command
+                .env("RDT_CONNECT_PARENT_PID", std::process::id().to_string())
+                .env("RDT_CONNECT_PARENT_EXE", parent_exe);
+        }
+
+        eprintln!("[RDT Connect] Starting standalone W/L manual benchmark for model {model}; run={run_id}");
+        let mut child = command.spawn().map_err(|error| {
+            format!(
+                "Could not start the packaged manual benchmark runner: {error}; log={}",
+                log_path.display()
+            )
+        })?;
+
+        let runner_pid = child.id();
+        let mut last_progress: Option<Vec<u8>> = None;
+        let exit_status = loop {
+            if let Ok(bytes) = fs::read(&progress_path) {
+                if last_progress.as_ref() != Some(&bytes) {
+                    if let Ok(progress) = serde_json::from_slice::<Value>(&bytes) {
+                        let _ = app.emit("rdt-manual-hardware-progress", progress);
+                    }
+                    last_progress = Some(bytes);
+                }
+            }
+
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => thread::sleep(Duration::from_millis(250)),
+                Err(error) => {
+                    // Unix launches the runner in its own process group; on
+                    // Windows the shared helper terminates the captured root
+                    // and its descendants. Do not leave worker children behind.
+                    let process_tree_stopped =
+                        terminate_process_group(runner_pid, Some(&mut child));
+                    if !process_tree_stopped {
+                        runner_process_tree_cleanup_verified = false;
+                    }
+                    let cleanup_status = if process_tree_stopped {
+                        "the runner process tree was terminated and verified"
+                    } else {
+                        "runner process-tree termination could not be verified"
+                    };
+                    return Err(format!(
+                        "Could not monitor the manual benchmark process: {error}; {cleanup_status}; log={}",
+                        log_path.display()
+                    ));
+                }
+            }
+        };
+
+        // The runner root may exit while a worker descendant remains.
+        // Verify the process tree before reading results or restoring the server.
+        if process_group_alive(runner_pid) {
+            runner_process_tree_cleanup_verified =
+                terminate_process_group(runner_pid, Some(&mut child));
+        }
+        if !runner_process_tree_cleanup_verified {
+            return Err(format!(
+                "The manual benchmark runner process tree could not be confirmed stopped; log={}",
+                log_path.display()
+            ));
+        }
+
+        if let Ok(bytes) = fs::read(&progress_path) {
+            if let Ok(progress) = serde_json::from_slice::<Value>(&bytes) {
+                let _ = app.emit("rdt-manual-hardware-progress", progress);
+            }
+        }
+
+        let report_bytes = fs::read(&report_path).map_err(|error| {
+            format!(
+                "The manual benchmark did not produce a readable report (exit={:?}): {error}; log={}",
+                exit_status.code(),
+                log_path.display()
+            )
+        })?;
+        let mut report: Value = serde_json::from_slice(&report_bytes).map_err(|error| {
+            format!(
+                "The manual benchmark report is invalid: {error}; log={}",
+                log_path.display()
+            )
+        })?;
+        if report.get("schema").and_then(Value::as_u64) != Some(1)
+            || report.get("mode").and_then(Value::as_str) != Some("manual")
+            || report.get("run_id").and_then(Value::as_str) != Some(run_id.as_str())
+        {
+            return Err(format!(
+                "The manual benchmark report failed its run identity check; log={}",
+                log_path.display()
+            ));
+        }
+
+        fn redact_worker_paths(value: &mut Value) {
+            match value {
+                Value::Object(map) => {
+                    for key in [
+                        "worker_path",
+                        "executable_path",
+                        "report_path",
+                        "profile_path",
+                        "progress_path",
+                    ] {
+                        map.remove(key);
+                    }
+                    for child in map.values_mut() {
+                        redact_worker_paths(child);
+                    }
+                }
+                Value::Array(items) => {
+                    for child in items {
+                        redact_worker_paths(child);
+                    }
+                }
+                _ => {}
+            }
+        }
+        redact_worker_paths(&mut report);
+        if let Some(object) = report.as_object_mut() {
+            object.insert("process_exit_code".into(), json!(exit_status.code()));
+        }
+        eprintln!(
+            "[RDT Connect] Manual benchmark process finished: exit={:?}; run={run_id}",
+            exit_status.code()
+        );
+        Ok(report)
+    })();
+
+    // The standalone runner has exited and released its model-use lease.
+    // Keep the benchmark-running guard and the STARTING reservation held while
+    // restoring. Only the reservation-checked restore helper may start a
+    // backend during this interval; normal and candidate starts remain blocked.
+    let restore_result: Result<bool, String> = (|| {
+        if !runner_process_tree_cleanup_verified {
+            return Err(
+                "The manual benchmark process tree may still be running. The original server was left stopped to prevent overlapping workers.".into(),
+            );
+        }
+
+        if let Some((original_model, original_port, original_pid, original_protocol)) =
+            original_server
+        {
+            let current = state.status();
+            if current.running {
+                if current.model.as_deref() == Some(original_model.as_str())
+                    && current.port == Some(original_port)
+                    && current.pid == Some(original_pid)
+                {
+                    return Ok(true);
+                }
+                return Err("A different backend is running after the manual benchmark. The original server was not replaced.".into());
+            }
+
+            let restored = start_backend_blocking_with_options_for_benchmark_restore(
+                app.clone(),
+                original_model.clone(),
+                original_port,
+                NORMAL_BACKEND_STARTUP_TIMEOUT,
+            )?;
+            if !restored.running
+                || restored.model.as_deref() != Some(original_model.as_str())
+                || restored.port != Some(original_port)
+                || restored.pid.is_none()
+            {
+                return Err("The original server did not restore with its exact model, port and process identity.".into());
+            }
+            let restored_protocol = restored
+                .local_url
+                .as_deref()
+                .and_then(|url| url.split_once("://").map(|(scheme, _)| scheme.to_owned()));
+            if original_protocol.is_some() && restored_protocol != original_protocol {
+                return Err(
+                    "The original server's HTTP/HTTPS transport could not be restored.".into(),
+                );
+            }
+            Ok(true)
+        } else {
+            if state.status().running {
+                return Err("A backend appeared during the manual benchmark even though none was running beforehand; it was left untouched.".into());
+            }
+            Ok(false)
+        }
+    })();
+
+    // Restoration is complete (or has failed safely); now release the
+    // benchmark-running exclusion. The frontend releases STARTING afterward.
+    drop(run_guard);
+
+    match (benchmark_result, restore_result) {
+        (Ok(mut report), Ok(restored)) => {
+            if let Some(object) = report.as_object_mut() {
+                object.insert("server_restored".into(), json!(restored));
+            }
+            refresh_tray_menu(&app);
+            Ok(report)
+        }
+        (Err(run_error), Ok(_)) => Err(run_error),
+        (Ok(_), Err(restore_error)) => Err(format!(
+            "The manual benchmark finished, but the original server could not be safely restored: {restore_error}"
+        )),
+        (Err(run_error), Err(restore_error)) => Err(format!(
+            "{run_error}; original server restoration also failed: {restore_error}"
+        )),
+    }
+}
+
+#[tauri::command]
+async fn discover_manual_hardware_candidates(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let resource_dir = resolve_resource_dir(&app)?;
+            let executable = backend_executable_path(&resource_dir);
+            if !executable.is_file() {
+                return Err(format!(
+                    "Packaged backend executable is missing at {}.",
+                    executable.display()
+                ));
+            }
+            let bundle_dir = executable
+                .parent()
+                .ok_or_else(|| "Could not resolve the packaged backend folder.".to_string())?;
+
+            let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+            let runtime_path = std::env::join_paths(
+                std::iter::once(bundle_dir.to_path_buf())
+                    .chain(std::env::split_paths(&inherited_path)),
+            )
+            .map_err(|error| format!("Could not prepare backend runtime PATH: {error}"))?;
+
+            let mut command = Command::new(&executable);
+            #[cfg(windows)]
+            command.creation_flags(0x08000000);
+
+            command
+                .arg("--benchmark-manual-discover")
+                .current_dir(bundle_dir)
+                .env("PATH", runtime_path)
+                .env_remove("RDT_WHISPER_WORKER_EXE")
+                .env_remove("RDT_WHISPER_PROVIDER")
+                .env_remove("HF_TOKEN")
+                .env_remove("HF_READ_TOKEN")
+                .env_remove("HF_WRITE_TOKEN")
+                .env_remove("HUGGING_FACE_HUB_TOKEN")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+
+            let output = command
+                .output()
+                .map_err(|error| format!("Could not start packaged hardware discovery: {error}"))?;
+
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                eprintln!(
+                    "[RDT Connect] Manual hardware discovery exited with {}: {}",
+                    output.status,
+                    stderr.lines().take(12).collect::<Vec<_>>().join("\n")
+                );
+                return Err(format!(
+                    "Hardware discovery failed ({}). Check the RDT Connect backend log.",
+                    output.status
+                ));
+            }
+
+            let payload: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+                eprintln!("[RDT Connect] Manual hardware discovery returned invalid JSON: {error}");
+                "Hardware discovery returned an invalid response.".to_string()
+            })?;
+
+            let physical_choice_count = payload
+                .get("physical_choice_count")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    "Hardware discovery omitted the physical hardware count.".to_string()
+                })?;
+            let show_selector = payload
+                .get("show_selector")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| {
+                    "Hardware discovery omitted the selector threshold result.".to_string()
+                })?;
+            if show_selector != (physical_choice_count >= 3) {
+                return Err(
+                    "Hardware discovery returned an inconsistent physical-device selector threshold."
+                        .into(),
+                );
+            }
+
+            let candidates = payload
+                .get("candidates")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "Hardware discovery omitted its candidate inventory.".to_string())?;
+
+            for candidate in candidates {
+                if candidate
+                    .get("candidate_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.trim().is_empty())
+                    .is_none()
+                {
+                    return Err(
+                        "Hardware discovery returned a candidate without a stable ID.".into(),
+                    );
+                }
+                if candidate.get("worker_path").is_some()
+                    || candidate.get("executable_path").is_some()
+                {
+                    return Err(
+                        "Hardware discovery attempted to expose a packaged executable path.".into(),
+                    );
+                }
+            }
+
+            Ok(payload)
+        }
+
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = app;
+            Err("Manual hardware benchmarking is supported on Windows and Linux only.".into())
+        }
+    })
+    .await
+    .map_err(|error| format!("Hardware discovery worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -15554,6 +18083,7 @@ fn main() {
                             eprintln!("[RDT Connect] Could not open updater window: {error}");
                         }
                     }
+                    #[cfg(target_os = "macos")]
                     "about-app" => {
                         if let Err(error) = app.run_on_main_thread(|| show_about_panel_on_top()) {
                             eprintln!("[RDT Connect] Could not raise About panel: {error}");
@@ -15577,13 +18107,14 @@ fn main() {
                 tauri::include_image!("icons/rdt-menu-bar-icon.png"),
                 false,
             );
-            TrayIconBuilder::with_id("rdt-connect-menu-bar")
+            let tray_build_result = TrayIconBuilder::with_id("rdt-connect-menu-bar")
                 .icon(tray_icon)
                 .icon_as_template(tray_icon_is_template)
                 .menu(&menu)
                 .tooltip("RDT Connect")
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id().as_ref() {
+                    #[cfg(target_os = "macos")]
                     "tray-about-app" => {
                         if let Err(error) = app.run_on_main_thread(|| show_about_panel_on_top()) {
                             eprintln!("[RDT Connect] Could not raise About panel: {error}");
@@ -15641,7 +18172,7 @@ fn main() {
                             }).await;
                             match choice_and_cache {
                                 Ok((choice, Ok(cache))) if cache.model_cached => {
-                                    if let Err(error) = start_backend(start_app.clone(), choice.model, choice.preferred_port).await {
+                                    if let Err(error) = start_backend(start_app.clone(), choice.model, choice.preferred_port, None).await {
                                         let _ = start_app.emit("rdt-tray-start-failed", error);
                                     } else {
                                         let _ = start_app.emit("rdt-backend-state-changed", "running");
@@ -15675,11 +18206,34 @@ fn main() {
                 // Left-click presents the menu only. Opening the window is an explicit
                 // menu action, so a click cannot immediately dismiss the menu by raising
                 // the Dock window underneath it.
-                .build(app)?;
-            // Respect the saved visibility preference on every launch. When disabled,
-            // the application remains a normal Dock/window app but has no menu-bar item.
-            if let Some(tray) = app.tray_by_id("rdt-connect-menu-bar") {
-                tray.set_visible(state.keep_in_menu_bar()).map_err(std::io::Error::other)?;
+                .build(app);
+            #[cfg(target_os = "linux")]
+            {
+                match tray_build_result {
+                    Ok(tray) => {
+                        if let Err(error) = tray.set_visible(state.keep_in_menu_bar()) {
+                            eprintln!("[RDT Connect] Linux system tray could not apply its visibility preference: {error}. Continuing with the main window available.");
+                            state.keep_in_menu_bar.store(false, Ordering::SeqCst);
+                            if let Err(persist_error) = state.set_keep_in_menu_bar(false) {
+                                eprintln!("[RDT Connect] Could not persist the disabled Linux tray fallback: {persist_error}");
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("[RDT Connect] Linux system tray initialization failed: {error}. Continuing without tray integration.");
+                        state.keep_in_menu_bar.store(false, Ordering::SeqCst);
+                        if let Err(persist_error) = state.set_keep_in_menu_bar(false) {
+                            eprintln!("[RDT Connect] Could not persist the disabled Linux tray fallback: {persist_error}");
+                        }
+                    }
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                tray_build_result?;
+                if let Some(tray) = app.tray_by_id("rdt-connect-menu-bar") {
+                    tray.set_visible(state.keep_in_menu_bar()).map_err(std::io::Error::other)?;
+                }
             }
             // Do not replace the active NSStatusItem menu on a timer. Replacing the
             // menu every few seconds dismisses the user's open menu. Status is refreshed
@@ -15689,14 +18243,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_app_build_info, get_backend_status, get_connect_memory, get_platform_model_catalog, get_backend_connection_status, open_backend_log, get_recent_backend_log, get_app_diagnostics, get_orphaned_backends, stop_orphaned_backend,
             get_tray_location_name,
-            get_keep_in_menu_bar, set_keep_in_menu_bar, set_app_language, set_update_indicator, remember_recent_server_choice, start_backend, stop_backend, list_available_browsers, get_preferred_browser, set_preferred_browser, set_offline_only_mode,
+            get_keep_in_menu_bar, set_keep_in_menu_bar, set_app_language, set_update_indicator, remember_recent_server_choice, start_backend, start_now_first_start, stop_backend, list_available_browsers, get_preferred_browser, set_preferred_browser, set_offline_only_mode,
             record_fireworks_activation, open_voice_window,
             get_model_storage_status, set_model_storage_locations, reveal_model_storage_folder, pick_model_storage_directory,
             get_model_download_status, start_model_download, cancel_model_download, delete_rdt_model_caches, open_easywhisper_model_manager,
             get_local_https_status, pick_tls_file, setup_local_https_certificate, link_local_https_certificate, trust_local_https_ca, remove_rdt_https_trust, set_local_transport,
             get_tailscale_status, get_remote_access_diagnostics, enable_private_access, generate_pairing_qr,
             retire_pairing_qr, list_pair_requests, approve_pair_request, deny_pair_request,
-            list_paired_devices, revoke_paired_device, open_about_link, open_windows_installation_guide, open_youtube_channel, get_apple_gpu_display_label, get_lifetime_statistics, get_server_token, get_inference_device_preference, set_inference_device_preference, set_native_benchmark_starting, is_hardware_optimization_supported, is_first_run_hardware_optimization_required, start_hardware_candidate_backend, stop_hardware_candidate_backend, run_hardware_native_benchmark, get_native_benchmark_diagnostics, finalize_hardware_optimization, get_hardware_optimization_profile, apply_hardware_optimization_profile, clear_hardware_optimization_active_profile, cancel_native_benchmark, get_hardware_candidate_demotions, record_hardware_candidate_outcome
+            list_paired_devices, revoke_paired_device, open_about_link, open_windows_installation_guide, open_youtube_channel, get_apple_gpu_display_label, get_lifetime_statistics, get_server_token, get_inference_device_preference, set_inference_device_preference, set_native_benchmark_starting, is_hardware_optimization_supported, is_first_run_hardware_optimization_required, start_hardware_candidate_backend, stop_hardware_candidate_backend, discover_manual_hardware_candidates, run_manual_hardware_benchmark, run_hardware_native_benchmark, get_native_benchmark_diagnostics, finalize_hardware_optimization, get_hardware_optimization_profile, apply_hardware_optimization_profile, clear_hardware_optimization_active_profile, cancel_native_benchmark, get_hardware_candidate_demotions, record_hardware_candidate_outcome
         ])
         .build(context)
         .expect("error while building RDT Connect");
@@ -15711,6 +18265,8 @@ fn main() {
                 .try_state::<BackendState>()
                 .map(|state| state.keep_in_menu_bar())
                 .unwrap_or(false);
+            #[cfg(target_os = "linux")]
+            let keep = keep && linux_status_notifier_watcher_available();
             if keep {
                 api.prevent_close();
                 hide_main_window_to_menu_bar(handle);
@@ -17367,5 +19923,135 @@ mod pairing_qr_expiry_validation_tests {
     fn rejects_nonfinite_current_clock() {
         assert!(validate_pairing_qr_expiry(&json!({"expires_at": 101.0}), f64::NAN).is_err());
         assert!(validate_pairing_qr_expiry(&json!({"expires_at": 101.0}), f64::INFINITY).is_err());
+    }
+}
+
+mod windows_linux_first_start_profile_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn write_report(report: Value) -> (PathBuf, PathBuf) {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "rdt-first-start-profile-test-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).expect("create temporary test directory");
+        let report_path = directory.join("report.json");
+        fs::write(
+            &report_path,
+            serde_json::to_vec(&report).expect("serialize test report"),
+        )
+        .expect("write test report");
+        (directory, report_path)
+    }
+
+    fn valid_report() -> Value {
+        serde_json::json!({
+            "completed": true,
+            "engine_profile": {
+                "schema": 1,
+                "completed": true,
+                "selection_kind": "measured",
+                "model_id": "large-v3-turbo",
+                "selected_runtime": {
+                    "candidate_id": "cuda:pci:0000:01:00.0",
+                    "provider": "cuda",
+                    "worker_sha256": "a".repeat(64),
+                    "identity_kind": "pci_bdf",
+                    "identity_value": "0000:01:00.0"
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn accepts_completed_profile_for_same_model() {
+        let (directory, report_path) = write_report(valid_report());
+        assert!(first_start_report_is_usable(&report_path, "large-v3-turbo"));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn rejects_incomplete_report() {
+        let mut report = valid_report();
+        report["completed"] = Value::Bool(false);
+        let (directory, report_path) = write_report(report);
+        assert!(!first_start_report_is_usable(
+            &report_path,
+            "large-v3-turbo"
+        ));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn rejects_incomplete_engine_profile() {
+        let mut report = valid_report();
+        report["engine_profile"]["completed"] = Value::Bool(false);
+        let (directory, report_path) = write_report(report);
+        assert!(!first_start_report_is_usable(
+            &report_path,
+            "large-v3-turbo"
+        ));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn rejects_profile_for_different_model() {
+        let (directory, report_path) = write_report(valid_report());
+        assert!(!first_start_report_is_usable(&report_path, "small-model"));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn rejects_missing_or_malformed_worker_hash() {
+        for digest in ["", "abc", "g".repeat(64).as_str()] {
+            let mut report = valid_report();
+            report["engine_profile"]["selected_runtime"]["worker_sha256"] =
+                Value::String(digest.to_string());
+            let (directory, report_path) = write_report(report);
+            assert!(!first_start_report_is_usable(
+                &report_path,
+                "large-v3-turbo"
+            ));
+            let _ = fs::remove_dir_all(directory);
+        }
+    }
+
+    #[test]
+    fn rejects_missing_physical_identity() {
+        let mut report = valid_report();
+        report["engine_profile"]["selected_runtime"]["identity_value"] =
+            Value::String("unknown".into());
+        let (directory, report_path) = write_report(report);
+        assert!(!first_start_report_is_usable(
+            &report_path,
+            "large-v3-turbo"
+        ));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn rejects_missing_candidate_or_unsupported_provider() {
+        let mut report = valid_report();
+        report["engine_profile"]["selected_runtime"]["candidate_id"] = Value::String(String::new());
+        let (directory, report_path) = write_report(report);
+        assert!(!first_start_report_is_usable(
+            &report_path,
+            "large-v3-turbo"
+        ));
+        let _ = fs::remove_dir_all(directory);
+
+        let mut report = valid_report();
+        report["engine_profile"]["selected_runtime"]["provider"] = Value::String("mlx".into());
+        let (directory, report_path) = write_report(report);
+        assert!(!first_start_report_is_usable(
+            &report_path,
+            "large-v3-turbo"
+        ));
+        let _ = fs::remove_dir_all(directory);
     }
 }

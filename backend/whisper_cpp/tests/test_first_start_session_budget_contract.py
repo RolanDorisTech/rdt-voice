@@ -3,6 +3,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import sys
+
+_RDT_CONNECT_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_RDT_CONNECT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_RDT_CONNECT_REPO_ROOT))
+
 from backend.whisper_cpp.hardware.first_start import (
     FIRST_START_SESSION_TIMEOUT_ENV,
     FIRST_START_SESSION_TIMEOUT_MAX_SECONDS,

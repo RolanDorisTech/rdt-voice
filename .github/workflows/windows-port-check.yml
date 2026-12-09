@@ -82,6 +82,10 @@ jobs:
           node scripts/test-platform-build-stamping.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
 
+      - name: Generate and verify embedded RDT Voice Dev13/R99 resources
+        working-directory: rdt_connect
+        run: python scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE
+
       - name: Build frontend
         working-directory: rdt_connect
         run: npm run build

@@ -325,7 +325,7 @@ def apply_connect_native_oom_bridge(document):
         '  const incoming = params.get("rdt_connect_lang");\n'
         '  const incomingNativeOomMessage = params.get("rdt_connect_native_oom_message");\n'
         '  if (incomingNativeOomMessage && incomingNativeOomMessage.length <= 240\n'
-        "      && !/[" + chr(92) * 2 + "u0000-" + chr(92) * 2 + "u001f]/.test(incomingNativeOomMessage)) {\n",
+        "      && !/[" + chr(92) + "u0000-" + chr(92) + "u001f]/.test(incomingNativeOomMessage)) {\n",
         '    RDT_CONNECT_NATIVE_OOM_MESSAGE = incomingNativeOomMessage;\n'
         '  }\n',
         "query message validation",

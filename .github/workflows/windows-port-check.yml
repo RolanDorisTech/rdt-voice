@@ -82,6 +82,24 @@ jobs:
           node scripts/test-platform-build-stamping.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
 
+      - name: Restore byte-exact Dev13/R99 inputs on Windows
+        shell: pwsh
+        run: |
+          git config --local core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to disable Windows Git line-ending conversion.' }
+          $roots = @('site', 'assets', 'licenses/third-party/opencc-js')
+          foreach ($rootPath in $roots) {
+            $tracked = @(git ls-files -- $rootPath)
+            if ($LASTEXITCODE -ne 0) { throw "Failed to enumerate tracked inputs under $rootPath." }
+            foreach ($file in $tracked) {
+              if (-not [string]::IsNullOrWhiteSpace($file)) {
+                git checkout-index --force -- $file
+                if ($LASTEXITCODE -ne 0) { throw "Failed to restore exact Git bytes for $file." }
+              }
+            }
+          }
+          python -c "import hashlib,pathlib,sys; p=pathlib.Path('site/_headers'); actual=hashlib.sha256(p.read_bytes()).hexdigest(); expected='401cee68df5967f0aa509a1b978a83f06e8e830deca1433964703e7a1ac2c646'; print(f'site/_headers SHA-256: {actual}'); sys.exit(0 if actual == expected else 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Restored site/_headers does not match the pinned R99 SHA-256.' }
       - name: Generate and verify embedded RDT Voice Dev13/R99 resources
         working-directory: rdt_connect
         run: python scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE

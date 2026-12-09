@@ -45,15 +45,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev cmake ninja-build
 
-      - name: Test shared GGML and backend contracts
-        run: |
-          python3 -m unittest discover -s backend/whisper_cpp/tests -v
-          python3 -m unittest discover -s backend/windows/tests -v
-
       - name: Set up Node.js
         uses: actions/setup-node@v7.1.0
         with:
-          node-version: 22
+          node-version-file: rdt_connect/.nvmrc
           cache: npm
           cache-dependency-path: rdt_connect/package-lock.json
 
@@ -69,13 +64,22 @@ jobs:
         working-directory: rdt_connect
         run: npm ci
 
-      - name: Stamp isolated Linux build version (4A01 namespace)
+      - name: Stamp isolated Linux build version (platform-specific namespace)
         working-directory: rdt_connect
         shell: bash
         run: |
           set -euo pipefail
           node scripts/stamp-platform-build.cjs linux "${{ matrix.build-marker }}"
           node scripts/test-platform-build-stamping.cjs
+
+      - name: Generate and verify embedded RDT Voice Dev13/R99 resources
+        working-directory: rdt_connect
+        run: python3 scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
+
+      - name: Test shared GGML and backend contracts
+        run: |
+          python3 -m unittest discover -s backend/whisper_cpp/tests -v
+          python3 -m unittest discover -s backend/windows/tests -v
 
       - name: Build frontend
         working-directory: rdt_connect
@@ -85,13 +89,11 @@ jobs:
         working-directory: rdt_connect
         run: npm run test:versioning
 
-      - name: Stage placeholders for compile-only resources
+      - name: Stage backend placeholder for compile-only resources
         run: |
           set -euo pipefail
-          for resource in rdt_voice_backend rdt_voice_web third_party_notices; do
-            mkdir -p "rdt_connect/src-tauri/resources/$resource"
-            printf 'CI-only placeholder; not a runtime bundle.\n' > "rdt_connect/src-tauri/resources/$resource/.ci-placeholder"
-          done
+          mkdir -p rdt_connect/src-tauri/resources/rdt_voice_backend
+          printf 'CI-only placeholder; not a runtime bundle.\n' > rdt_connect/src-tauri/resources/rdt_voice_backend/.ci-placeholder
 
       - name: Compile Linux desktop application (not a runtime test)
         working-directory: rdt_connect

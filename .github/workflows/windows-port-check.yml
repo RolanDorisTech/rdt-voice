@@ -82,26 +82,89 @@ jobs:
           node scripts/test-platform-build-stamping.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
 
-      - name: Restore byte-exact Dev13/R99 inputs on Windows
+      - name: Restore byte-exact Dev13/R99 inputs on Windows using raw Git blobs
         shell: pwsh
         run: |
           git config --local core.autocrlf false
           if ($LASTEXITCODE -ne 0) { throw 'Failed to disable Windows Git line-ending conversion.' }
-          $roots = @('site', 'assets', 'licenses/third-party/opencc-js', 'rdt_connect/vendor/rdt-offline-runtime')
-          foreach ($rootPath in $roots) {
-            $tracked = @(git ls-files -- $rootPath)
-            if ($LASTEXITCODE -ne 0) { throw "Failed to enumerate tracked inputs under $rootPath." }
-            foreach ($file in $tracked) {
-              if (-not [string]::IsNullOrWhiteSpace($file)) {
-                git checkout-index --force -- $file
-                if ($LASTEXITCODE -ne 0) { throw "Failed to restore exact Git bytes for $file." }
-              }
-            }
+          $restoreScript = @'
+          import hashlib
+          import os
+          import pathlib
+          import subprocess
+
+          roots = (
+              "site",
+              "assets",
+              "licenses/third-party/opencc-js",
+              "rdt_connect/vendor/rdt-offline-runtime",
+          )
+          records = subprocess.check_output(
+              ["git", "ls-files", "-s", "-z", "--", *roots]
+          )
+          restored = 0
+          for record in records.split(b"\\0"):
+              if not record:
+                  continue
+              metadata, raw_path = record.split(b"\\t", 1)
+              mode, object_id, stage = metadata.decode("ascii").split()
+              if stage != "0" or mode not in {"100644", "100755"}:
+                  raise SystemExit(
+                      "STOP: unsupported index entry for " + os.fsdecode(raw_path)
+                  )
+              relative = pathlib.PurePosixPath(os.fsdecode(raw_path))
+              if (
+                  relative.is_absolute()
+                  or not relative.parts
+                  or any(part in ("", ".", "..") for part in relative.parts)
+                  or not any(
+                      relative.as_posix() == item
+                      or relative.as_posix().startswith(item + "/")
+                      for item in roots
+                  )
+              ):
+                  raise SystemExit("STOP: unsafe tracked input path: " + str(relative))
+
+              destination = pathlib.Path(*relative.parts)
+              parent = pathlib.Path.cwd()
+              for component in relative.parts[:-1]:
+                  parent = parent / component
+                  if parent.is_symlink():
+                      raise SystemExit("STOP: symlink in tracked input path: " + str(parent))
+              if destination.is_symlink():
+                  raise SystemExit("STOP: tracked input is a symlink: " + str(relative))
+
+              payload = subprocess.check_output(
+                  ["git", "cat-file", "blob", object_id]
+              )
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              destination.write_bytes(payload)
+              actual = hashlib.sha256(destination.read_bytes()).hexdigest()
+              expected = hashlib.sha256(payload).hexdigest()
+              if actual != expected:
+                  raise SystemExit("STOP: raw Git blob restore mismatch: " + str(relative))
+              restored += 1
+
+          checks = {
+              "site/_headers":
+                  "401cee68df5967f0aa509a1b978a83f06e8e830deca1433964703e7a1ac2c646",
+              "rdt_connect/vendor/rdt-offline-runtime/rdt-easywhisper-compat-sequential-r71.min.js":
+                  "fa4920ab9a38da96ace2e08d2c0e36d9bf936787c4782308237ff1f6b79f3b3c",
           }
-          python -c "import hashlib,pathlib,sys; p=pathlib.Path('site/_headers'); actual=hashlib.sha256(p.read_bytes()).hexdigest(); expected='401cee68df5967f0aa509a1b978a83f06e8e830deca1433964703e7a1ac2c646'; print(f'site/_headers SHA-256: {actual}'); sys.exit(0 if actual == expected else 1)"
-          if ($LASTEXITCODE -ne 0) { throw 'Restored site/_headers does not match the pinned R99 SHA-256.' }
-          python -c "import hashlib,pathlib,sys; p=pathlib.Path('rdt_connect/vendor/rdt-offline-runtime/rdt-easywhisper-compat-sequential-r71.min.js'); actual=hashlib.sha256(p.read_bytes()).hexdigest(); expected='fa4920ab9a38da96ace2e08d2c0e36d9bf936787c4782308237ff1f6b79f3b3c'; print('compatibility module SHA-256: ' + actual); sys.exit(0 if actual == expected else 1)"
-          if ($LASTEXITCODE -ne 0) { throw 'Vendored compatibility module does not match its pinned SHA-256.' }
+          for name, expected in checks.items():
+              actual = hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()
+              print(name + " SHA-256: " + actual, flush=True)
+              if actual != expected:
+                  raise SystemExit("STOP: restored file differs from its pinned SHA-256: " + name)
+
+          print(
+              "PASS: restored " + str(restored) +
+              " tracked R99/vendor input files from raw Git blobs; no checkout filters used.",
+              flush=True,
+          )
+          '@
+          python -c $restoreScript
+          if ($LASTEXITCODE -ne 0) { throw 'Raw Git blob restoration or pinned SHA-256 verification failed.' }
       - name: Generate and verify embedded RDT Voice Dev13/R99 resources
         working-directory: rdt_connect
         run: python scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE

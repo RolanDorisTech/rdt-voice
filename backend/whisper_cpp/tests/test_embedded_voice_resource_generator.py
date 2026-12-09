@@ -16,17 +16,23 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         cls.source = GENERATOR.read_text(encoding="utf-8")
         cls.manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
 
-    def test_vendored_r82_snapshot_matches_all_62_manifest_hashes(self):
+    def test_pinned_r99_site_matches_all_65_manifest_hashes(self):
         expected = self.manifest["alpha_source_files"]
-        self.assertEqual(len(expected), 62)
+        self.assertEqual(len(expected), 65)
+        source = ROOT / "site"
         actual = {
-            path.relative_to(VENDOR).as_posix()
-            for path in VENDOR.rglob("*") if path.is_file()
+            path.relative_to(source).as_posix()
+            for path in source.rglob("*")
+            if path.is_file() and path.name != ".DS_Store"
         }
         self.assertEqual(actual, set(expected))
         for name, digest in expected.items():
-            path = VENDOR / name
-            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest, name)
+            path = source / name
+            self.assertEqual(
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+                digest,
+                name,
+            )
 
     def test_generator_uses_root_assets_and_pinned_support_map(self):
         self.assertIn('root_assets = repo / "assets"', self.source)
@@ -34,11 +40,28 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         self.assertIn("alpha_source_files", self.source)
         self.assertIn("copy_file_verified", self.source)
 
-    def test_generator_runs_runtime_preparer_and_r82_verifier(self):
+    def test_generator_runs_runtime_preparer_and_r99_verifier(self):
         self.assertIn("prepare-offline-runtime.py", self.source)
-        self.assertIn("verify-alpha-r82-staging.py", self.source)
-        self.assertIn("generated_manifest != expected_manifest", self.source)
+        self.assertIn("verify-alpha-r99-staging.py", self.source)
+        self.assertIn(
+            "validate_generated_manifest(expected_manifest, generated_manifest, web)",
+            self.source,
+        )
         self.assertIn("actual_files != recorded_files", self.source)
+
+        windows = (ROOT / ".github/workflows/windows-port-check.yml").read_text()
+        self.assertIn("cat-file", windows)
+        self.assertNotIn("git checkout-index --force", windows)
+
+        linux = (ROOT / ".github/workflows/linux-port-check.yml").read_text()
+        self.assertLess(
+            linux.index("Generate and verify embedded RDT Voice Dev13/R99 resources"),
+            linux.index("Test shared GGML and backend contracts"),
+        )
+        self.assertLess(
+            linux.index("Test shared GGML and backend contracts"),
+            linux.index("Compile Linux desktop application"),
+        )
 
     def test_generator_checks_csp_oom_contract_and_promotes_transactionally(self):
         self.assertIn("check-embedded-rdt-voice.mjs", self.source)
@@ -68,7 +91,7 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         self.assertEqual(workflow.count("generate-embedded-rdt-voice.py"), 1)
         self.assertNotIn("Prepare OpenCC license notices for Rust tests", workflow)
     def test_generator_prepares_shared_opencc_and_runtime_notices_for_all_platforms(self):
-        self.assertIn('repo / "licenses" / "third-party" / "opencc-js"', self.source)
+        self.assertIn('repo / "licenses/third-party/opencc-js"', self.source)
         self.assertIn('staged_notices / "opencc-js"', self.source)
         self.assertIn('staged_notices / "rdt-offline-runtime"', self.source)
         self.assertIn('staged_notices / "BUILD-NOTICES.md"', self.source)

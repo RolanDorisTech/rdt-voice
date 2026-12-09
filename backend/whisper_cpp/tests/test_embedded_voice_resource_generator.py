@@ -145,6 +145,19 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         self.assertEqual(syntax_check.count('encoding="utf-8"'), 2)
         self.assertIn("timeout=60", syntax_check)
 
+    def test_transformed_index_write_preserves_csp_hash_bytes(self):
+        preparer = (CONNECT / "scripts/prepare-offline-runtime.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'index_path.write_bytes(index_html.encode("utf-8"))',
+            preparer,
+        )
+        self.assertNotIn(
+            'index_path.write_text(index_html, encoding="utf-8")',
+            preparer,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

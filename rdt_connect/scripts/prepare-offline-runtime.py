@@ -490,7 +490,7 @@ def main():
     index_html = index_html.replace("</head>", marker + "\n</head>", 1)
     index_html = patch_connect_remote_backend_origin(index_html)
     index_html = refresh_inline_script_csp(index_html)
-    index_path.write_text(index_html, encoding="utf-8")
+    index_path.write_bytes(index_html.encode("utf-8"))
 
     source_worker_sha256 = alpha_source_files.get("worker.js")
     if not isinstance(source_worker_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_worker_sha256):

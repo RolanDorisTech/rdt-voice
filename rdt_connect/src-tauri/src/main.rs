@@ -10304,8 +10304,8 @@ fn start_backend_blocking(
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = publish_first_start_ui;
 
-    // Model resolution and the real backend warm-up inference happen before
-    // /health is served. Windows/Linux use the original Start Server deadline;
+    // Model resolution and the real backend warm-up inference happen before /health
+    // is served. Windows/Linux use the original Start Server deadline;
     // they do not receive a second independent 180-second startup window.
     #[cfg(any(windows, target_os = "linux"))]
     let result = if Instant::now() >= first_start_work_deadline {

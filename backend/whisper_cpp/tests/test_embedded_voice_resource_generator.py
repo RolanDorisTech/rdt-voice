@@ -52,6 +52,8 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         windows = (ROOT / ".github/workflows/windows-port-check.yml").read_text()
         self.assertIn("cat-file", windows)
         self.assertNotIn("git checkout-index --force", windows)
+        self.assertIn("records.split(bytes([0]))", windows)
+        self.assertIn("record.split(bytes([9]), 1)", windows)
 
         linux = (ROOT / ".github/workflows/linux-port-check.yml").read_text()
         self.assertLess(

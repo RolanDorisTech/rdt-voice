@@ -117,6 +117,33 @@ class CudaRuntimeStagingTests(unittest.TestCase):
         self.assertEqual(len(manifest["dependencies"]), 3)
         self.assertTrue(manifest["licenses"])
 
+    def test_windows_resolver_skips_permission_denied_search_entries(self):
+        blocked_directory = self.root / "blocked-path-entry"
+        blocked_directory.mkdir()
+        blocked_dll = blocked_directory / "cudart64_13.dll"
+        write_pe_fixture(blocked_dll, 0x8664)
+
+        valid_directory = self.cuda / "bin"
+        valid_directory.mkdir(parents=True, exist_ok=True)
+        valid_dll = valid_directory / "cudart64_13.dll"
+        write_pe_fixture(valid_dll, 0x8664)
+
+        original_is_file = Path.is_file
+
+        def guarded_is_file(path):
+            if path == blocked_dll:
+                raise PermissionError("simulated inaccessible PATH entry")
+            return original_is_file(path)
+
+        with patch.object(Path, "is_file", new=guarded_is_file):
+            resolved = stager.resolve_windows_dll(
+                "cudart64_13.dll",
+                [blocked_directory, valid_directory],
+                0x8664,
+            )
+
+        self.assertEqual(resolved, valid_dll.resolve())
+
     def test_windows_rejects_runtime_dll_with_wrong_pe_architecture(self):
         cuda_bin = self.cuda / "bin"
         cuda_bin.mkdir()

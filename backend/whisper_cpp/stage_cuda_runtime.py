@@ -325,21 +325,38 @@ def resolve_windows_dll(
     name: str, dirs: list[Path], expected_machine: int | None = None
 ) -> Path | None:
     for directory in dirs:
-        candidates = [directory / name]
-        if directory.is_dir():
-            candidates.extend(
-                p for p in directory.iterdir()
-                if p.is_file() and p.name.lower() == name.lower()
-            )
+        try:
+            candidates = [directory / name]
+            if directory.is_dir():
+                try:
+                    entries = list(directory.iterdir())
+                except OSError:
+                    entries = []
+                for entry in entries:
+                    if entry.name.casefold() != name.casefold():
+                        continue
+                    try:
+                        if entry.is_file():
+                            candidates.append(entry)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
         for candidate in candidates:
-            if not candidate.is_file():
+            try:
+                if not candidate.is_file():
+                    continue
+                resolved = candidate.resolve()
+            except (OSError, RuntimeError):
                 continue
-            resolved = candidate.resolve()
+
             if expected_machine is not None:
                 try:
-                    if read_pe_machine(resolved) != expected_machine:
-                        continue
-                except RuntimeError:
+                    machine = read_pe_machine(resolved)
+                except (RuntimeError, OSError):
+                    continue
+                if machine != expected_machine:
                     continue
             return resolved
     return None

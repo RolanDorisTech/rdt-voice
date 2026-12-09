@@ -48,17 +48,17 @@ def merge_build_notices(source: Path, target: Path) -> dict:
     lines = source_text.splitlines()
     if not lines or not lines[0].startswith("# "):
         fail("shared BUILD-NOTICES.md has an unexpected heading")
-    body = "\\n".join(lines[1:]).strip()
+    body = "\n".join(lines[1:]).strip()
     if not body:
         fail("shared BUILD-NOTICES.md has no content")
 
-    section = f"{BUILD_SECTION}\\n\\n{body}\\n"
+    section = f"{BUILD_SECTION}\n\n{body}\n"
     existing = target.read_text(encoding="utf-8")
     if BUILD_SECTION in existing:
         if existing.count(BUILD_SECTION) != 1 or section not in existing:
             fail("existing shared R82 build-notice section differs; refusing overwrite")
     else:
-        target.write_text(existing.rstrip() + "\\n\\n" + section, encoding="utf-8")
+        target.write_text(existing.rstrip() + "\n\n" + section, encoding="utf-8")
 
     return {
         "bytes": target.stat().st_size,

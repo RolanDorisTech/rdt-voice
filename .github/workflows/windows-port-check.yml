@@ -103,10 +103,10 @@ jobs:
               ["git", "ls-files", "-s", "-z", "--", *roots]
           )
           restored = 0
-          for record in records.split(b"\\0"):
+          for record in records.split(bytes([0])):
               if not record:
                   continue
-              metadata, raw_path = record.split(b"\\t", 1)
+              metadata, raw_path = record.split(bytes([9]), 1)
               mode, object_id, stage = metadata.decode("ascii").split()
               if stage != "0" or mode not in {"100644", "100755"}:
                   raise SystemExit(
@@ -167,7 +167,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Raw Git blob restoration or pinned SHA-256 verification failed.' }
       - name: Generate and verify embedded RDT Voice Dev13/R99 resources
         working-directory: rdt_connect
-        run: python scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE
+        run: python scripts/generate-embedded-rdt-voice.py --repo-root "$env:GITHUB_WORKSPACE"
 
       - name: Build frontend
         working-directory: rdt_connect

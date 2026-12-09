@@ -218,7 +218,7 @@ class WindowsVersionStampContractTests(unittest.TestCase):
         connect = ROOT / "rdt_connect" / "scripts"
         self.assertEqual((connect / "build-id-sequence-windows.txt").read_text(encoding="utf-8").strip(), "2A05")
         self.assertEqual((connect / "build-id-sequence-linux.txt").read_text(encoding="utf-8").strip(), "4L001")
-        self.assertEqual((connect / "build-id-sequence.txt").read_text(encoding="utf-8").strip(), "1D47")
+        self.assertEqual((connect / "build-id-sequence.txt").read_text(encoding="utf-8").strip(), "1D54")
 
     def test_windows_workflows_stamp_before_native_build(self) -> None:
         workflows = [

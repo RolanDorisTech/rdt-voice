@@ -95,6 +95,27 @@ jobs:
           mkdir -p rdt_connect/src-tauri/resources/rdt_voice_backend
           printf 'CI-only placeholder; not a runtime bundle.\n' > rdt_connect/src-tauri/resources/rdt_voice_backend/.ci-placeholder
 
+      - name: Collect and merge real Linux notices for compile-only Tauri validation
+        run: |
+          set -euo pipefail
+          RESOURCE_ROOT="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources"
+          LINUX_NOTICES="$RESOURCE_ROOT/linux-third-party-notices"
+          if [[ -e "$LINUX_NOTICES" || -L "$LINUX_NOTICES" ]]; then
+            echo "STOP: Linux notice destination already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          python3 backend/linux/scripts/collect_third_party_notices.py \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --destination "$LINUX_NOTICES"
+          python3 rdt_connect/scripts/merge-platform-third-party-notices.py \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --platform linux
+          test -s "$LINUX_NOTICES/NOTICE-MANIFEST.json"
+          test -s "$LINUX_NOTICES/BUILD-NOTICES.md"
+          test -s "$LINUX_NOTICES/RDT-CONNECT-SHARED-NOTICES-MANIFEST.json"
+          test -s "$LINUX_NOTICES/opencc-js/LICENSE"
+          test -s "$LINUX_NOTICES/rdt-offline-runtime/bundle-runtime-manifest.json"
+
       - name: Compile Linux desktop application (not a runtime test)
         working-directory: rdt_connect
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release

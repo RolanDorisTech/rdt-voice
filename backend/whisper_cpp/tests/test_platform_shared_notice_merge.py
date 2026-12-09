@@ -81,6 +81,11 @@ class PlatformSharedNoticeMergeTests(unittest.TestCase):
             self.assertIn(original.strip(), final)
             self.assertIn("FFmpeg, CUDA, whisper.cpp and Python", final)
             self.assertIn(merge_module.BUILD_SECTION, final)
+            self.assertIn(
+                "\n\n" + merge_module.BUILD_SECTION + "\n\n",
+                final,
+            )
+            self.assertNotIn("\\n", final)
             self.assertEqual(final.count(merge_module.BUILD_SECTION), 1)
             self.assertEqual(
             __import__("json").loads((platform / "NOTICE-MANIFEST.json").read_text()),
@@ -187,6 +192,37 @@ class PlatformSharedNoticeMergeTests(unittest.TestCase):
             self.assertLess(prepare, merge)
             self.assertLess(merge, frontend)
             self.assertIn("--platform windows", workflow[merge:frontend])
+
+    def test_linux_compile_only_workflow_stages_real_platform_notices(self):
+        workflow = (
+            ROOT / ".github/workflows/linux-port-check.yml"
+        ).read_text(encoding="utf-8")
+        collect = workflow.index(
+            "backend/linux/scripts/collect_third_party_notices.py"
+        )
+        merge = workflow.index(
+            "merge-platform-third-party-notices.py"
+        )
+        compile_step = workflow.index(
+            "Compile Linux desktop application (not a runtime test)"
+        )
+        self.assertLess(collect, merge)
+        self.assertLess(merge, compile_step)
+        preparation = workflow[collect:compile_step]
+        for required in (
+            '--repo-root "$GITHUB_WORKSPACE"',
+            '--destination "$LINUX_NOTICES"',
+            "--platform linux",
+            'test -s "$LINUX_NOTICES/NOTICE-MANIFEST.json"',
+            'test -s "$LINUX_NOTICES/RDT-CONNECT-SHARED-NOTICES-MANIFEST.json"',
+            'test -s "$LINUX_NOTICES/opencc-js/LICENSE"',
+            'test -s "$LINUX_NOTICES/rdt-offline-runtime/bundle-runtime-manifest.json"',
+        ):
+            self.assertIn(required, preparation)
+        self.assertNotIn(
+            "linux-third-party-notices/.ci-placeholder",
+            workflow,
+        )
 
     def test_native_workflows_use_platform_overlay_configs(self):
         linux = (ROOT / ".github/workflows/linux-native-qualification.yml").read_text()

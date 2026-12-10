@@ -419,23 +419,28 @@ def main() -> int:
         _write_outputs(outputs)
         return 0
 
-    ok, reason, lineage = stage_candidate(
-        args.repo_root,
-        args.download_directory,
-        args.destination_artifact,
-        platform_name=args.platform,
-        architecture=args.architecture,
-        rust_target=args.rust_target,
-        build_marker=args.build_marker,
-        workflow_file=args.workflow_file,
-        workflow_name=args.workflow_name,
-        expected_run_id=args.expected_run_id,
-        expected_run_attempt=args.expected_run_attempt,
-        expected_ref=args.expected_ref,
-        expected_job_id=args.expected_job_id,
-        expected_artifact_id=args.expected_artifact_id,
-        expected_artifact_name=args.expected_artifact_name,
-    )
+    try:
+        ok, reason, lineage = stage_candidate(
+            args.repo_root,
+            args.download_directory,
+            args.destination_artifact,
+            platform_name=args.platform,
+            architecture=args.architecture,
+            rust_target=args.rust_target,
+            build_marker=args.build_marker,
+            workflow_file=args.workflow_file,
+            workflow_name=args.workflow_name,
+            expected_run_id=args.expected_run_id,
+            expected_run_attempt=args.expected_run_attempt,
+            expected_ref=args.expected_ref,
+            expected_job_id=args.expected_job_id,
+            expected_artifact_id=args.expected_artifact_id,
+            expected_artifact_name=args.expected_artifact_name,
+        )
+    except Exception as error:
+        ok = False
+        reason = f"artifact reuse validation failed ({type(error).__name__}): {error}"
+        lineage = {}
     outputs = {"reused": "true" if ok else "false", "reuse_reason": reason}
     outputs.update({key: lineage.get(key, "") for key in (
         "reuse_from_run_id", "reuse_from_run_attempt", "reuse_from_artifact_id",

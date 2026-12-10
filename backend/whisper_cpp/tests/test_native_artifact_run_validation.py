@@ -271,6 +271,43 @@ class StageCandidateTests(unittest.TestCase):
         with patch.object(MODULE, "_load_manifest_helper", return_value=self.manifest_module):
             return MODULE.stage_candidate(**values)
 
+    def test_missing_download_directory_cli_returns_reuse_false(self):
+        shutil.rmtree(self.download)
+        output_file = self.root / "github-output.txt"
+        command = [
+            __import__("sys").executable,
+            str(MODULE.__file__),
+            "stage",
+            "--repo-root", str(self.root),
+            "--download-directory", str(self.download),
+            "--destination-artifact", str(self.destination),
+            "--platform", "windows",
+            "--architecture", "x64",
+            "--rust-target", "x86_64-pc-windows-msvc",
+            "--build-marker", "3A01",
+            "--workflow-file", WINDOWS_WORKFLOW,
+            "--workflow-name", "RDT Connect Windows Port Check",
+            "--expected-run-id", RUN_ID,
+            "--expected-run-attempt", "2",
+            "--expected-ref", REF,
+            "--expected-job-id", "windows-architecture-check",
+            "--expected-artifact-id", "1236",
+            "--expected-artifact-name",
+            f"rdt-connect-windows-x64-compile-check-{RUN_ID}-2",
+            "--output-file", str(output_file),
+        ]
+        result = __import__("subprocess").run(
+            command,
+            text=True,
+            stdout=__import__("subprocess").PIPE,
+            stderr=__import__("subprocess").PIPE,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("REUSE_REJECTED:", result.stdout)
+        self.assertIn("reused=false", output_file.read_text(encoding="utf-8"))
+        self.assertFalse(self.destination.exists())
+
     def test_matching_manifest_is_staged_atomically(self):
         ok, reason, lineage = self.stage()
         self.assertTrue(ok, reason)

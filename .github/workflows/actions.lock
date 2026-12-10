@@ -122,7 +122,7 @@ dependencies:
             - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
     'dtolnay/rust-toolchain@1.100.0':
         ref: '1.100.0'
-        commit: 'sha1-d5e4d57b030548f435d0befec15ff413a2c60eff'
+        commit: 'sha1-fb72c7dba8678c49f2203198a77b99871dcab9f6'
         owner_id: 1940490
         repo_id: 260749683
     'peter-evans/create-pull-request@v8.1.3':

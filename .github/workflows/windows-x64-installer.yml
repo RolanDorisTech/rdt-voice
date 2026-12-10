@@ -10,15 +10,12 @@ on:
       - ".github/workflows/windows-x64-installer.yml"
       - "rdt_connect/**"
       - "backend/**"
-      - "index.html"
-      - "worker.js"
-      - "pcm-worklet.js"
-      - "models.manifest.json"
-      - "locales/**"
+      - "site/**"
       - "assets/**"
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -130,7 +127,122 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Set up pinned native Python 3.13.16 (x64)
+        id: setup-python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.13.16'
+          architecture: 'x64'
+
+      - name: Verify shared lifetime statistics and packaging contract
+        run: python backend/whisper_cpp/tests/test_lifetime_statistics.py
+
+      - name: Resolve pinned Windows x64 backend dependencies (metadata only)
+        id: backend-bundle-pins
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.4.363.0'
+          $vulkanUri = "https://sdk.lunarg.com/sdk/sha/$version/windows/vulkan_sdk.exe.json"
+          $vulkan = Invoke-RestMethod -Uri $vulkanUri
+          $expectedFile = "vulkansdk-windows-X64-$version.exe"
+          $vulkanSha = ([string]$vulkan.sha).ToLowerInvariant()
+          $pinnedVulkanSha = '94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141'
+          if ($vulkan.version -ne $version -or $vulkan.platform -ne 'windows' -or $vulkan.file -ne $expectedFile -or $vulkanSha -ne $pinnedVulkanSha) {
+            throw 'LunarG x64 Vulkan SDK metadata differs from the approved version/platform/file/SHA-256 pin.'
+          }
+          $cudaFile = 'cuda_13.5.0_windows_x86_64.exe'
+          $cudaBase = 'https://developer.download.nvidia.com/compute/cuda/13.5.0'
+          $checksums = Join-Path $env:RUNNER_TEMP 'rdt-cuda-13.5-metadata.md5sum.txt'
+          curl.exe --fail --location --retry 5 --retry-all-errors --retry-delay 5 --output $checksums "$cudaBase/docs/sidebar/md5sum.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve official NVIDIA CUDA installer checksum metadata.' }
+          $rows = @(Select-String -LiteralPath $checksums -SimpleMatch $cudaFile)
+          if ($rows.Count -ne 1) { throw "Expected exactly one NVIDIA checksum entry for $cudaFile; found $($rows.Count)." }
+          $match = [regex]::Match($rows[0].Line, '(?i)\b[0-9a-f]{32}\b')
+          if (-not $match.Success) { throw "Could not parse official CUDA MD5 for $cudaFile." }
+          $cudaMd5 = $match.Value.ToLowerInvariant()
+          $pins = Get-Content -LiteralPath 'backend/whisper_cpp/engine-pins.json' -Raw | ConvertFrom-Json
+          if ([string]$pins.source_commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned whisper.cpp commit is invalid.' }
+          "RDT_VULKAN_SDK_VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RDT_VULKAN_SDK_SHA256=$vulkanSha" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RDT_CUDA_INSTALLER_MD5=$cudaMd5" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "WHISPER_CPP_PIN=$($pins.source_commit)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Pinned backend dependency identities resolved: Vulkan $version; CUDA $cudaFile; whisper.cpp $($pins.source_commit)."
+
+      - name: Capture Windows x64 backend bundle inputs before installation/build
+        id: backend-bundle-inputs
+        shell: pwsh
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'
+          New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+          $python = '${{ steps.setup-python.outputs.python-path }}'
+          & $python rdt_connect/scripts/native_backend_bundle_environment.py `
+            --platform windows --architecture x64 --python $python `
+            --whisper-commit $env:WHISPER_CPP_PIN `
+            --vulkan-sdk-version $env:RDT_VULKAN_SDK_VERSION `
+            --vulkan-sdk-sha256 $env:RDT_VULKAN_SDK_SHA256 `
+            --cuda-installer-md5 $env:RDT_CUDA_INSTALLER_MD5 `
+            --ffmpeg-dir $env:RDT_FFMPEG_DIR `
+            --requirements-lock backend/windows/requirements-windows-x64.txt `
+            --output (Join-Path $bundleDir 'environment.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not capture the exact Windows x64 backend environment.' }
+          & $python rdt_connect/scripts/native_backend_bundle_artifact.py prepare `
+            --repo-root $env:GITHUB_WORKSPACE --platform windows --architecture x64 `
+            --environment-json (Join-Path $bundleDir 'environment.json') `
+            --output (Join-Path $bundleDir 'inputs.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fingerprint Windows x64 backend bundle inputs.' }
+
+      - name: Find reusable Windows x64 backend bundle
+        id: backend-bundle-candidate
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python rdt_connect/scripts/native_backend_bundle_artifact.py select `
+            --artifact-name rdt-connect-backend-bundle-windows-x64 `
+            --job-name package --job-step-name 'Upload reusable native backend bundle'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 backend bundle candidate discovery failed unexpectedly.' }
+
+      - name: Download reusable Windows x64 backend bundle
+        id: backend-bundle-download
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v7.0.2
+        with:
+          artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/candidate
+          run-id: ${{ steps.backend-bundle-candidate.outputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Verify and stage reusable Windows x64 backend bundle
+        id: backend-bundle-stage
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'
+          python rdt_connect/scripts/native_backend_bundle_artifact.py stage `
+            --repo-root $env:GITHUB_WORKSPACE `
+            --inputs (Join-Path $bundleDir 'inputs.json') `
+            --manifest (Join-Path $bundleDir 'candidate/native-backend-bundle-manifest.json') `
+            --archive (Join-Path $bundleDir 'candidate/native-backend-bundle.zip') `
+            --expected-run-id '${{ steps.backend-bundle-candidate.outputs.run_id }}' `
+            --expected-attempt '${{ steps.backend-bundle-candidate.outputs.run_attempt }}' `
+            --expected-ref $env:GITHUB_REF --expected-repository $env:GITHUB_REPOSITORY `
+            --expected-job-id package --expected-job-name package `
+            --expected-commit-sha '${{ steps.backend-bundle-candidate.outputs.commit_sha }}' `
+            --artifact-id '${{ steps.backend-bundle-candidate.outputs.artifact_id }}' `
+            --upload-directory (Join-Path $bundleDir 'upload')
+          if ($LASTEXITCODE -ne 0) { throw 'Verified Windows x64 backend bundle staging failed; rebuilding this target.' }
+
       - name: Install pinned Windows x64 Vulkan SDK
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -152,6 +264,7 @@ jobs:
             throw "LunarG checksum filename mismatch: expected '$expectedFile'; got '$($checksum.file)'."
           }
           $expected = ([string]$checksum.sha).ToLowerInvariant()
+          if ($expected -ne $env:RDT_VULKAN_SDK_SHA256) { throw 'LunarG Vulkan SDK SHA changed after cache fingerprint capture.' }
           $pinnedSha256 = '94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141'
           if ($expected -ne $pinnedSha256) {
             throw "LunarG Vulkan SDK checksum differs from the approved x64 pin. Expected $pinnedSha256; got $expected."
@@ -183,17 +296,8 @@ jobs:
           & $glslc --version
           if ($LASTEXITCODE -ne 0) { throw 'Vulkan shader compiler verification failed.' }
 
-      - name: Set up pinned native Python 3.13.16 (x64)
-        id: setup-python
-        uses: actions/setup-python@v7.1.0
-        with:
-          python-version: '3.13.16'
-          architecture: 'x64'
-
-      - name: Verify shared lifetime statistics and packaging contract
-        run: python backend/whisper_cpp/tests/test_lifetime_statistics.py
-
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -211,6 +315,7 @@ jobs:
           $match = [regex]::Match($line.Line, '(?i)\b[0-9a-f]{32}\b')
           if (-not $match.Success) { throw "Could not parse NVIDIA MD5 entry for $file" }
           $expected = $match.Value.ToLowerInvariant()
+          if ($expected -ne $env:RDT_CUDA_INSTALLER_MD5) { throw 'NVIDIA CUDA installer MD5 changed after cache fingerprint capture.' }
           $actual = (Get-FileHash -LiteralPath $installer -Algorithm MD5).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "CUDA installer checksum mismatch. Expected $expected; got $actual." }
           Write-Host "CUDA_INSTALLER_MD5=$actual"
@@ -398,9 +503,26 @@ jobs:
           path: ${{ runner.temp }}/rdt-cuda-installer-logs/
           if-no-files-found: ignore
           retention-days: 5
-      - name: Prepare native Windows backend and web resources
+      - name: Generate and verify embedded Dev13/R99 Voice resources (Windows x64)
+        shell: pwsh
+        run: |
+          python rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded RDT Voice resource generation failed.' }
+      - name: Fetch exact pinned whisper.cpp for Windows x64 backend bundle (cache miss only)
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: pwsh
+        run: |
+          & .github/scripts/fetch-pinned-whisper-source.ps1 `
+            -RepoRoot $env:GITHUB_WORKSPACE `
+            -Destination (Join-Path $env:RUNNER_TEMP 'whisper.cpp')
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned whisper.cpp fetch/verification failed.' }
+
+      - name: Prepare native Windows backend resources; preserve generated Dev13/R99 web tree
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        id: backend-bundle-build
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -424,9 +546,39 @@ jobs:
             -TargetArch x64 `
             -Python $python `
             -FfmpegDir $env:RDT_FFMPEG_DIR `
+            -WhisperCppSource $env:WHISPER_CPP_SOURCE `
             -EnableVulkan `
             -EnableCuda `
             -RequireGpuWorker
+
+      - name: Create Windows x64 reusable backend bundle manifest
+        id: backend-bundle-create
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.backend-bundle-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'
+          $upload = Join-Path $bundleDir 'upload'
+          New-Item -ItemType Directory -Force -Path $upload | Out-Null
+          python rdt_connect/scripts/native_backend_bundle_artifact.py create `
+            --repo-root $env:GITHUB_WORKSPACE `
+            --inputs (Join-Path $bundleDir 'inputs.json') `
+            --bundle-path rdt_connect/src-tauri/resources/rdt_voice_backend `
+            --bundle-path rdt_connect/src-tauri/resources/windows-third-party-notices `
+            --bundle-path rdt_connect/src-tauri/resources/windows_installation_guide `
+            --archive (Join-Path $upload 'native-backend-bundle.zip') `
+            --manifest (Join-Path $upload 'native-backend-bundle-manifest.json') `
+            --job-name package
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 backend bundle provenance/archive creation failed.' }
+
+      - name: Upload reusable native backend bundle
+        if: ${{ steps.backend-bundle-stage.outcome == 'success' || steps.backend-bundle-create.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-connect-backend-bundle-windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Windows x64 native worker diagnostics
         if: always()
@@ -462,12 +614,7 @@ jobs:
         shell: pwsh
         run: npm run test:versioning
 
-      - name: Generate and verify embedded RDT Voice R82 resources (Windows x64)
-        shell: pwsh
-        run: |
-          python rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE
-          if ($LASTEXITCODE -ne 0) { throw 'Embedded RDT Voice resource generation failed.' }
-      - name: Merge shared R82 notices into Windows x64 package inventory
+      - name: Merge shared RDT Voice notices into Windows x64 package inventory
         run: python rdt_connect/scripts/merge-platform-third-party-notices.py --repo-root "$env:GITHUB_WORKSPACE" --platform windows
 
       - name: Build frontend

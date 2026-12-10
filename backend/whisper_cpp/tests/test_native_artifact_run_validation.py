@@ -389,7 +389,17 @@ class StageCandidateTests(unittest.TestCase):
         self.env_patch = patch.dict(os.environ, env_values)
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
-        manifest = self.manifest_module.create_manifest(self.root, str(self.source_binary), self.metadata)
+        self.source_snapshot = self.root / "native-source-snapshot.json"
+        self.manifest_module.create_source_snapshot(
+            self.root,
+            str(self.source_snapshot),
+        )
+        manifest = self.manifest_module.create_manifest(
+            self.root,
+            str(self.source_binary),
+            self.metadata,
+            str(self.source_snapshot),
+        )
         self.manifest_module.write_manifest(manifest, str(self.manifest_path), self.root)
 
     def git(self, *args):

@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][string]$OutputDirectory
+  [Parameter(Mandatory = $true)][string]$OutputDirectory,
+  [Parameter(Mandatory = $true)][string]$CudaArchitectures,
+  [Parameter(Mandatory = $true)][string]$InputsManifestPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,6 +52,16 @@ foreach ($tool in @('cmake', 'ninja', 'git', 'python')) {
   }
 }
 $env:CMAKE_GENERATOR = 'Ninja'
+
+$inputHelper = Join-Path $PSScriptRoot 'prepare-windows-arm64-cuda-worker-inputs.ps1'
+$currentInputsPath = Join-Path $env:RUNNER_TEMP 'rdt-windows-arm64-cuda-worker-inputs-rechecked.json'
+& $inputHelper -CudaArchitectures $CudaArchitectures -OutputPath $currentInputsPath
+if ($LASTEXITCODE -ne 0) { throw 'Could not revalidate the current ARM64 CUDA worker inputs.' }
+$preparedInputs = Get-Content -LiteralPath $InputsManifestPath -Raw | ConvertFrom-Json
+$recheckedInputs = Get-Content -LiteralPath $currentInputsPath -Raw | ConvertFrom-Json
+if ($preparedInputs.input_fingerprint_sha256 -ne $recheckedInputs.input_fingerprint_sha256) {
+  throw 'ARM64 CUDA worker build inputs changed after artifact selection; refusing to build against a different fingerprint.'
+}
 
 $cudaBase = 'https://developer.download.nvidia.com/compute/cuda/13.5.0'
 $checksumFile = Join-Path $env:RUNNER_TEMP 'cuda-13.5-md5sum.txt'
@@ -164,6 +176,7 @@ $configureArgs = @(
   '-DRDT_ENABLE_CUDA=ON',
   '-DRDT_ENABLE_VULKAN=OFF',
   '-DRDT_ENABLE_ARM_DOTPROD=OFF',
+  "-DCMAKE_CUDA_ARCHITECTURES:STRING=$CudaArchitectures",
   '-DCMAKE_BUILD_TYPE=Release',
   "-DCMAKE_C_COMPILER:FILEPATH=$clPath",
   "-DCMAKE_CXX_COMPILER:FILEPATH=$clPath",
@@ -228,22 +241,23 @@ New-Item -ItemType Directory -Force -Path $output | Out-Null
 $workerName = 'rdt_whisper_worker_cuda.exe'
 $workerPath = Join-Path $output $workerName
 Copy-Item -LiteralPath $builtWorker -Destination $workerPath
-$workerInfo = Get-Item -LiteralPath $workerPath
-$workerHash = (Get-FileHash -LiteralPath $workerPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $nvccVersion = (& $nvcc --version 2>&1 | Out-String).Trim()
-$manifest = [ordered]@{
-  schema = 'rdt-windows-arm64-cuda-worker-v1'
-  architecture = 'ARM64'
-  machine = '0xAA64'
-  filename = $workerName
-  size_bytes = [long]$workerInfo.Length
-  sha256 = $workerHash
-  whisper_cpp_commit = $sourceCommit
-  cuda_version = '13.5'
-  nvcc_version = $nvccVersion
+if ($nvccVersion -notmatch 'release 13\.5') {
+  throw "Installed CUDA compiler is not verified as 13.5: $nvccVersion"
 }
+$helper = Join-Path $repoRoot 'rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py'
 $manifestPath = Join-Path $output 'rdt_whisper_worker_cuda.manifest.json'
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+python $helper create `
+  --inputs $InputsManifestPath `
+  --worker $workerPath `
+  --manifest $manifestPath `
+  --repository $env:GITHUB_REPOSITORY `
+  --run-id $env:GITHUB_RUN_ID `
+  --attempt $env:GITHUB_RUN_ATTEMPT `
+  --ref $env:GITHUB_REF `
+  --commit-sha $env:GITHUB_SHA `
+  --nvcc-version $nvccVersion
+if ($LASTEXITCODE -ne 0) { throw 'Could not create Windows ARM64 CUDA worker provenance manifest.' }
 Write-Host "ARM64_CUDA_WORKER=$workerPath"
-Write-Host "ARM64_CUDA_WORKER_SHA256=$workerHash"
+Write-Host "ARM64_CUDA_NVCC_VERSION=$nvccVersion"
 Write-Host 'ARM64_CUDA_WORKER_PE_MACHINE=0xAA64'

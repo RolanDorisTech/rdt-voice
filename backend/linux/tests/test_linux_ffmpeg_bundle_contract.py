@@ -133,6 +133,22 @@ class LinuxFfmpegBundleContractTests(unittest.TestCase):
         self.assertIn("env -u LD_LIBRARY_PATH PATH=/usr/bin:/bin", script)
         self.assertIn("'$ORIGIN/../lib'", script)
 
+    def test_linux_packager_invokes_existing_ffmpeg_builder_path(self) -> None:
+        packager = (
+            REPO / "rdt_connect/scripts/prepare-linux-bundle.sh"
+        ).read_text(encoding="utf-8")
+        builder = REPO / "backend/linux/scripts/build-linux-ffmpeg.sh"
+        self.assertTrue(builder.is_file(), "pinned Linux FFmpeg builder must exist")
+        self.assertTrue(os.access(builder, os.X_OK), "Linux FFmpeg builder must be executable")
+        self.assertIn(
+            '"${REPO_ROOT}/backend/linux/scripts/build-linux-ffmpeg.sh"',
+            packager,
+        )
+        self.assertNotIn(
+            '"${REPO_ROOT}/rdt_connect/scripts/build-linux-ffmpeg.sh"',
+            packager,
+        )
+
     def test_linux_packager_requires_bundled_ffmpeg_and_ffprobe(self) -> None:
         script = (
             REPO / "rdt_connect/scripts/prepare-linux-bundle.sh"

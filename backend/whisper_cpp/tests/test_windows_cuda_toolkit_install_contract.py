@@ -8,7 +8,14 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
     def test_download_artifact_uses_existing_release(self):
         arm = (ROOT / ".github/workflows/windows-arm64-installer.yml").read_text()
         self.assertIn("actions/download-artifact@v7.0.0", arm)
-        self.assertNotIn("actions/download-artifact@v7.0.2", arm)
+        cuda_download = arm.split(
+            "- name: Download candidate ARM64 CUDA worker artifact", 1
+        )[1].split("\n      - name:", 1)[0]
+        self.assertIn("uses: actions/download-artifact@v7.0.0", cuda_download)
+        bundle_download = arm.split(
+            "- name: Download reusable Windows ARM64 backend bundle", 1
+        )[1].split("\n      - name:", 1)[0]
+        self.assertIn("uses: actions/download-artifact@v7.0.2", bundle_download)
         self.assertIn("actions/upload-artifact@v7.0.2", arm)
 
     def test_x64_installs_full_toolkit_and_verifies_nvcc(self):

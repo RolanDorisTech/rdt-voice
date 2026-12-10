@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -62,6 +64,8 @@ class NativeArtifactManifestTests(unittest.TestCase):
             "licenses",
         )
         self._git("commit", "-m", "artifact provenance fixture")
+        self.source_snapshot_path = self.root / "native-source-snapshot.json"
+        MODULE.create_source_snapshot(self.root, str(self.source_snapshot_path))
 
         output_dir = self.root / "rdt_connect/src-tauri/target/release"
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -139,6 +143,7 @@ class NativeArtifactManifestTests(unittest.TestCase):
             self.root,
             str(self.artifact),
             self.metadata,
+            str(self.source_snapshot_path),
         )
         MODULE.write_manifest(
             manifest,
@@ -166,11 +171,26 @@ class NativeArtifactManifestTests(unittest.TestCase):
     def test_matching_artifact_and_provenance_are_accepted(self):
         verified = self._verify()
         self.assertEqual(verified["schema"], MODULE.SCHEMA)
+        self.assertEqual(verified["schema_version"], 2)
         self.assertEqual(verified["build"]["architecture"], "x64")
         self.assertEqual(
             verified["artifacts"][0]["sha256"],
             MODULE._hash_file(self.artifact),
         )
+
+    def test_manifest_records_sorted_per_file_source_fingerprints(self):
+        entries = self._manifest_source_entries()
+        paths = [entry[0] for entry in entries]
+        self.assertEqual(paths, sorted(paths))
+        self.assertIn("backend/source.py", paths)
+        self.assertEqual(
+            MODULE._source_fingerprint_from_entries(entries),
+            MODULE._source_fingerprint(self.root),
+        )
+
+    def _manifest_source_entries(self):
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        return manifest["source"]["source_fingerprint_entries"]
 
     def test_different_commit_invalidates_reuse_even_when_source_fingerprint_matches(self):
         self._git("commit", "--allow-empty", "-m", "different commit")
@@ -187,7 +207,12 @@ class NativeArtifactManifestTests(unittest.TestCase):
             "reused_from_manifest_sha256": "a" * 64,
             "reused_from_artifact_sha256": "b" * 64,
         })
-        manifest = MODULE.create_manifest(self.root, str(self.artifact), metadata)
+        manifest = MODULE.create_manifest(
+            self.root,
+            str(self.artifact),
+            metadata,
+            str(self.source_snapshot_path),
+        )
         MODULE.write_manifest(manifest, str(self.manifest_path), self.root)
         verified = self._verify()
         self.assertEqual(verified["reuse"]["run_id"], "12345")
@@ -199,12 +224,22 @@ class NativeArtifactManifestTests(unittest.TestCase):
         metadata = dict(self.metadata)
         metadata["reused_from_run_id"] = "12345"
         with self.assertRaisesRegex(ValueError, "Incomplete reused-artifact provenance"):
-            MODULE.create_manifest(self.root, str(self.artifact), metadata)
+            MODULE.create_manifest(
+                self.root,
+                str(self.artifact),
+                metadata,
+                str(self.source_snapshot_path),
+            )
 
     def test_changed_working_tree_source_invalidates_reuse(self):
         source = self.root / "backend/source.py"
         source.write_text("BACKEND_INPUT = 2\n", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Source fingerprint mismatch"):
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Source fingerprint mismatch; changed tracked paths: "
+            r"backend/source\.py \[expected mode=100644 sha256=[0-9a-f]{64} "
+            r"bytes=18; current mode=100644 sha256=[0-9a-f]{64} bytes=18\]",
+        ):
             self._verify()
 
     def test_changed_github_build_script_invalidates_reuse(self):
@@ -234,8 +269,132 @@ class NativeArtifactManifestTests(unittest.TestCase):
         different = dict(self.runner)
         different["image_version"] = "different-image"
         with patch.object(MODULE, "_runner_identity", return_value=different):
-            with self.assertRaisesRegex(ValueError, "Runner environment mismatch"):
+            with self.assertRaisesRegex(
+                ValueError,
+                r"Runner environment mismatch; differing fields: "
+                r"image_version \[expected='image-test'; current='different-image'\]",
+            ):
                 self._verify()
+
+    def test_linux_azure_to_aws_kernel_build_release_change_is_rejected(self):
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        manifest["runner"]["release"] = "7.0.0-1020-azure"
+        self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        current_runner = dict(self.runner)
+        current_runner["release"] = "7.0.0-1018-aws"
+        with patch.object(
+            MODULE,
+            "_runner_identity",
+            return_value=current_runner,
+        ):
+            with self.assertRaisesRegex(
+                ValueError,
+                r"Runner environment mismatch; differing fields: "
+                r"release \[expected='7\.0\.0-1020-azure'; "
+                r"current='7\.0\.0-1018-aws'\]",
+            ):
+                self._verify()
+
+    def test_malformed_fingerprint_inventory_is_rejected(self):
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        manifest["source"]["source_fingerprint_entries"][0][3] = "not-a-sha256"
+        self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "fingerprint digest is invalid"):
+            self._verify()
+
+    def test_source_snapshot_is_reused_for_manifest_after_unchanged_build(self):
+        snapshot = json.loads(self.source_snapshot_path.read_text(encoding="utf-8"))
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            manifest["source"]["source_fingerprint_sha256"],
+            snapshot["source_fingerprint_sha256"],
+        )
+        self.assertEqual(
+            manifest["source"]["source_fingerprint_entries"],
+            snapshot["source_fingerprint_entries"],
+        )
+
+    def test_tracked_build_mutation_after_snapshot_prevents_manifest(self):
+        source = self.root / "backend/source.py"
+        source.write_text("BACKEND_INPUT = 999\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Tracked source changed after the prepared build snapshot: "
+            r"backend/source\.py",
+        ):
+            MODULE.create_manifest(
+                self.root,
+                str(self.artifact),
+                self.metadata,
+                str(self.source_snapshot_path),
+            )
+
+    def test_lockfile_mutation_after_snapshot_prevents_manifest(self):
+        lockfile = self.root / "rdt_connect/src-tauri/Cargo.lock"
+        lockfile.write_text("changed cargo lock\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Tracked source changed after the prepared build snapshot: "
+            r"rdt_connect/src-tauri/Cargo\.lock",
+        ):
+            MODULE.create_manifest(
+                self.root,
+                str(self.artifact),
+                self.metadata,
+                str(self.source_snapshot_path),
+            )
+
+    def test_forged_snapshot_lockfile_digest_is_rejected(self):
+        snapshot = json.loads(self.source_snapshot_path.read_text(encoding="utf-8"))
+        snapshot["lockfiles"]["rdt_connect/src-tauri/Cargo.lock"] = "0" * 64
+        self.source_snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+        with self.assertRaisesRegex(
+            ValueError,
+            "Prepared source snapshot lockfile digest is inconsistent",
+        ):
+            MODULE.load_and_verify_source_snapshot(
+                self.root,
+                str(self.source_snapshot_path),
+            )
+
+    def test_snapshot_cli_captures_and_verifies_source_inputs(self):
+        cli_snapshot = self.root / "cli-source-snapshot.json"
+        snapshot_command = subprocess.run(
+            [
+                sys.executable,
+                str(HELPER),
+                "snapshot",
+                "--repo-root",
+                str(self.root),
+                "--output",
+                str(cli_snapshot),
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(snapshot_command.returncode, 0, snapshot_command.stderr)
+        self.assertTrue(cli_snapshot.is_file())
+
+        verify_command = subprocess.run(
+            [
+                sys.executable,
+                str(HELPER),
+                "verify-snapshot",
+                "--repo-root",
+                str(self.root),
+                "--snapshot",
+                str(cli_snapshot),
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(verify_command.returncode, 0, verify_command.stderr)
+        self.assertIn("remains unchanged", verify_command.stdout)
 
 
 

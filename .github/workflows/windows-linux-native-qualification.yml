@@ -19,18 +19,27 @@ jobs:
   linux-native:
     needs: platform-contracts
     name: Linux x64 and ARM64 native qualification
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/linux-native-qualification.yml
     secrets: inherit
 
   windows-x64:
     needs: platform-contracts
     name: Windows x64 native installer qualification
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/windows-x64-installer.yml
     secrets: inherit
 
   windows-arm64:
     needs: platform-contracts
     name: Windows ARM64 native installer qualification
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/windows-arm64-installer.yml
     secrets: inherit
 

@@ -11,6 +11,7 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         cls.workflow = (ROOT / ".github/workflows/windows-arm64-installer.yml").read_text(encoding="utf-8")
         cls.cross_script = (ROOT / ".github/scripts/build-windows-arm64-cuda-worker.ps1").read_text(encoding="utf-8")
         cls.bundle = (ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1").read_text(encoding="utf-8")
+        cls.artifact_helper = (ROOT / "rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py").read_text(encoding="utf-8")
         cls.stager = (ROOT / "backend/whisper_cpp/stage_cuda_runtime.py").read_text(encoding="utf-8")
         cls.worker_cmake = (ROOT / "backend/whisper_cpp/worker/CMakeLists.txt").read_text(encoding="utf-8")
 
@@ -20,11 +21,16 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("needs: [signing-preflight, build-cuda-arm64-worker]", self.workflow)
         self.assertIn("needs: [signing-preflight, build-cuda-arm64-worker]", self.workflow)
         self.assertIn("uses: actions/download-artifact@v7.0.0", self.workflow)
-        self.assertIn("name: rdt-windows-arm64-cuda-worker", self.workflow)
+        self.assertIn("artifact-ids: ${{ steps.find-cuda-worker.outputs.artifact_id }}", self.workflow)
         self.assertIn("rdt-windows-arm64-cuda-worker", self.workflow)
         self.assertNotIn("gh run download", self.workflow)
         self.assertIn("actions/download-artifact@v7.0.0", self.workflow)
         self.assertIn("actions/upload-artifact@v7.0.2", self.workflow)
+        self.assertIn("run-id: ${{ steps.find-cuda-worker.outputs.run_id }}", self.workflow)
+        self.assertIn("github-token: ${{ github.token }}", self.workflow)
+        self.assertIn("id: verify-cuda-worker", self.workflow)
+        self.assertIn("if: steps.stage-cuda-worker.outcome != 'success'", self.workflow)
+        self.assertIn("retention-days: 7", self.workflow)
 
     def test_nvidia_cross_toolchain_is_pinned_and_arm64_outputs_are_verified(self):
         for value in (
@@ -47,7 +53,7 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
             "- name: Install and verify native ARM64 CUDA runtime"
         )
         runtime_end = self.workflow.index(
-            "- name: Prepare native Windows backend and web resources", runtime_start
+            "- name: Prepare native Windows backend resources; preserve generated Dev13/R99 web tree", runtime_start
         )
         runtime_step = self.workflow[runtime_start:runtime_end]
         self.assertIn("cudart_13.5", runtime_step)
@@ -62,9 +68,9 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         for value in (
             "PrebuiltCudaWorker",
             "PrebuiltCudaWorkerManifest",
-            "rdt-windows-arm64-cuda-worker-v1",
-            "0xAA64",
-            "whisper_cpp_commit",
+            "windows_arm64_cuda_worker_artifact.py",
+            "verify-package",
+            "CudaArchitectures",
             "SHA256",
             "RDT-CUDA-WORKER-PROVENANCE.json",
             "rdt_whisper_worker_cuda.exe",
@@ -72,6 +78,10 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
             self.assertIn(value, self.bundle)
         self.assertIn("if ($EnableCuda -and -not $hasPrebuiltCudaWorker", self.bundle)
         self.assertIn("Build-WorkerVariant -Variant 'cuda'", self.bundle)
+        self.assertIn("0xAA64", self.artifact_helper)
+        self.assertIn("verify-package", self.bundle)
+        self.assertIn("--expected-repository $env:GITHUB_REPOSITORY", self.bundle)
+        self.assertIn("--expected-ref $env:GITHUB_REF", self.bundle)
 
     def test_runtime_stager_searches_nested_bins_and_rejects_wrong_pe_architecture(self):
         self.assertIn("def read_pe_machine", self.stager)
@@ -149,3 +159,62 @@ class WindowsArm64CudaArtifactHandoffContractTests(unittest.TestCase):
         self.assertIn("--target rdt_whisper_worker", builder)
         self.assertIn("Hostx64", builder)
         self.assertIn("arm64", builder)
+
+
+class WindowsArm64CudaCrossRunReuseContractTests(unittest.TestCase):
+    def test_cross_run_worker_reuse_is_validated_before_build_skip(self):
+        workflow = Path(".github/workflows/windows-arm64-installer.yml").read_text(encoding="utf-8")
+        build = workflow.split("  build-cuda-arm64-worker:", 1)[1].split("  signing-preflight:", 1)[0]
+        for marker in (
+            "actions: read",
+            "prepare-windows-arm64-cuda-worker-inputs.ps1",
+            "RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}",
+            "windows_arm64_cuda_worker_artifact.py select",
+            "actions/download-artifact@v7.0.0",
+            "artifact-ids: ${{ steps.find-cuda-worker.outputs.artifact_id }}",
+            "id: verify-cuda-worker",
+            "$helper verify",
+            "--expected-attempt",
+            "--expected-repository",
+            "windows_arm64_cuda_worker_artifact.py record-reuse",
+            "--source-attempt",
+            "--repository $env:GITHUB_REPOSITORY",
+            "if: steps.stage-cuda-worker.outcome != 'success'",
+            "build-windows-arm64-cuda-worker.ps1",
+            "retention-days: 7",
+        ):
+            self.assertIn(marker, build)
+        self.assertIn("--expected-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}'", build)
+        self.assertIn("--source-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}'", build)
+        self.assertIn("--source-artifact-name '${{ steps.find-cuda-worker.outputs.artifact_name }}'", build)
+        attempt_qualified_name = "rdt-windows-arm64-cuda-worker-${{ github.run_id }}-${{ github.run_attempt }}"
+        self.assertEqual(workflow.count(attempt_qualified_name), 2)
+        self.assertIn("--source-attempt", build)
+        self.assertLess(build.index("$helper verify"),
+                        build.index("if: steps.stage-cuda-worker.outcome != 'success'"))
+        self.assertLess(build.index("actions/download-artifact@v7.0.0"),
+                        build.index("$helper verify"))
+
+    def test_reusable_workflow_caller_grants_only_required_artifact_read_scope(self):
+        workflow = Path(".github/workflows/windows-linux-native-qualification.yml").read_text(encoding="utf-8")
+        block = workflow.split("  windows-arm64:", 1)[1].split("  required-targets:", 1)[0]
+        self.assertIn("actions: read", block)
+        self.assertIn("contents: read", block)
+
+    def test_component_manifest_binds_runner_toolchain_cuda_sources_and_binary(self):
+        helper = Path("rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py").read_text(encoding="utf-8")
+        for marker in (
+            "image_version",
+            "visual_studio_version",
+            "cl_version",
+            "cmake_version",
+            "ninja_version",
+            "cuda_installer_md5",
+            "cuda_architectures",
+            "source_files",
+            "input_fingerprint_sha256",
+            "0xAA64",
+            "reuse_history",
+        ):
+            self.assertIn(marker, helper)
+        self.assertNotIn("runner.release", helper)

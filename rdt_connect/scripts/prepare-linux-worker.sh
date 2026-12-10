@@ -38,6 +38,7 @@ normalize_mode() {
 }
 CUDA_MODE="$(normalize_mode "$CUDA_MODE")"
 VULKAN_MODE="$(normalize_mode "$VULKAN_MODE")"
+CPU_VARIANT_MODE="$(normalize_mode "${RDT_BUILD_CPU_VARIANT:-ON}")"
 
 CUDA_REQUIRED="$(normalize_mode "${RDT_REQUIRE_CUDA:-0}")"
 VULKAN_REQUIRED="$(normalize_mode "${RDT_REQUIRE_VULKAN:-0}")"
@@ -51,6 +52,22 @@ if [[ "$VULKAN_REQUIRED" == ON && "$VULKAN_MODE" != ON ]]; then
   exit 5
 fi
 
+CUDA_ARCHITECTURES="${RDT_CUDA_ARCHITECTURES:-}"
+if [[ "$CUDA_MODE" == ON ]]; then
+  if [[ -z "$CUDA_ARCHITECTURES" ]]; then
+    echo "STOP: RDT_CUDA_ARCHITECTURES must be set to the approved numeric target list." >&2
+    exit 5
+  fi
+  IFS=';' read -r -a cuda_arch_list <<< "$CUDA_ARCHITECTURES"
+  declare -A seen_cuda_arch=()
+  for cuda_arch in "${cuda_arch_list[@]}"; do
+    if [[ ! "$cuda_arch" =~ ^[0-9]+[af]?(-real|-virtual)?$ || -n "${seen_cuda_arch[$cuda_arch]:-}" ]]; then
+      echo "STOP: RDT_CUDA_ARCHITECTURES must contain unique numeric targets separated by semicolons." >&2
+      exit 5
+    fi
+    seen_cuda_arch[$cuda_arch]=1
+  done
+fi
 if [[ "$CUDA_MODE" == ON ]] && ! command -v nvcc >/dev/null 2>&1; then
   echo "RDT_ENABLE_CUDA requested, but nvcc is missing. Install a compatible CUDA Toolkit." >&2
   exit 5
@@ -66,16 +83,20 @@ mkdir -p "$VARIANT_DIR"
 build_variant() {
   local variant="$1" cuda="$2" vulkan="$3" dotprod="$4" output="$5"
   local cmake_build="$BUILD_DIR/cmake-$variant"
-  configure_worker() {
-    cmake -S "$REPO_ROOT/backend/whisper_cpp/worker" \
-      -B "$cmake_build" \
-      -DWHISPER_CPP_SOURCE="$WHISPER_CPP_SOURCE" \
-      -DRDT_ENABLE_CUDA="$cuda" \
-      -DRDT_ENABLE_VULKAN="$vulkan" \
-      -DRDT_ENABLE_ARM_DOTPROD="$dotprod" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-  }
+  local -a cmake_args=(
+    -S "$REPO_ROOT/backend/whisper_cpp/worker"
+    -B "$cmake_build"
+    -DWHISPER_CPP_SOURCE="$WHISPER_CPP_SOURCE"
+    -DRDT_ENABLE_CUDA="$cuda"
+    -DRDT_ENABLE_VULKAN="$vulkan"
+    -DRDT_ENABLE_ARM_DOTPROD="$dotprod"
+    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  )
+  if [[ "$cuda" == ON ]]; then
+    cmake_args+=("-DCMAKE_CUDA_ARCHITECTURES:STRING=$CUDA_ARCHITECTURES")
+  fi
+  configure_worker() { cmake "${cmake_args[@]}"; }
   configure_worker
   if [[ "$vulkan" == ON ]]; then
     echo "=== Repeat Vulkan CMake configure to verify patch idempotence ==="
@@ -91,8 +112,14 @@ build_variant() {
   printf 'Built and staged %s\n' "$VARIANT_DIR/$output"
 }
 
-# Always build the CPU fallback first.
-build_variant cpu OFF OFF OFF rdt_whisper_worker
+# The canonical portable CPU worker is built separately by the Linux
+# qualification workflow. Keep this variant enabled by default for existing
+# callers, but allow that workflow to avoid a duplicate CPU compile.
+if [[ "$CPU_VARIANT_MODE" == ON ]]; then
+  build_variant cpu OFF OFF OFF rdt_whisper_worker
+else
+  printf 'Skipping duplicate CPU variant; using the separately verified portable CPU worker.\n'
+fi
 if [[ "$CUDA_MODE" == ON ]]; then
   build_variant cuda ON OFF OFF rdt_whisper_worker_cuda
 fi

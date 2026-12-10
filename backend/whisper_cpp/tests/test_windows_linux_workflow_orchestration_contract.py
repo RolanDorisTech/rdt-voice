@@ -36,16 +36,30 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
             encoding="utf-8"
         )
 
-        def assert_contents_read(workflow_text):
+        def permission_entries(workflow_text):
             lines = workflow_text.splitlines()
-            permission_blocks = [
-                lines[index:index + 2]
-                for index, line in enumerate(lines[:-1])
-                if line == "permissions:"
-            ]
-            self.assertIn(["permissions:", "  contents: read"], permission_blocks)
+            entries = set()
+            for index, line in enumerate(lines):
+                match = re.fullmatch(r"( *)permissions:", line)
+                if not match:
+                    continue
+                indent = len(match.group(1))
+                for following in lines[index + 1:]:
+                    if following.strip() and len(following) - len(following.lstrip(" ")) <= indent:
+                        break
+                    entry = following.strip()
+                    if re.fullmatch(r"(?:actions|contents): read", entry):
+                        entries.add(entry)
+            return entries
 
-        assert_contents_read(parent)
+        def assert_permissions(workflow_text, expected):
+            entries = permission_entries(workflow_text)
+            self.assertTrue(
+                set(expected).issubset(entries),
+                f"missing permission scopes {expected!r}: {sorted(entries)!r}",
+            )
+
+        assert_permissions(parent, ("contents: read",))
         self.assertNotIn("  actions: read\n", parent.split("jobs:", 1)[0])
 
         required_job = parent.split("  required-targets:\n", 1)[1]
@@ -61,7 +75,7 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
             "windows-arm64-installer.yml",
         ):
             child = (WORKFLOWS / name).read_text(encoding="utf-8")
-            assert_contents_read(child)
+            assert_permissions(child, ("actions: read", "contents: read"))
 
     def test_final_gate_requires_all_three_workflow_results(self):
         text = (WORKFLOWS / "windows-linux-native-qualification.yml").read_text(
@@ -108,6 +122,19 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
         self.assertIn("-ArmDotprod 'ON'", bundle_script)
         self.assertIn("Name = 'rdt_whisper_worker_dotprod.exe'", bundle_script)
         self.assertIn("Required ARM64 dot-product worker is missing.", bundle_script)
+
+    def test_release_workflows_name_the_dev13_r99_embedded_source(self):
+        workflows = (
+            ROOT / ".github/workflows/linux-native-qualification.yml",
+            ROOT / ".github/workflows/windows-x64-installer.yml",
+            ROOT / ".github/workflows/windows-arm64-installer.yml",
+        )
+        for path in workflows:
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("generate-embedded-rdt-voice.py", text, path.name)
+            self.assertIn("Dev13/R99", text, path.name)
+            self.assertNotRegex(text, r"(?i)R82")
+
 
 
 if __name__ == "__main__":

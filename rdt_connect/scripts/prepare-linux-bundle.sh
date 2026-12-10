@@ -145,7 +145,7 @@ install -m 0644 "${FIXTURE_SOURCE}" "${STAGE_ROOT}/rdt_benchmark_fixture.wav"
 
 FFMPEG_PREFIX="${STAGE_ROOT}/ffmpeg"
 FFMPEG_NOTICE_ROOT="${LINUX_NOTICES_ROOT}/ffmpeg"
-"${REPO_ROOT}/rdt_connect/scripts/build-linux-ffmpeg.sh" \
+"${REPO_ROOT}/backend/linux/scripts/build-linux-ffmpeg.sh" \
   --prefix "${FFMPEG_PREFIX}" \
   --notices "${FFMPEG_NOTICE_ROOT}"
 

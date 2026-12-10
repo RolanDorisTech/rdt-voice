@@ -1,0 +1,1185 @@
+#!/usr/bin/env python3
+"""Create, select, verify, and stage seven-day reusable native backend bundles.
+
+The final application installer is always rebuilt from the current commit. Only
+platform-native backend resources are reused, and only when the exact tracked
+build inputs and runner/toolchain contract match.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import platform
+import shutil
+import stat
+import tarfile
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from typing import Any
+
+SCHEMA = "rdt-connect-native-backend-bundle"
+SCHEMA_VERSION = 1
+DEFAULT_WORKFLOW_PATH = ".github/workflows/windows-linux-native-qualification.yml"
+TARGETS = {
+    ("linux", "x64"): "rdt-connect-backend-bundle-linux-x64",
+    ("linux", "ARM64"): "rdt-connect-backend-bundle-linux-ARM64",
+    ("windows", "x64"): "rdt-connect-backend-bundle-windows-x64",
+    ("windows", "ARM64"): "rdt-connect-backend-bundle-windows-ARM64",
+}
+BUNDLE_PATHS = {
+    "linux": [
+        "rdt_connect/src-tauri/resources/linux-third-party-notices",
+        "rdt_connect/src-tauri/resources/rdt_voice_backend",
+    ],
+    "windows": [
+        "rdt_connect/src-tauri/resources/rdt_voice_backend",
+        "rdt_connect/src-tauri/resources/windows-third-party-notices",
+        "rdt_connect/src-tauri/resources/windows_installation_guide",
+    ],
+}
+SOURCE_PATHS = {
+    "linux": [
+        ".github/workflows/actions.lock",
+        "LICENSE",
+        "LICENSE_HISTORY.md",
+        "backend/linux/server.py",
+        "backend/linux/media_tools.py",
+        "backend/linux/requirements-linux.txt",
+        "backend/linux/runtime-package-roots.txt",
+        "backend/linux/scripts/build-linux-ffmpeg.sh",
+        "backend/linux/scripts/collect_third_party_notices.py",
+        "backend/whisper_cpp/__init__.py",
+        "backend/whisper_cpp/engine-pins.json",
+        "backend/whisper_cpp/engine.py",
+        "backend/whisper_cpp/hardware",
+        "backend/whisper_cpp/lifetime_statistics.py",
+        "backend/whisper_cpp/model_registry.py",
+        "backend/whisper_cpp/qualification_support.py",
+        "backend/whisper_cpp/scripts/build-linux-worker.sh",
+        "backend/whisper_cpp/scripts/verify_engine_checkout.py",
+        "backend/whisper_cpp/stage_cuda_runtime.py",
+        "backend/whisper_cpp/worker",
+        "licenses/third-party",
+        "rdt_connect/scripts/native_backend_bundle_artifact.py",
+        "rdt_connect/scripts/native_backend_bundle_environment.py",
+        "rdt_connect/scripts/prepare-linux-bundle.sh",
+        "rdt_connect/scripts/prepare-linux-worker.sh",
+    ],
+    "windows": [
+        "LICENSE",
+        "LICENSE_HISTORY.md",
+        ".github/config/windows-ffmpeg-pins.json",
+        ".github/scripts/download-pinned-ffmpeg.ps1",
+        ".github/scripts/fetch-pinned-whisper-source.ps1",
+        ".github/workflows/actions.lock",
+        "backend/whisper_cpp/__init__.py",
+        "backend/whisper_cpp/engine-pins.json",
+        "backend/whisper_cpp/engine.py",
+        "backend/whisper_cpp/hardware",
+        "backend/whisper_cpp/lifetime_statistics.py",
+        "backend/whisper_cpp/model_registry.py",
+        "backend/whisper_cpp/qualification_support.py",
+        "backend/whisper_cpp/scripts/verify_engine_checkout.py",
+        "backend/whisper_cpp/stage_cuda_runtime.py",
+        "backend/whisper_cpp/worker",
+        "backend/windows/engine.py",
+        "backend/windows/media_tools.py",
+        "backend/windows/model_registry.py",
+        "backend/windows/requirements-windows.txt",
+        "backend/windows/runtime-package-roots.txt",
+        "backend/windows/scripts/collect_third_party_notices.py",
+        "backend/windows/scripts/validate_windows_requirements_lock.py",
+        "backend/windows/server.py",
+        "licenses/third-party",
+        "rdt_connect/scripts/copy-msvc-runtime.ps1",
+        "rdt_connect/scripts/native_backend_bundle_artifact.py",
+        "rdt_connect/scripts/native_backend_bundle_environment.py",
+        "rdt_connect/scripts/patch_windows_desktop_backend.py",
+        "rdt_connect/scripts/prepare-windows-bundle.ps1",
+        "rdt_connect/windows-package/guide",
+    ],
+}
+TARGET_WORKFLOW_PATHS = {
+    ("linux", "x64"): ".github/workflows/linux-native-qualification.yml",
+    ("linux", "ARM64"): ".github/workflows/linux-native-qualification.yml",
+    ("windows", "x64"): ".github/workflows/windows-x64-installer.yml",
+    ("windows", "ARM64"): ".github/workflows/windows-arm64-installer.yml",
+}
+TARGET_EXTRA_SOURCE_PATHS = {
+    ("linux", "x64"): [],
+    ("linux", "ARM64"): [],
+    ("windows", "x64"): [
+        "backend/windows/requirements-windows-x64.txt",
+    ],
+    ("windows", "ARM64"): [
+        ".github/scripts/build-windows-arm64-cuda-worker.ps1",
+        ".github/scripts/prepare-windows-arm64-cuda-worker-inputs.ps1",
+        "backend/windows/requirements-windows-arm64.txt",
+        "rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py",
+    ],
+}
+
+
+def source_paths_for_target(platform_name: str, architecture: str) -> list[str]:
+    target = (platform_name, architecture)
+    if target not in TARGETS:
+        raise BundleArtifactError(f"unsupported native bundle target: {platform_name}/{architecture}")
+    return sorted(set(SOURCE_PATHS[platform_name]) | {TARGET_WORKFLOW_PATHS[target]} | set(TARGET_EXTRA_SOURCE_PATHS[target]))
+
+
+
+class BundleArtifactError(ValueError):
+    """Raised when a cached backend bundle cannot be trusted or reused."""
+
+
+def _current_workflow_path() -> str:
+    """Resolve the workflow file that owns this run, including reusable calls."""
+    workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
+    if workflow_ref:
+        workflow_file = workflow_ref.split("@", 1)[0]
+        marker = ".github/workflows/"
+        marker_index = workflow_file.find(marker)
+        if marker_index >= 0:
+            relative = workflow_file[marker_index:]
+            candidate = pathlib.PurePosixPath(relative)
+            if (
+                not candidate.is_absolute()
+                and ".." not in candidate.parts
+                and candidate.suffix in (".yml", ".yaml")
+                and candidate.as_posix() == relative
+            ):
+                return relative
+        raise BundleArtifactError("GITHUB_WORKFLOW_REF does not identify a safe workflow file")
+    return DEFAULT_WORKFLOW_PATH
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _sha256_file(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_json(path: pathlib.Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise BundleArtifactError(f"could not read JSON file {path}: {exc}") from exc
+
+
+def _write_json(path: pathlib.Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _safe_relative(value: str, label: str) -> pathlib.PurePosixPath:
+    relative = pathlib.PurePosixPath(value)
+    if not value or relative.is_absolute() or ".." in relative.parts or "\\" in value:
+        raise BundleArtifactError(f"unsafe {label} path: {value!r}")
+    if relative.as_posix() != value:
+        raise BundleArtifactError(f"non-canonical {label} path: {value!r}")
+    return relative
+
+
+def _git(root: pathlib.Path, *args: str) -> bytes:
+    import subprocess
+    completed = subprocess.run(
+        ["git", *args], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
+    )
+    if completed.returncode:
+        raise BundleArtifactError(
+            "git command failed: " + completed.stderr.decode("utf-8", errors="replace").strip()
+        )
+    return completed.stdout
+
+
+def _source_inventory(root: pathlib.Path, source_paths: list[str]) -> list[list[object]]:
+    if not source_paths:
+        raise BundleArtifactError("no backend bundle source paths were supplied")
+    for item in source_paths:
+        _safe_relative(item, "source")
+    raw = _git(root, "ls-files", "-s", "-z", "--", *source_paths)
+    entries: list[list[object]] = []
+    for record in raw.split(bytes([0])):
+        if not record:
+            continue
+        metadata, raw_path = record.split(bytes([9]), 1)
+        fields = metadata.decode("ascii").split()
+        if len(fields) != 3 or fields[2] != "0":
+            raise BundleArtifactError("unmerged or malformed Git index entry in backend bundle sources")
+        mode, _object_id, _stage = fields
+        relative = _safe_relative(os.fsdecode(raw_path), "tracked source")
+        path = root.joinpath(*relative.parts)
+        if mode == "160000":
+            payload = _object_id.encode("ascii")
+            kind = "gitlink"
+        elif mode == "120000":
+            if path.is_symlink():
+                payload = os.fsencode(os.readlink(path))
+            elif path.is_file():
+                payload = path.read_bytes()
+            else:
+                raise BundleArtifactError(f"tracked symlink is missing: {relative.as_posix()}")
+            kind = "symlink"
+        elif mode in ("100644", "100755"):
+            if path.is_symlink() or not path.is_file():
+                raise BundleArtifactError(f"tracked source file is missing or unsafe: {relative.as_posix()}")
+            payload = path.read_bytes()
+            kind = "file"
+        else:
+            raise BundleArtifactError(f"unsupported Git mode {mode} for {relative.as_posix()}")
+        entries.append([relative.as_posix(), mode, kind, _sha256_bytes(payload), len(payload)])
+    entries.sort(key=lambda row: str(row[0]))
+    if not entries:
+        raise BundleArtifactError("source inventory is empty; check --source-path values")
+    tracked_paths = [str(row[0]) for row in entries]
+    missing = [
+        source for source in source_paths
+        if not any(path == source or path.startswith(source.rstrip("/") + "/") for path in tracked_paths)
+    ]
+    if missing:
+        raise BundleArtifactError("source inventory is missing required source path(s): " + ", ".join(missing))
+    return entries
+
+
+def _validate_source_inventory(value: Any) -> list[list[object]]:
+    if not isinstance(value, list) or not value:
+        raise BundleArtifactError("backend bundle source inventory is missing")
+    modes = {"100644": "file", "100755": "file", "120000": "symlink", "160000": "gitlink"}
+    output: list[list[object]] = []
+    seen: set[str] = set()
+    for row in value:
+        if not isinstance(row, list) or len(row) != 5:
+            raise BundleArtifactError("backend bundle source inventory row is malformed")
+        path, mode, kind, digest, size = row
+        if not isinstance(path, str) or _safe_relative(path, "inventory").as_posix() != path:
+            raise BundleArtifactError("backend bundle source inventory path is invalid")
+        if path in seen or not isinstance(mode, str) or modes.get(mode) != kind:
+            raise BundleArtifactError("backend bundle source inventory mode/path is invalid")
+        if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            raise BundleArtifactError("backend bundle source inventory SHA-256 is invalid")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise BundleArtifactError("backend bundle source inventory size is invalid")
+        seen.add(path)
+        output.append([path, mode, kind, digest, size])
+    if output != sorted(output, key=lambda row: str(row[0])):
+        raise BundleArtifactError("backend bundle source inventory is not sorted")
+    return output
+
+
+def _runner_identity() -> dict[str, str]:
+    return {
+        "runner_os": os.environ.get("RUNNER_OS", platform.system()),
+        "runner_arch": os.environ.get("RUNNER_ARCH", platform.machine()),
+        "image_os": os.environ.get("ImageOS", ""),
+        "image_version": os.environ.get("ImageVersion", ""),
+        "system": platform.system(),
+        "release": platform.release(),
+        "machine": platform.machine(),
+        "libc": "|".join(platform.libc_ver()),
+    }
+
+
+def _validate_environment(value: Any, platform_name: str, architecture: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise BundleArtifactError("backend build environment contract must be a JSON object")
+    toolchain = value.get("toolchain")
+    configuration = value.get("configuration")
+    if not isinstance(toolchain, dict) or not isinstance(configuration, dict):
+        raise BundleArtifactError("backend toolchain and build configuration are required")
+    for key, item in toolchain.items():
+        if not isinstance(key, str) or not key or not isinstance(item, (str, int, bool)):
+            raise BundleArtifactError("backend toolchain contract contains an invalid field")
+    for key, item in configuration.items():
+        if not isinstance(key, str) or not key or not isinstance(item, (str, int, bool, list, dict)):
+            raise BundleArtifactError("backend configuration contract contains an invalid field")
+    runner = _runner_identity()
+    if not runner["image_os"] or not runner["image_version"]:
+        raise BundleArtifactError("hosted runner ImageOS and ImageVersion are required")
+    expected_os = "Windows" if platform_name == "windows" else "Linux"
+    expected_arch = "X64" if architecture.casefold() == "x64" else "ARM64"
+    if runner["runner_os"].casefold() != expected_os.casefold():
+        raise BundleArtifactError(f"expected {expected_os} runner; got {runner['runner_os']}")
+    if runner["runner_arch"].casefold() != expected_arch.casefold():
+        raise BundleArtifactError(f"expected {expected_arch} runner; got {runner['runner_arch']}")
+    return {
+        "platform": platform_name,
+        "architecture": architecture,
+        "runner": runner,
+        "toolchain": toolchain,
+        "configuration": configuration,
+    }
+
+
+def prepare_inputs(
+    repo_root: pathlib.Path, platform_name: str, architecture: str,
+    environment: Any, source_paths: list[str] | None = None,
+) -> dict[str, Any]:
+    if (platform_name, architecture) not in TARGETS:
+        raise BundleArtifactError(f"unsupported native bundle target: {platform_name}/{architecture}")
+    expected_paths = source_paths_for_target(platform_name, architecture)
+    selected_paths = expected_paths if source_paths is None else sorted(set(source_paths))
+    if selected_paths != expected_paths:
+        raise BundleArtifactError(
+            f"backend bundle source path contract for {platform_name} is incomplete or unexpected"
+        )
+    root = repo_root.resolve(strict=True)
+    normalized_environment = _validate_environment(environment, platform_name, architecture)
+    inventory = _source_inventory(root, selected_paths)
+    inputs = {
+        "platform": platform_name,
+        "architecture": architecture,
+        "environment": normalized_environment,
+        "source_paths": selected_paths,
+        "source_inventory": inventory,
+    }
+    fingerprint = _sha256_bytes(_canonical_json(inputs))
+    return {
+        "schema": SCHEMA + "-inputs",
+        "schema_version": SCHEMA_VERSION,
+        "artifact_name": TARGETS[(platform_name, architecture)],
+        "input_fingerprint_sha256": fingerprint,
+        "inputs": inputs,
+    }
+
+
+def _validate_inputs(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or value.get("schema") != SCHEMA + "-inputs" or value.get("schema_version") != SCHEMA_VERSION:
+        raise BundleArtifactError("unsupported native backend bundle input schema")
+    inputs = value.get("inputs")
+    fingerprint = value.get("input_fingerprint_sha256")
+    if not isinstance(inputs, dict) or not isinstance(fingerprint, str):
+        raise BundleArtifactError("native backend bundle input document is malformed")
+    if (inputs.get("platform"), inputs.get("architecture")) not in TARGETS:
+        raise BundleArtifactError("native backend bundle input target is invalid")
+    target = (inputs["platform"], inputs["architecture"])
+    if value.get("artifact_name") != TARGETS[target]:
+        raise BundleArtifactError("native backend bundle input artifact name does not match the target")
+    if inputs.get("source_paths") != source_paths_for_target(*target):
+        raise BundleArtifactError("native backend bundle source path contract is incomplete or unexpected")
+    inventory = _validate_source_inventory(inputs.get("source_inventory"))
+    tracked_paths = [str(row[0]) for row in inventory]
+    missing = [
+        source for source in inputs["source_paths"]
+        if not any(path == source or path.startswith(source.rstrip("/") + "/") for path in tracked_paths)
+    ]
+    if missing:
+        raise BundleArtifactError("backend bundle source inventory omits required source path(s): " + ", ".join(missing))
+    if _sha256_bytes(_canonical_json(inputs)) != fingerprint:
+        raise BundleArtifactError("native backend bundle input fingerprint is inconsistent")
+    return value
+
+
+def _bundle_inventory(
+    repo_root: pathlib.Path, bundle_paths: list[str], platform_name: str,
+) -> list[dict[str, Any]]:
+    root = repo_root.resolve(strict=True)
+    normalized_paths = _validate_bundle_paths(platform_name, bundle_paths)
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for bundle_value in normalized_paths:
+        relative_root = _safe_relative(bundle_value, "bundle root")
+        bundle_root = root.joinpath(*relative_root.parts)
+        if bundle_root.is_symlink() or not bundle_root.is_dir():
+            raise BundleArtifactError(f"bundle root is missing or unsafe: {bundle_value}")
+        records.append({
+            "path": relative_root.as_posix(),
+            "kind": "directory",
+            "mode": _inventory_mode(bundle_root, platform_name),
+        })
+        seen.add(relative_root.as_posix())
+        for path in sorted(bundle_root.rglob("*")):
+            relative = path.relative_to(root).as_posix()
+            _safe_relative(relative, "bundle content")
+            if relative in seen:
+                raise BundleArtifactError(f"duplicate bundle inventory path: {relative}")
+            seen.add(relative)
+            mode = _inventory_mode(path, platform_name)
+            if path.is_symlink():
+                if platform_name == "windows":
+                    raise BundleArtifactError(f"Windows backend bundle must not contain symlinks: {relative}")
+                target = os.readlink(path)
+                if not target or pathlib.PurePosixPath(target).is_absolute() or "\\" in target:
+                    raise BundleArtifactError(f"bundle symlink target is not relocatable: {relative} -> {target}")
+                try:
+                    resolved = path.resolve(strict=True)
+                    resolved.relative_to(bundle_root.resolve(strict=True))
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise BundleArtifactError(f"bundle symlink escapes its bundle root: {relative}") from exc
+                if not resolved.is_file():
+                    raise BundleArtifactError(f"bundle symlink must resolve to a regular file: {relative}")
+                records.append({"path": relative, "kind": "symlink", "mode": mode, "target": target})
+            elif path.is_dir():
+                records.append({"path": relative, "kind": "directory", "mode": mode})
+            elif path.is_file():
+                records.append({"path": relative, "kind": "file", "mode": mode, "size_bytes": path.stat().st_size, "sha256": _sha256_file(path)})
+            else:
+                raise BundleArtifactError(f"unsupported special file in bundle: {relative}")
+    records.sort(key=lambda item: item["path"])
+    return records
+
+
+def _inventory_mode(path: pathlib.Path, platform_name: str) -> int:
+    # Windows ACLs do not map to POSIX mode bits. Keep the archive contract
+    # portable there and retain exact executable bits on Linux.
+    if platform_name == "windows":
+        return 0
+    return stat.S_IMODE(path.lstat().st_mode)
+
+
+def _validate_bundle_paths(platform_name: str, value: Any) -> list[str]:
+    if platform_name not in BUNDLE_PATHS or not isinstance(value, list):
+        raise BundleArtifactError("backend bundle root list is invalid")
+    normalized: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise BundleArtifactError("backend bundle root must be a string")
+        normalized.append(_safe_relative(item, "bundle root").as_posix())
+    if normalized != sorted(BUNDLE_PATHS[platform_name]) or len(set(normalized)) != len(normalized):
+        raise BundleArtifactError(f"backend bundle paths do not match the fixed {platform_name} resource allowlist")
+    return normalized
+
+
+def _validate_bundle_inventory(value: Any, bundle_paths: list[str], platform_name: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or not value:
+        raise BundleArtifactError("bundle file inventory is missing")
+    allowed_roots = _validate_bundle_paths(platform_name, bundle_paths)
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise BundleArtifactError("bundle inventory entry is malformed")
+        path = item.get("path")
+        if not isinstance(path, str):
+            raise BundleArtifactError("bundle inventory path is malformed")
+        _safe_relative(path, "bundle inventory")
+        if path in seen:
+            raise BundleArtifactError("bundle inventory contains duplicate paths")
+        seen.add(path)
+        if not any(path == root or path.startswith(root + "/") for root in allowed_roots):
+            raise BundleArtifactError(f"bundle inventory path is outside the fixed resource allowlist: {path}")
+        kind = item.get("kind")
+        mode = item.get("mode")
+        if kind not in ("directory", "file", "symlink") or isinstance(mode, bool) or not isinstance(mode, int) or mode < 0 or mode > 0o777:
+            raise BundleArtifactError("bundle inventory kind/mode is invalid")
+        if platform_name == "windows" and mode != 0:
+            raise BundleArtifactError("Windows bundle inventory must not claim POSIX permissions")
+        if kind == "file":
+            size = item.get("size_bytes")
+            digest = item.get("sha256")
+            if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+                raise BundleArtifactError("bundle file size is invalid")
+            if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+                raise BundleArtifactError("bundle file SHA-256 is invalid")
+        elif kind == "symlink":
+            target = item.get("target")
+            if not isinstance(target, str) or not target or pathlib.PurePosixPath(target).is_absolute() or "\\" in target:
+                raise BundleArtifactError("bundle symlink target is invalid")
+        result.append(dict(item))
+    if result != sorted(result, key=lambda item: item["path"]):
+        raise BundleArtifactError("bundle inventory is not sorted")
+    for bundle_root in allowed_roots:
+        root_record = next((entry for entry in result if entry["path"] == bundle_root), None)
+        if not root_record or root_record.get("kind") != "directory":
+            raise BundleArtifactError(f"bundle inventory omits required resource root: {bundle_root}")
+    symlink_paths = {entry["path"] for entry in result if entry["kind"] == "symlink"}
+    for entry in result:
+        parts = pathlib.PurePosixPath(entry["path"]).parts
+        for index in range(1, len(parts)):
+            parent = pathlib.PurePosixPath(*parts[:index]).as_posix()
+            if parent in symlink_paths:
+                raise BundleArtifactError(f"bundle inventory descends through a symlink: {entry['path']}")
+    return result
+
+
+def _safe_symlink_target(name: str, linkname: str, bundle_paths: list[str]) -> str:
+    target = pathlib.PurePosixPath(linkname)
+    if not linkname or target.is_absolute() or "\\" in linkname:
+        raise BundleArtifactError(f"unsafe archive symlink target: {name}")
+    resolved_parts = list(pathlib.PurePosixPath(name).parent.parts)
+    for part in target.parts:
+        if part == "..":
+            if not resolved_parts:
+                raise BundleArtifactError(f"archive symlink escapes archive: {name}")
+            resolved_parts.pop()
+        elif part not in ("", "."):
+            resolved_parts.append(part)
+    resolved_name = pathlib.PurePosixPath(*resolved_parts).as_posix()
+    if not any(resolved_name == root or resolved_name.startswith(root + "/") for root in bundle_paths):
+        raise BundleArtifactError(f"archive symlink target escapes bundle roots: {name}")
+    containing_root = next((root for root in bundle_paths if name == root or name.startswith(root + "/")), None)
+    if containing_root is None or not (resolved_name == containing_root or resolved_name.startswith(containing_root + "/")):
+        raise BundleArtifactError(f"archive symlink crosses bundle roots: {name}")
+    return resolved_name
+
+
+def _archive_members_safe(
+    archive_path: pathlib.Path, platform_name: str, bundle_paths: list[str],
+) -> list[dict[str, Any]]:
+    allowed_roots = _validate_bundle_paths(platform_name, bundle_paths)
+    members: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if platform_name == "linux":
+        with tarfile.open(archive_path, "r:gz") as archive:
+            raw_members = archive.getmembers()
+            for member in raw_members:
+                name = member.name.rstrip("/")
+                _safe_relative(name, "tar member")
+                if name in seen:
+                    raise BundleArtifactError(f"duplicate tar member: {name}")
+                seen.add(name)
+                if not any(name == root or name.startswith(root + "/") for root in allowed_roots):
+                    raise BundleArtifactError(f"tar member is outside the fixed resource allowlist: {name}")
+                if member.isdir():
+                    kind = "directory"
+                elif member.isfile():
+                    kind = "file"
+                elif member.issym():
+                    kind = "symlink"
+                    _safe_symlink_target(name, member.linkname, allowed_roots)
+                else:
+                    raise BundleArtifactError(f"unsupported tar member type: {name}")
+                members.append({"name": name, "kind": kind, "mode": stat.S_IMODE(member.mode), "member": member})
+    else:
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            for member in archive.infolist():
+                name = member.filename.rstrip("/")
+                _safe_relative(name, "zip member")
+                if name in seen:
+                    raise BundleArtifactError(f"duplicate ZIP member: {name}")
+                seen.add(name)
+                if not any(name == root or name.startswith(root + "/") for root in allowed_roots):
+                    raise BundleArtifactError(f"ZIP member is outside the fixed resource allowlist: {name}")
+                mode = (member.external_attr >> 16) & 0xFFFF
+                if stat.S_ISLNK(mode) or (mode and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))):
+                    raise BundleArtifactError(f"unsupported ZIP member type: {name}")
+                kind = "directory" if member.is_dir() else "file"
+                members.append({"name": name, "kind": kind, "mode": 0, "member": member})
+    symlinks = {item["name"] for item in members if item["kind"] == "symlink"}
+    for item in members:
+        parts = pathlib.PurePosixPath(item["name"]).parts
+        for index in range(1, len(parts)):
+            parent = pathlib.PurePosixPath(*parts[:index]).as_posix()
+            if parent in symlinks:
+                raise BundleArtifactError(f"archive member descends through a symlink: {item['name']}")
+    for bundle_root in allowed_roots:
+        if bundle_root not in seen:
+            raise BundleArtifactError(f"archive omits required resource root: {bundle_root}")
+    return members
+
+
+def _archive_bundle(repo_root: pathlib.Path, bundle_paths: list[str], archive_path: pathlib.Path, platform_name: str) -> None:
+    normalized_paths = _validate_bundle_paths(platform_name, bundle_paths)
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    if archive_path.exists() or archive_path.is_symlink():
+        raise BundleArtifactError(f"refusing to overwrite existing backend bundle archive: {archive_path}")
+    if platform_name == "linux":
+        with tarfile.open(archive_path, "w:gz", compresslevel=6) as archive:
+            for relative in normalized_paths:
+                path = repo_root / pathlib.PurePosixPath(relative)
+                archive.add(path, arcname=relative, recursive=True)
+    else:
+        with zipfile.ZipFile(archive_path, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for relative in normalized_paths:
+                root = repo_root / pathlib.PurePosixPath(relative)
+                archive.write(root, relative + "/")
+                for path in sorted(root.rglob("*")):
+                    if path.is_symlink():
+                        raise BundleArtifactError("Windows backend bundle must not contain symlinks")
+                    arcname = path.relative_to(repo_root).as_posix()
+                    if path.is_dir():
+                        archive.write(path, arcname + "/")
+                    elif path.is_file():
+                        archive.write(path, arcname)
+                    else:
+                        raise BundleArtifactError(f"unsupported Windows bundle file: {arcname}")
+    _archive_members_safe(archive_path, platform_name, normalized_paths)
+
+
+def _extract_and_compare(
+    manifest: dict[str, Any], archive_path: pathlib.Path, extraction_root: pathlib.Path,
+) -> None:
+    platform_name = manifest["inputs"]["platform"]
+    bundle_paths = _validate_bundle_paths(platform_name, manifest.get("bundle_paths"))
+    members = _archive_members_safe(archive_path, platform_name, bundle_paths)
+    archive_names = {item["name"] for item in members}
+    expected_names = {item["path"] for item in manifest["bundle_inventory"]}
+    if archive_names != expected_names:
+        raise BundleArtifactError("archive member paths do not match the bundle inventory")
+    extraction_root.mkdir(parents=True, exist_ok=True)
+    symlink_members: list[dict[str, Any]] = []
+    directory_members: list[dict[str, Any]] = []
+    if platform_name == "linux":
+        archive_context = tarfile.open(archive_path, "r:gz")
+    else:
+        archive_context = zipfile.ZipFile(archive_path, "r")
+    with archive_context as archive:
+        for item in members:
+            destination = extraction_root.joinpath(*pathlib.PurePosixPath(item["name"]).parts)
+            if item["kind"] == "directory":
+                destination.mkdir(parents=True, exist_ok=True)
+                directory_members.append(item)
+            elif item["kind"] == "symlink":
+                symlink_members.append(item)
+            else:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if destination.exists() or destination.is_symlink():
+                    raise BundleArtifactError(f"archive attempts to overwrite an extracted path: {item['name']}")
+                if platform_name == "linux":
+                    stream = archive.extractfile(item["member"])
+                else:
+                    stream = archive.open(item["member"], "r")
+                if stream is None:
+                    raise BundleArtifactError(f"could not read archive file member: {item['name']}")
+                with stream, destination.open("xb") as output:
+                    shutil.copyfileobj(stream, output)
+                if platform_name == "linux":
+                    os.chmod(destination, item["mode"])
+        for item in symlink_members:
+            destination = extraction_root.joinpath(*pathlib.PurePosixPath(item["name"]).parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists() or destination.is_symlink():
+                raise BundleArtifactError(f"archive attempts to overwrite an extracted symlink path: {item['name']}")
+            os.symlink(item["member"].linkname, destination)
+        for item in directory_members:
+            if platform_name == "linux":
+                destination = extraction_root.joinpath(*pathlib.PurePosixPath(item["name"]).parts)
+                os.chmod(destination, item["mode"])
+    extracted_records = _bundle_inventory(extraction_root, bundle_paths, platform_name)
+    if extracted_records != manifest["bundle_inventory"]:
+        raise BundleArtifactError("extracted backend bundle inventory does not match its manifest")
+
+def _validate_run_identity(value: Any, label: str, expected_ref: str | None = None) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise BundleArtifactError(f"{label} identity is missing")
+    run_id = str(value.get("run_id", ""))
+    attempt = str(value.get("run_attempt", ""))
+    ref = value.get("ref")
+    commit_sha = value.get("commit_sha")
+    if not run_id.isdigit() or int(run_id) <= 0 or not attempt.isdigit() or int(attempt) <= 0:
+        raise BundleArtifactError(f"{label} run ID/attempt is invalid")
+    if not isinstance(ref, str) or not ref.startswith("refs/heads/") or (expected_ref and ref != expected_ref):
+        raise BundleArtifactError(f"{label} ref does not match the required branch")
+    if not isinstance(commit_sha, str) or len(commit_sha) != 40 or any(ch not in "0123456789abcdef" for ch in commit_sha):
+        raise BundleArtifactError(f"{label} commit SHA is invalid")
+    return {"run_id": run_id, "run_attempt": attempt, "ref": ref, "commit_sha": commit_sha}
+
+
+def _attempt_artifact_name(base_name: str, run_id: str, attempt: str) -> str:
+    if not isinstance(base_name, str) or not base_name.strip():
+        raise BundleArtifactError("backend bundle artifact base name is missing")
+    if not run_id.isdigit() or int(run_id) <= 0 or not attempt.isdigit() or int(attempt) <= 0:
+        raise BundleArtifactError("backend bundle artifact run/attempt is invalid")
+    return f"{base_name}-{run_id}-{attempt}"
+
+
+def create_manifest(
+    repo_root: pathlib.Path, input_doc: dict[str, Any], bundle_paths: list[str],
+    archive_path: pathlib.Path, job_name: str,
+) -> dict[str, Any]:
+    _validate_inputs(input_doc)
+    inputs = input_doc["inputs"]
+    platform_name = inputs["platform"]
+    normalized_bundle_paths = _validate_bundle_paths(platform_name, bundle_paths)
+    current_commit = _git(repo_root, "rev-parse", "HEAD").decode("ascii").strip()
+    ref = os.environ.get("GITHUB_REF", "")
+    current_identity = _validate_run_identity({
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "ref": ref,
+        "commit_sha": os.environ.get("GITHUB_SHA", current_commit),
+    }, "current build")
+    if os.environ.get("GITHUB_SHA") and os.environ["GITHUB_SHA"] != current_commit:
+        raise BundleArtifactError("GITHUB_SHA does not match the checked out commit")
+
+    current_inventory = _source_inventory(repo_root.resolve(strict=True), inputs["source_paths"])
+    if current_inventory != inputs["source_inventory"]:
+        previous = {row[0]: row[3] for row in inputs["source_inventory"]}
+        current = {row[0]: row[3] for row in current_inventory}
+        changed = sorted(path for path in set(previous) | set(current) if previous.get(path) != current.get(path))
+        preview = ", ".join(changed[:12])
+        raise BundleArtifactError(
+            "tracked backend build inputs changed while the bundle was compiling; "
+            f"refusing to cache a non-reproducible bundle. Changed paths: {preview}"
+        )
+
+    inventory = _bundle_inventory(repo_root, normalized_bundle_paths, platform_name)
+    _validate_bundle_inventory(inventory, normalized_bundle_paths, platform_name)
+    extension = ".tar.gz" if platform_name == "linux" else ".zip"
+    if not archive_path.name.endswith(extension):
+        raise BundleArtifactError(f"{platform_name} backend bundle archive must end with {extension}")
+    _archive_bundle(repo_root, normalized_bundle_paths, archive_path, platform_name)
+    archive_record = {
+        "filename": archive_path.name,
+        "size_bytes": archive_path.stat().st_size,
+        "sha256": _sha256_file(archive_path),
+    }
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    job_id = os.environ.get("GITHUB_JOB", "")
+    if not repository or not job_id or not job_name:
+        raise BundleArtifactError("GitHub repository/job identity is incomplete")
+    origin = {
+        "repository": repository,
+        "workflow_path": _current_workflow_path(),
+        "job_id": job_id,
+        "job_name": job_name,
+        "run_id": current_identity["run_id"],
+        "run_attempt": current_identity["run_attempt"],
+        "ref": current_identity["ref"],
+        "commit_sha": current_identity["commit_sha"],
+    }
+    return {
+        "schema": SCHEMA,
+        "schema_version": SCHEMA_VERSION,
+        "artifact_name": input_doc["artifact_name"],
+        "input_fingerprint_sha256": input_doc["input_fingerprint_sha256"],
+        "inputs": inputs,
+        "bundle_paths": normalized_bundle_paths,
+        "bundle_inventory": inventory,
+        "archive": archive_record,
+        "origin": origin,
+        "artifact_produced_in": {key: origin[key] for key in ("run_id", "run_attempt", "ref", "commit_sha")},
+        "reuse_history": [],
+    }
+
+
+def _validate_reuse_history(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        raise BundleArtifactError("candidate reuse lineage is malformed")
+    validated: list[dict[str, str]] = []
+    required = {
+        "source_run_id", "source_attempt", "source_artifact_id", "source_artifact_name",
+        "source_manifest_sha256", "source_archive_sha256", "consumed_by_run_id", "consumed_by_attempt",
+    }
+    for row in value:
+        if not isinstance(row, dict) or set(row) != required:
+            raise BundleArtifactError("candidate reuse lineage record is malformed")
+        if not all(isinstance(row.get(key), str) for key in required):
+            raise BundleArtifactError("candidate reuse lineage values must be strings")
+        if not row["source_run_id"].isdigit():
+            raise BundleArtifactError("candidate reuse lineage source run is invalid")
+        if not isinstance(row["source_attempt"], str) or not row["source_attempt"].isdigit():
+            raise BundleArtifactError("candidate reuse lineage source attempt is invalid")
+        if not isinstance(row["consumed_by_run_id"], str) or not row["consumed_by_run_id"].isdigit():
+            raise BundleArtifactError("candidate reuse lineage consuming run is invalid")
+        if not isinstance(row["consumed_by_attempt"], str) or not row["consumed_by_attempt"].isdigit():
+            raise BundleArtifactError("candidate reuse lineage consuming attempt is invalid")
+        if not isinstance(row["source_artifact_id"], str) or not row["source_artifact_id"].isdigit():
+            raise BundleArtifactError("candidate reuse lineage artifact ID is invalid")
+        if not row["source_artifact_name"]:
+            raise BundleArtifactError("candidate reuse lineage artifact name is invalid")
+        for key in ("source_manifest_sha256", "source_archive_sha256"):
+            digest = row[key]
+            if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+                raise BundleArtifactError(f"candidate reuse lineage {key} is invalid")
+        validated.append(dict(row))
+    return validated
+
+
+def verify_manifest(
+    repo_root: pathlib.Path, input_doc: dict[str, Any], manifest: Any,
+    archive_path: pathlib.Path, *, expected_run_id: str, expected_attempt: str,
+    expected_ref: str, expected_repository: str, expected_job_id: str,
+    expected_job_name: str, expected_commit_sha: str,
+) -> dict[str, Any]:
+    _validate_inputs(input_doc)
+    if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA or manifest.get("schema_version") != SCHEMA_VERSION:
+        raise BundleArtifactError("candidate backend bundle schema is invalid")
+    if manifest.get("artifact_name") != input_doc.get("artifact_name"):
+        raise BundleArtifactError("candidate artifact name does not match this platform target")
+    if manifest.get("input_fingerprint_sha256") != input_doc.get("input_fingerprint_sha256"):
+        raise BundleArtifactError("candidate backend bundle build-input fingerprint mismatch")
+    if manifest.get("inputs") != input_doc.get("inputs"):
+        raise BundleArtifactError("candidate backend bundle input inventory mismatch")
+    platform_name = input_doc["inputs"]["platform"]
+    bundle_paths = _validate_bundle_paths(platform_name, manifest.get("bundle_paths"))
+    _validate_bundle_inventory(manifest.get("bundle_inventory"), bundle_paths, platform_name)
+    current_source = _source_inventory(repo_root.resolve(strict=True), input_doc["inputs"]["source_paths"])
+    if current_source != input_doc["inputs"]["source_inventory"]:
+        raise BundleArtifactError("current tracked backend build inputs changed after the reuse fingerprint was captured")
+    produced = _validate_run_identity(manifest.get("artifact_produced_in"), "artifact producer", expected_ref)
+    if produced["run_id"] != expected_run_id or produced["run_attempt"] != expected_attempt:
+        raise BundleArtifactError("candidate manifest run/attempt does not match GitHub artifact metadata")
+    if produced["commit_sha"] != expected_commit_sha:
+        raise BundleArtifactError("candidate manifest producing commit does not match GitHub run metadata")
+    origin = manifest.get("origin")
+    if not isinstance(origin, dict):
+        raise BundleArtifactError("candidate backend bundle origin is missing")
+    if not isinstance(origin.get("repository"), str) or origin["repository"].casefold() != expected_repository.casefold():
+        raise BundleArtifactError("candidate backend bundle belongs to a different repository")
+    if origin.get("workflow_path") != _current_workflow_path():
+        raise BundleArtifactError("candidate backend bundle came from a different workflow")
+    if origin.get("job_id") != expected_job_id or origin.get("job_name") != expected_job_name:
+        raise BundleArtifactError("candidate backend bundle came from a different job")
+    _validate_run_identity(origin, "original bundle origin", expected_ref)
+    _validate_reuse_history(manifest.get("reuse_history"))
+    archive = manifest.get("archive")
+    if not isinstance(archive, dict) or archive.get("filename") != archive_path.name:
+        raise BundleArtifactError("candidate bundle archive metadata is missing or incorrect")
+    archive_size = archive.get("size_bytes")
+    if isinstance(archive_size, bool) or not isinstance(archive_size, int) or archive_size <= 0:
+        raise BundleArtifactError("candidate bundle archive size metadata is invalid")
+    if archive_size != archive_path.stat().st_size or archive.get("sha256") != _sha256_file(archive_path):
+        raise BundleArtifactError("candidate bundle archive hash/size mismatch")
+    _archive_members_safe(archive_path, platform_name, bundle_paths)
+    return manifest
+
+def stage_candidate(
+    repo_root: pathlib.Path, input_doc: dict[str, Any], manifest_path: pathlib.Path,
+    archive_path: pathlib.Path, *, expected_run_id: str, expected_attempt: str,
+    expected_ref: str, expected_repository: str, expected_job_id: str,
+    expected_job_name: str, expected_commit_sha: str, artifact_id: str,
+    upload_directory: pathlib.Path,
+) -> dict[str, Any]:
+    if not artifact_id.isdigit() or int(artifact_id) <= 0:
+        raise BundleArtifactError("selected backend bundle artifact ID is invalid")
+    manifest = verify_manifest(
+        repo_root, input_doc, _read_json(manifest_path), archive_path,
+        expected_run_id=expected_run_id, expected_attempt=expected_attempt,
+        expected_ref=expected_ref, expected_repository=expected_repository,
+        expected_job_id=expected_job_id, expected_job_name=expected_job_name,
+        expected_commit_sha=expected_commit_sha,
+    )
+    temporary_root = pathlib.Path(tempfile.mkdtemp(prefix="rdt-backend-bundle-stage-"))
+    staged_paths: list[pathlib.Path] = []
+    upload_created = False
+    try:
+        _extract_and_compare(manifest, archive_path, temporary_root)
+        for relative in manifest["bundle_paths"]:
+            destination = repo_root / pathlib.PurePosixPath(relative)
+            if destination.exists() or destination.is_symlink():
+                raise BundleArtifactError(f"refusing to overwrite existing resource path: {relative}")
+        for relative in manifest["bundle_paths"]:
+            source = temporary_root / pathlib.PurePosixPath(relative)
+            destination = repo_root / pathlib.PurePosixPath(relative)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, destination)
+            staged_paths.append(destination)
+        staged_inventory = _bundle_inventory(repo_root, manifest["bundle_paths"], input_doc["inputs"]["platform"])
+        if staged_inventory != manifest["bundle_inventory"]:
+            raise BundleArtifactError("staged backend bundle inventory differs from the verified archive")
+
+        source_manifest_sha = _sha256_file(manifest_path)
+        history = _validate_reuse_history(manifest.get("reuse_history"))
+        current_identity = _validate_run_identity({
+            "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+            "ref": os.environ.get("GITHUB_REF", ""),
+            "commit_sha": os.environ.get("GITHUB_SHA", ""),
+        }, "current consuming run", expected_ref)
+        current_repository = os.environ.get("GITHUB_REPOSITORY", "")
+        if current_repository.casefold() != expected_repository.casefold():
+            raise BundleArtifactError("current consuming run repository differs from the verified artifact repository")
+        history.append({
+            "source_run_id": expected_run_id,
+            "source_attempt": expected_attempt,
+            "source_artifact_id": artifact_id,
+            "source_artifact_name": _attempt_artifact_name(input_doc["artifact_name"], expected_run_id, expected_attempt),
+            "source_manifest_sha256": source_manifest_sha,
+            "source_archive_sha256": manifest["archive"]["sha256"],
+            "consumed_by_run_id": current_identity["run_id"],
+            "consumed_by_attempt": current_identity["run_attempt"],
+        })
+        manifest["reuse_history"] = history
+        manifest["artifact_produced_in"] = current_identity
+
+        upload_directory.mkdir(parents=True, exist_ok=False)
+        upload_created = True
+        output_archive = upload_directory / archive_path.name
+        shutil.copyfile(archive_path, output_archive)
+        manifest["archive"] = {
+            "filename": output_archive.name,
+            "size_bytes": output_archive.stat().st_size,
+            "sha256": _sha256_file(output_archive),
+        }
+        _write_json(upload_directory / "native-backend-bundle-manifest.json", manifest)
+        return manifest
+    except Exception:
+        for path in reversed(staged_paths):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        if upload_created:
+            shutil.rmtree(upload_directory, ignore_errors=True)
+        raise
+    finally:
+        shutil.rmtree(temporary_root, ignore_errors=True)
+
+def _api_json(api_url: str, token: str, path: str) -> Any:
+    request = urllib.request.Request(
+        api_url.rstrip("/") + path,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "RDT-Connect-native-backend-bundle-reuse",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _validate_repository_full_name(value: Any) -> str:
+    if not isinstance(value, str) or value.count("/") != 1:
+        raise BundleArtifactError("GitHub repository must be owner/repository")
+    owner, name = value.split("/", 1)
+    if not owner or not name or any(ch.isspace() for ch in value):
+        raise BundleArtifactError("GitHub repository must be owner/repository")
+    return value
+
+
+def find_candidate(
+    *, api_url: str, token: str, repository: str, branch: str, current_run_id: str,
+    artifact_name: str, job_name: str, job_step_name: str,
+    workflow_path: str | None = None,
+) -> dict[str, str] | None:
+    if not repository or not token or not branch or not current_run_id.isdigit() or int(current_run_id) <= 0:
+        raise BundleArtifactError("GitHub candidate selection context is incomplete")
+    if branch.startswith("refs/") or not branch.strip():
+        raise BundleArtifactError("backend bundle reuse is restricted to named branches")
+    query = urllib.parse.urlencode({"branch": branch, "per_page": 100})
+    expected_workflow_path = workflow_path or _current_workflow_path()
+    safe_workflow_path = _safe_relative(expected_workflow_path, "workflow")
+    if len(safe_workflow_path.parts) != 3 or safe_workflow_path.parts[:2] != (".github", "workflows"):
+        raise BundleArtifactError("backend bundle candidate lookup requires a canonical .github/workflows file")
+    # The REST workflow-runs endpoint accepts the workflow file name (or numeric
+    # workflow ID), not the repository-relative path. Filter the returned `path`
+    # value as well so a same-named workflow outside this exact path cannot match.
+    workflow_file = urllib.parse.quote(safe_workflow_path.name, safe="")
+    runs_doc = _api_json(api_url, token, f"/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}")
+    runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
+    if not isinstance(runs, list):
+        raise BundleArtifactError("GitHub returned a malformed workflow-run list")
+    runs = [row for row in runs if isinstance(row, dict)]
+    runs.sort(key=lambda row: (str(row.get("created_at", "")), int(row.get("id") or 0)), reverse=True)
+
+    for run in runs[:40]:
+        run_id = str(run.get("id", ""))
+        if run_id == current_run_id or not run_id.isdigit() or int(run_id) <= 0:
+            continue
+        # The overall workflow/job may have failed after the bundle was uploaded.
+        # Only the completed job and its explicit upload step must have succeeded.
+        if run.get("status") != "completed" or run.get("head_branch") != branch:
+            continue
+        if run.get("event") == "pull_request" or run.get("pull_requests"):
+            continue
+        run_path = run.get("path")
+        if not isinstance(run_path, str):
+            continue
+        if run_path.split("@", 1)[0] != safe_workflow_path.as_posix():
+            continue
+        run_attempt = str(run.get("run_attempt", ""))
+        head_sha = run.get("head_sha")
+        if not run_attempt.isdigit() or int(run_attempt) <= 0:
+            continue
+        if not isinstance(head_sha, str) or len(head_sha) != 40 or any(ch not in "0123456789abcdef" for ch in head_sha):
+            continue
+        head_repository = run.get("head_repository")
+        base_repository = run.get("repository")
+        if not isinstance(head_repository, dict) or not isinstance(base_repository, dict):
+            continue
+        if str(head_repository.get("full_name", "")).casefold() != repository.casefold():
+            continue
+        if str(base_repository.get("full_name", "")).casefold() != repository.casefold():
+            continue
+
+        jobs_doc = _api_json(api_url, token, f"/repos/{repository}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100")
+        jobs = jobs_doc.get("jobs", []) if isinstance(jobs_doc, dict) else []
+        if not isinstance(jobs, list):
+            continue
+        matching_jobs = [
+            job for job in jobs
+            if isinstance(job, dict)
+            and str(job.get("run_attempt")) == run_attempt
+            and (
+                job.get("name") == job_name
+                or (isinstance(job.get("name"), str) and job["name"].endswith(" / " + job_name))
+            )
+            and job.get("status") == "completed"
+        ]
+        eligible_job = None
+        for job in matching_jobs:
+            steps = job.get("steps", [])
+            if any(
+                isinstance(step, dict)
+                and step.get("name") == job_step_name
+                and step.get("conclusion") == "success"
+                for step in steps
+            ):
+                eligible_job = job
+                break
+        if eligible_job is None:
+            continue
+
+        artifact_doc = _api_json(api_url, token, f"/repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100")
+        artifacts = artifact_doc.get("artifacts", []) if isinstance(artifact_doc, dict) else []
+        for artifact in artifacts if isinstance(artifacts, list) else []:
+            if not isinstance(artifact, dict):
+                continue
+            expected_artifact_name = _attempt_artifact_name(artifact_name, run_id, run_attempt)
+            if artifact.get("name") != expected_artifact_name or artifact.get("expired") is not False:
+                continue
+            artifact_id = str(artifact.get("id", ""))
+            size = artifact.get("size_in_bytes")
+            if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+                continue
+            if not artifact_id.isdigit() or int(artifact_id) <= 0:
+                continue
+            source_run = artifact.get("workflow_run")
+            if not isinstance(source_run, dict):
+                continue
+            if str(source_run.get("id")) != run_id:
+                continue
+            if source_run.get("head_branch") != branch or source_run.get("head_sha") != head_sha:
+                continue
+            return {
+                "found": "true",
+                "run_id": run_id,
+                "run_attempt": run_attempt,
+                "commit_sha": head_sha,
+                "artifact_id": artifact_id,
+                "artifact_name": expected_artifact_name,
+            }
+    return None
+
+def _append_github_output(values: dict[str, str]) -> None:
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as stream:
+            for key, value in values.items():
+                stream.write(f"{key}={value}\n")
+
+
+def cmd_prepare(args: argparse.Namespace) -> int:
+    environment = _read_json(args.environment_json)
+    prepared = prepare_inputs(args.repo_root, args.platform, args.architecture, environment, args.source_path)
+    _write_json(args.output, prepared)
+    print(f"BACKEND_BUNDLE_INPUT_FINGERPRINT={prepared['input_fingerprint_sha256']}")
+    return 0
+
+
+def cmd_create(args: argparse.Namespace) -> int:
+    input_doc = _read_json(args.inputs)
+    manifest = create_manifest(args.repo_root, input_doc, args.bundle_path, args.archive, args.job_name)
+    _write_json(args.manifest, manifest)
+    print(f"BACKEND_BUNDLE_CREATED={args.archive}")
+    print(f"BACKEND_BUNDLE_SHA256={manifest['archive']['sha256']}")
+    return 0
+
+
+def cmd_select(args: argparse.Namespace) -> int:
+    values = {"found": "false", "run_id": "", "run_attempt": "", "commit_sha": "", "artifact_id": "", "artifact_name": ""}
+    try:
+        candidate = find_candidate(
+            api_url=args.api_url, token=args.token, repository=args.repository,
+            branch=args.branch, current_run_id=args.current_run_id,
+            artifact_name=args.artifact_name, job_name=args.job_name,
+            job_step_name=args.job_step_name, workflow_path=args.workflow_path,
+        )
+        if candidate:
+            values.update(candidate)
+            print(f"BACKEND_BUNDLE_CANDIDATE={values['run_id']}#{values['run_attempt']} artifact={values['artifact_id']}")
+        else:
+            print("BACKEND_BUNDLE_CACHE_MISS: no compatible prior artifact found")
+    except (BundleArtifactError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError) as exc:
+        print(f"BACKEND_BUNDLE_CACHE_UNAVAILABLE: {type(exc).__name__}: {exc}")
+    _append_github_output(values)
+    return 0
+
+
+def cmd_stage(args: argparse.Namespace) -> int:
+    input_doc = _read_json(args.inputs)
+    manifest = stage_candidate(
+        args.repo_root, input_doc, args.manifest, args.archive,
+        expected_run_id=args.expected_run_id, expected_attempt=args.expected_attempt,
+        expected_ref=args.expected_ref, expected_repository=args.expected_repository,
+        expected_job_id=args.expected_job_id, expected_job_name=args.expected_job_name,
+        expected_commit_sha=args.expected_commit_sha, artifact_id=args.artifact_id,
+        upload_directory=args.upload_directory,
+    )
+    print(
+        "BACKEND_BUNDLE_REUSE_ACCEPTED: source run " + args.expected_run_id
+        + " attempt " + args.expected_attempt + " artifact " + args.artifact_id
+    )
+    print(f"BACKEND_BUNDLE_FINGERPRINT={manifest['input_fingerprint_sha256']}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    prepare = commands.add_parser("prepare")
+    prepare.add_argument("--repo-root", type=pathlib.Path, required=True)
+    prepare.add_argument("--platform", choices=("windows", "linux"), required=True)
+    prepare.add_argument("--architecture", choices=("x64", "ARM64"), required=True)
+    prepare.add_argument("--environment-json", type=pathlib.Path, required=True)
+    prepare.add_argument("--source-path", action="append", default=None)
+    prepare.add_argument("--output", type=pathlib.Path, required=True)
+    prepare.set_defaults(func=cmd_prepare)
+    create = commands.add_parser("create")
+    create.add_argument("--repo-root", type=pathlib.Path, required=True)
+    create.add_argument("--inputs", type=pathlib.Path, required=True)
+    create.add_argument("--bundle-path", action="append", required=True)
+    create.add_argument("--archive", type=pathlib.Path, required=True)
+    create.add_argument("--manifest", type=pathlib.Path, required=True)
+    create.add_argument("--job-name", required=True)
+    create.set_defaults(func=cmd_create)
+    select = commands.add_parser("select")
+    select.add_argument("--api-url", default=os.environ.get("GITHUB_API_URL", "https://api.github.com"))
+    select.add_argument("--token", default=os.environ.get("GITHUB_TOKEN", ""))
+    select.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    select.add_argument("--branch", default=os.environ.get("GITHUB_REF_NAME", ""))
+    select.add_argument("--current-run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    select.add_argument("--workflow-path", default=None)
+    select.add_argument("--artifact-name", required=True)
+    select.add_argument("--job-name", required=True)
+    select.add_argument("--job-step-name", default="Upload reusable native backend bundle")
+    select.set_defaults(func=cmd_select)
+    stage = commands.add_parser("stage")
+    stage.add_argument("--repo-root", type=pathlib.Path, required=True)
+    stage.add_argument("--inputs", type=pathlib.Path, required=True)
+    stage.add_argument("--manifest", type=pathlib.Path, required=True)
+    stage.add_argument("--archive", type=pathlib.Path, required=True)
+    stage.add_argument("--expected-run-id", required=True)
+    stage.add_argument("--expected-attempt", required=True)
+    stage.add_argument("--expected-ref", required=True)
+    stage.add_argument("--expected-repository", required=True)
+    stage.add_argument("--expected-job-id", required=True)
+    stage.add_argument("--expected-job-name", required=True)
+    stage.add_argument("--expected-commit-sha", required=True)
+    stage.add_argument("--artifact-id", required=True)
+    stage.add_argument("--upload-directory", type=pathlib.Path, required=True)
+    stage.set_defaults(func=cmd_stage)
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    try:
+        return args.func(args)
+    except (BundleArtifactError, OSError, ValueError, json.JSONDecodeError, tarfile.TarError, zipfile.BadZipFile) as exc:
+        print(f"ERROR: {exc}", file=__import__("sys").stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

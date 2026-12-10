@@ -78,6 +78,9 @@ jobs:
     name: Build and qualify Linux ${{ matrix.arch }} (no publish)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 100
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -161,7 +164,7 @@ jobs:
           "$RUNNER_TEMP/rdt-python/bin/python" -c \
             'import fastapi, starlette, uvicorn, multipart, qrcode, numpy, httpx, backports.tarfile, PyInstaller; print("qualification Python imports OK")'
 
-      - name: Generate canonical R82 resources before Rust tests
+      - name: Generate and verify embedded Dev13/R99 resources before Rust tests
         run: python3 rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
 
       - name: Run Linux server regression suite
@@ -254,39 +257,6 @@ jobs:
             git -C "$SRC" log -1 --format='%H%n%s'
             git -C "$SRC" submodule status --recursive
           } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
-          RDT_BUILD_JOBS=2 bash backend/whisper_cpp/scripts/build-linux-worker.sh cpu "$SRC" \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/native-worker-build.log"
-          WORKER=backend/whisper_cpp/bin/rdt_whisper_worker
-          test -x "$WORKER"
-          if [[ "${{ matrix.arch }}" == "x64" ]]; then
-            BUILD_DIR=backend/whisper_cpp/.build-linux-cpu
-            CACHE="$BUILD_DIR/CMakeCache.txt"
-            COMPILE_COMMANDS="$BUILD_DIR/compile_commands.json"
-            test -s "$CACHE"
-            test -s "$COMPILE_COMMANDS"
-            for feature in SSE42 AVX AVX_VNNI AVX2 BMI2 FMA F16C AVX512 AVX512_VBMI AVX512_VNNI AVX512_BF16 AMX_TILE AMX_INT8 AMX_BF16; do
-              grep -Fxq "GGML_${feature}:BOOL=OFF" "$CACHE" || {
-                echo "STOP: generic x64 worker has GGML_${feature} enabled or unset." >&2
-                exit 1
-              }
-            done
-            if grep -Eq -- '-m(sse3|ssse3|sse4\.1|sse4\.2|avx[^[:space:],"]*|f16c|fma[^[:space:],"]*|bmi[^[:space:],"]*|popcnt|lzcnt|aes|pclmul|sha[^[:space:],"]*|vaes|vpclmulqdq|gfni|amx[^[:space:],"]*)' "$COMPILE_COMMANDS"; then
-              echo "STOP: generic x64 worker compile commands enable an optional x86 ISA flag." >&2
-              exit 1
-            fi
-            if grep -Eq -- '(^|[[:space:],"])-(march|mcpu)=' "$COMPILE_COMMANDS"; then
-            echo "STOP: generic x64 worker explicitly sets -march/-mcpu; expected compiler-default x86-64-v1 baseline." >&2
-            exit 1
-          fi
-          echo "PASS: generic x64 worker is configured for x86-64-v1; optional x86 ISA flags are absent."
-          fi
-          ldd "$WORKER" | tee "$RUNNER_TEMP/rdt-linux-qualification/native-worker-ldd.txt"
-          if ldd "$WORKER" 2>&1 | grep -q 'not found'; then
-            echo "STOP: native worker has unresolved shared-library dependencies." >&2
-            exit 1
-          fi
-          sha256sum "$WORKER" | tee "$RUNNER_TEMP/rdt-linux-qualification/native-worker-sha256.txt"
-          cp "$WORKER" "$RUNNER_TEMP/rdt-linux-qualification/rdt_whisper_worker"
 
       - name: Verify and cache the approved Large-v3-Turbo GGML artifact
         run: |
@@ -319,6 +289,22 @@ jobs:
           file "$RUNNER_TEMP/rdt-linux-qualification.wav" | tee "$RUNNER_TEMP/rdt-linux-qualification/fixture-file.txt"
           sha256sum "$RUNNER_TEMP/rdt-linux-qualification.wav" | tee "$RUNNER_TEMP/rdt-linux-qualification/fixture-sha256.txt"
 
+      - name: Validate approved CUDA architecture targets
+        shell: bash
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          raw = os.environ.get("RDT_CUDA_ARCHITECTURES", "")
+          tokens = [item.strip() for item in raw.split(";")]
+          pattern = re.compile(r"^[0-9]+[af]?(-real|-virtual)?$")
+          if not raw.strip() or any(not pattern.fullmatch(item) for item in tokens) or len(tokens) != len(set(tokens)):
+              raise SystemExit("STOP: configure the approved RDT_CUDA_ARCHITECTURES repository variable with unique numeric SASS/PTX targets; native/default inference is prohibited.")
+          print("PASS: explicit CUDA architecture list validated; no target values were inferred.")
+          PY
+
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
         shell: bash
         run: |
@@ -339,31 +325,143 @@ jobs:
           echo "CUDAToolkit_ROOT=/usr/local/cuda-13.5" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
           /usr/local/cuda-13.5/bin/nvcc --version
-      - name: Build packaged CPU and Vulkan worker variants for first-start benchmark
+      - name: Install Linux Vulkan build dependencies
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev glslc spirv-headers
+
+      - name: Capture Linux backend bundle build inputs
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$RUNNER_TEMP/rdt-backend-bundle"
+          mkdir -p "$BUNDLE_DIR"
+          python3 rdt_connect/scripts/native_backend_bundle_environment.py \
+            --platform linux --architecture "$BUILD_ARCH" \
+            --python "$RUNNER_TEMP/rdt-python/bin/python" \
+            --whisper-source "$RUNNER_TEMP/whisper.cpp" \
+            --output "$BUNDLE_DIR/environment.json"
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py prepare \
+            --repo-root "$GITHUB_WORKSPACE" --platform linux --architecture "$BUILD_ARCH" \
+            --environment-json "$BUNDLE_DIR/environment.json" \
+            --output "$BUNDLE_DIR/inputs.json"
+
+      - name: Find reusable Linux backend bundle from a prior qualification run
+        id: backend-bundle-candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$BUILD_ARCH" in
+            x64) artifact_base='rdt-connect-backend-bundle-linux-x64' ;;
+            ARM64) artifact_base='rdt-connect-backend-bundle-linux-ARM64' ;;
+            *) echo "Unsupported Linux backend bundle architecture: $BUILD_ARCH" >&2; exit 1 ;;
+          esac
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py select \
+            --artifact-name "$artifact_base" \
+            --job-name "Build and qualify Linux $BUILD_ARCH (no publish)" \
+            --job-step-name "Upload reusable native backend bundle"
+
+      - name: Download reusable Linux backend bundle
+        id: backend-bundle-download
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v7.0.2
+        with:
+          artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/candidate
+          run-id: ${{ steps.backend-bundle-candidate.outputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Verify and stage reusable Linux backend bundle
+        id: backend-bundle-stage
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py stage \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --manifest "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle-manifest.json" \
+            --archive "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle.tar.gz" \
+            --expected-run-id "${{ steps.backend-bundle-candidate.outputs.run_id }}" \
+            --expected-attempt "${{ steps.backend-bundle-candidate.outputs.run_attempt }}" \
+            --expected-ref "$GITHUB_REF" --expected-repository "$GITHUB_REPOSITORY" \
+            --expected-job-id linux-native-qualification \
+            --expected-job-name "Build and qualify Linux $BUILD_ARCH (no publish)" \
+            --expected-commit-sha "${{ steps.backend-bundle-candidate.outputs.commit_sha }}" \
+            --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
+            --upload-directory "$RUNNER_TEMP/rdt-backend-bundle/upload"
+
+      - name: Build and qualify portable CPU worker (cache miss only)
+        id: backend-cpu-worker-base-build
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/whisper.cpp"
+          WORKER_BUILD_ROOT="$RUNNER_TEMP/rdt-linux-worker-base"
+          RDT_BUILD_JOBS=2 RDT_WORKER_BUILD_ROOT="$WORKER_BUILD_ROOT" \
+            bash backend/whisper_cpp/scripts/build-linux-worker.sh cpu "$SRC"
+          WORKER=backend/whisper_cpp/bin/rdt_whisper_worker
+          test -x "$WORKER"
+          if [[ "${{ matrix.arch }}" == "x64" ]]; then
+            BUILD_DIR="$WORKER_BUILD_ROOT/cpu"
+            CACHE="$BUILD_DIR/CMakeCache.txt"
+            COMPILE_COMMANDS="$BUILD_DIR/compile_commands.json"
+            test -s "$CACHE"
+            test -s "$COMPILE_COMMANDS"
+            for feature in SSE42 AVX AVX_VNNI AVX2 BMI2 FMA F16C AVX512 AVX512_VBMI AVX512_VNNI AVX512_BF16 AMX_TILE AMX_INT8 AMX_BF16; do
+              grep -Fxq "GGML_${feature}:BOOL=OFF" "$CACHE" || {
+                echo "STOP: generic x64 worker has GGML_${feature} enabled or unset." >&2
+                exit 1
+              }
+            done
+            if grep -Eq -- '-m(sse3|ssse3|sse4\.1|sse4\.2|avx[^[:space:],"]*|f16c|fma[^[:space:],"]*|bmi[^[:space:],"]*|popcnt|lzcnt|aes|pclmul|sha[^[:space:],"]*|vaes|vpclmulqdq|gfni|amx[^[:space:],"]*)' "$COMPILE_COMMANDS"; then
+              echo "STOP: generic x64 worker compile commands enable an optional x86 ISA flag." >&2
+              exit 1
+            fi
+            if grep -Eq -- '(^|[[:space:],"])-(march|mcpu)=' "$COMPILE_COMMANDS"; then
+              echo "STOP: generic x64 worker explicitly sets -march/-mcpu; expected compiler-default x86-64-v1 baseline." >&2
+              exit 1
+            fi
+            echo "PASS: generic x64 worker is configured for x86-64-v1; optional x86 ISA flags are absent."
+          fi
+          LDD_OUTPUT="$(ldd "$WORKER")"
+          printf '%s\n' "$LDD_OUTPUT"
+          if grep -q 'not found' <<<"$LDD_OUTPUT"; then
+            echo "STOP: native worker has unresolved shared-library dependencies." >&2
+            exit 1
+          fi
+          sha256sum "$WORKER"
+          cp "$WORKER" "$RUNNER_TEMP/rdt-linux-qualification/rdt_whisper_worker"
+
+      - name: Build packaged CPU, CUDA, Vulkan and ARM64 dot-product worker variants
+        id: backend-bundle-build
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
           RDT_LINUX_WORKER_BUILD_DIR="$RUNNER_TEMP/rdt-linux-workers" \
           RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+          RDT_BUILD_CPU_VARIANT=OFF \
+          RDT_CUDA_ARCHITECTURES="${{ vars.RDT_CUDA_ARCHITECTURES }}" \
           RDT_ENABLE_VULKAN=ON RDT_ENABLE_CUDA=ON RDT_REQUIRE_CUDA=ON RDT_REQUIRE_VULKAN=ON \
-            bash rdt_connect/scripts/prepare-linux-worker.sh \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/native-worker-variants-build.log"
-          grep -Fq '=== Repeat Vulkan CMake configure to verify patch idempotence ===' "$RUNNER_TEMP/rdt-linux-qualification/native-worker-variants-build.log" || {
-            echo "STOP: Vulkan repeat-configure validation did not run." >&2
-            exit 1
-          }
+            bash rdt_connect/scripts/prepare-linux-worker.sh
 
       - name: Build one-folder Linux backend bundle
+        id: backend-bundle-create-build
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         run: |
           set -euo pipefail
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
           RDT_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
           RDT_LINUX_WORKER_VARIANTS_DIR="$RUNNER_TEMP/rdt-linux-workers/variants" \
           RDT_REQUIRE_CUDA=ON RDT_REQUIRE_VULKAN=ON \
-            bash rdt_connect/scripts/prepare-linux-bundle.sh \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/backend-bundle-build.log"
+            bash rdt_connect/scripts/prepare-linux-bundle.sh
           test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_voice_backend
           test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker
           test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker_vulkan
@@ -372,8 +470,31 @@ jobs:
             rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_voice_backend \
             rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker \
             rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker_vulkan \
-            rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_benchmark_fixture.wav \
-            | tee "$RUNNER_TEMP/rdt-linux-qualification/bundled-executable-sha256.txt"
+            rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_benchmark_fixture.wav
+
+      - name: Create reusable Linux backend bundle manifest
+        id: backend-bundle-create
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.backend-bundle-create-build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rdt-backend-bundle/upload"
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py create \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --bundle-path rdt_connect/src-tauri/resources/linux-third-party-notices \
+            --bundle-path rdt_connect/src-tauri/resources/rdt_voice_backend \
+            --archive "$RUNNER_TEMP/rdt-backend-bundle/upload/native-backend-bundle.tar.gz" \
+            --manifest "$RUNNER_TEMP/rdt-backend-bundle/upload/native-backend-bundle-manifest.json" \
+            --job-name "Build and qualify Linux $BUILD_ARCH (no publish)"
+
+      - name: Upload reusable native backend bundle
+        if: ${{ steps.backend-bundle-stage.outcome == 'success' || steps.backend-bundle-create.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-connect-backend-bundle-linux-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Install locked frontend dependencies
         working-directory: rdt_connect
@@ -401,7 +522,7 @@ jobs:
             exit 1
           }
 
-      - name: Merge shared R82 notices into Linux package inventory
+      - name: Merge shared RDT Voice notices into Linux package inventory
         run: python3 rdt_connect/scripts/merge-platform-third-party-notices.py --repo-root "$GITHUB_WORKSPACE" --platform linux
 
       - name: Build Linux Debian and signed AppImage artifacts (no publish)

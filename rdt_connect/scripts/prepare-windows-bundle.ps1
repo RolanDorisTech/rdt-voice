@@ -8,6 +8,7 @@ param(
   [switch]$EnableCuda,
   [string]$PrebuiltCudaWorker = '',
   [string]$PrebuiltCudaWorkerManifest = '',
+  [string]$CudaArchitectures = $env:RDT_CUDA_ARCHITECTURES,
   [switch]$RequireGpuWorker
 )
 $ErrorActionPreference = 'Stop'
@@ -102,6 +103,14 @@ if ($hasPrebuiltCudaWorker -ne $hasPrebuiltCudaManifest) {
 if ($hasPrebuiltCudaWorker -and (-not $EnableCuda -or $TargetArch -ne 'ARM64')) {
   throw 'The prebuilt CUDA worker handoff is supported only for an enabled ARM64 CUDA package.'
 }
+if ($EnableCuda) {
+  $cudaArchitectureList = @($CudaArchitectures -split ';' | ForEach-Object { $_.Trim() })
+  if ([string]::IsNullOrWhiteSpace($CudaArchitectures) -or
+      @($cudaArchitectureList | Where-Object { $_ -notmatch '^[0-9]+[af]?(-real|-virtual)?$' }).Count -gt 0 -or
+      @($cudaArchitectureList | Select-Object -Unique).Count -ne $cudaArchitectureList.Count) {
+    throw 'RDT_CUDA_ARCHITECTURES must be a non-empty semicolon-separated list of unique numeric CUDA architectures.'
+  }
+}
 if ($EnableCuda -and -not $hasPrebuiltCudaWorker -and
     -not (Get-Command nvcc -ErrorAction SilentlyContinue)) {
   throw 'CUDA was requested, but nvcc is unavailable. Install a compatible CUDA Toolkit or supply a verified ARM64 prebuilt worker.'
@@ -127,27 +136,30 @@ function Build-WorkerVariant {
     [string]$Variant,
     [string]$Cuda,
     [string]$Vulkan,
-    [string]$ArmDotprod = 'OFF'
+    [string]$ArmDotprod = 'OFF',
+    [string]$CudaArch = ''
   )
   $workerBuildBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
   $dir = Join-Path $workerBuildBase "rdt-$TargetArch-worker-$Variant"
-  $buildLog = Join-Path $workerBuildBase "rdt-$TargetArch-worker-$Variant.log"
-  cmake -S (Join-Path $RepoRoot 'backend/whisper_cpp/worker') `
-    -B $dir -A $TargetArch `
-    "-DWHISPER_CPP_SOURCE=$cmakeWhisperSource" `
-    "-DRDT_ENABLE_CUDA=$Cuda" `
-    "-DRDT_ENABLE_VULKAN=$Vulkan" `
-    "-DRDT_ENABLE_ARM_DOTPROD=$ArmDotprod" `
-    -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object -FilePath $buildLog | Out-Host
+  $cmakeArgs = @(
+    '-S', (Join-Path $RepoRoot 'backend/whisper_cpp/worker'),
+    '-B', $dir, '-A', $TargetArch,
+    "-DWHISPER_CPP_SOURCE=$cmakeWhisperSource",
+    "-DRDT_ENABLE_CUDA=$Cuda",
+    "-DRDT_ENABLE_VULKAN=$Vulkan",
+    "-DRDT_ENABLE_ARM_DOTPROD=$ArmDotprod",
+    '-DCMAKE_BUILD_TYPE=Release'
+  )
+  if ($Cuda -eq 'ON') {
+    if ([string]::IsNullOrWhiteSpace($CudaArch)) { throw 'CUDA worker configuration requires the approved numeric RDT_CUDA_ARCHITECTURES list.' }
+    $cmakeArgs += "-DCMAKE_CUDA_ARCHITECTURES:STRING=$CudaArch"
+  }
+  cmake @cmakeArgs
   if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed for $Variant worker." }
 
-  cmake --build $dir --config Release --parallel 2 --verbose 2>&1 | Tee-Object -FilePath $buildLog -Append | Out-Host
-  $buildExitCode = $LASTEXITCODE
-  if ($buildExitCode -ne 0) {
-    Write-Host "::group::Last 160 lines from $buildLog"
-    Get-Content -LiteralPath $buildLog -Tail 160 | ForEach-Object { Write-Host $_ }
-    Write-Host "::endgroup::"
-    throw "Native $Variant worker build failed (exit $buildExitCode). Full log: $buildLog"
+  cmake --build $dir --config Release --parallel 2 --verbose
+  if ($LASTEXITCODE -ne 0) {
+    throw "Native $Variant worker build failed (exit $LASTEXITCODE)."
   }
 
   $exe = Join-Path $dir 'bin/rdt_whisper_worker.exe'
@@ -182,22 +194,21 @@ if ($EnableCuda) {
         throw "Prebuilt ARM64 CUDA worker input must not be a symlink: $candidate"
       }
     }
-    $workerItem = Get-Item -LiteralPath $PrebuiltCudaWorker
-    $manifest = Get-Content -LiteralPath $PrebuiltCudaWorkerManifest -Raw | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($CudaArchitectures)) {
+      throw 'RDT_CUDA_ARCHITECTURES is required to validate the prebuilt ARM64 CUDA worker.'
+    }
+    $artifactHelper = Join-Path $RepoRoot 'rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py'
+    & $pythonExe $artifactHelper verify-package `
+      --repo-root $RepoRoot `
+      --manifest $PrebuiltCudaWorkerManifest `
+      --worker $PrebuiltCudaWorker `
+      --cuda-architectures $CudaArchitectures `
+      --expected-repository $env:GITHUB_REPOSITORY `
+      --expected-ref $env:GITHUB_REF
+    if ($LASTEXITCODE -ne 0) {
+      throw 'Prebuilt ARM64 CUDA worker input fingerprint, provenance, hash, size or PE architecture validation failed.'
+    }
     $workerHash = (Get-FileHash -LiteralPath $PrebuiltCudaWorker -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($manifest.schema -ne 'rdt-windows-arm64-cuda-worker-v1' -or
-        $manifest.architecture -ne 'ARM64' -or
-        $manifest.machine -ne '0xAA64' -or
-        $manifest.filename -ne 'rdt_whisper_worker_cuda.exe' -or
-        $manifest.cuda_version -ne '13.5' -or
-        $manifest.whisper_cpp_commit -ne $Pins.source_commit -or
-        $manifest.sha256 -ne $workerHash -or
-        [long]$manifest.size_bytes -ne [long]$workerItem.Length) {
-      throw 'Prebuilt ARM64 CUDA worker manifest, hash, size, pin or architecture validation failed.'
-    }
-    if ((Get-PeMachine $PrebuiltCudaWorker) -ne 0xAA64) {
-      throw 'Prebuilt CUDA worker PE machine is not ARM64 (0xAA64).'
-    }
     Write-Host "Using verified cross-built ARM64 CUDA worker SHA256=$workerHash"
     $workers += [pscustomobject]@{
       Path = (Resolve-Path -LiteralPath $PrebuiltCudaWorker).Path
@@ -205,7 +216,7 @@ if ($EnableCuda) {
     }
   } else {
     $workers += [pscustomobject]@{
-      Path = (Build-WorkerVariant -Variant 'cuda' -Cuda 'ON' -Vulkan 'OFF')
+      Path = (Build-WorkerVariant -Variant 'cuda' -Cuda 'ON' -Vulkan 'OFF' -CudaArch $CudaArchitectures)
       Name = 'rdt_whisper_worker_cuda.exe'
     }
   }
@@ -247,12 +258,24 @@ $stage = Join-Path $buildRoot 'stage'
 $dist = Join-Path $stage 'pyinstaller-dist'
 $work = Join-Path $stage 'pyinstaller-work'
 $spec = Join-Path $stage 'pyinstaller-spec'
-$web = Join-Path $stage 'rdt_voice_web'
 $notices = Join-Path $stage 'windows-third-party-notices'
 $guideStage = Join-Path $stage 'windows_installation_guide'
 $guideSource = Join-Path (Split-Path -Parent $PSScriptRoot) 'windows-package/guide'
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $dist,$work,$spec,$web,$notices,$guideStage | Out-Null
+$stageDirectories = @($dist,$work,$spec,$notices,$guideStage)
+New-Item -ItemType Directory -Force -Path $stageDirectories | Out-Null
+
+# The shared preflight above generates and verifies the canonical Dev13/R99
+# web tree in src-tauri/resources/rdt_voice_web. Never overwrite it with
+# repository-root or legacy web assets during native backend preparation.
+$embeddedWeb = Join-Path $ResourceRoot 'rdt_voice_web'
+$embeddedWebManifest = Join-Path $ResourceRoot 'rdt_voice_web_manifest.json'
+if (-not (Test-Path -LiteralPath $embeddedWeb -PathType Container) -or
+    -not (Test-Path -LiteralPath $embeddedWebManifest -PathType Leaf)) {
+  throw 'Verified Dev13/R99 embedded web resources or manifest are missing.'
+}
+& node (Join-Path $RdtConnectScriptDir 'check-embedded-rdt-voice.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'Embedded Dev13/R99 resources failed verification before Windows packaging.' }
 
 # Include the complete Windows installation guide in packaged resources.
 foreach ($file in @('windows_installation_guide.html','rdt_connect_guide_icon.png','rdt_connect_guide.ico')) {
@@ -331,12 +354,6 @@ foreach ($metadataFile in @('RDT-FFmpeg-PROVENANCE.json', 'RDT-FFmpeg-SOURCE-AND
   Copy-Item -LiteralPath $metadataPath -Destination $backendStage -Force
 }
 Write-Host "Staged $($seenFfmpegDllNames.Count) FFmpeg shared runtime DLLs and provenance files."
-Copy-Item (Join-Path $RepoRoot 'index.html') (Join-Path $web 'index.html') -Force
-Copy-Item (Join-Path $RepoRoot 'worker.js') (Join-Path $web 'worker.js') -Force
-Copy-Item (Join-Path $RepoRoot 'pcm-worklet.js') (Join-Path $web 'pcm-worklet.js') -Force
-Copy-Item (Join-Path $RepoRoot 'models.manifest.json') (Join-Path $web 'models.manifest.json') -Force
-Copy-Item (Join-Path $RepoRoot 'locales') $web -Recurse -Force
-Copy-Item (Join-Path $RepoRoot 'assets') $web -Recurse -Force
 # Collect notices from the actual staged binaries, pinned source checkout,
 # and installed runtime dependency closure. The collector requires an empty
 # destination and fails closed when license material or provenance is missing.
@@ -356,7 +373,7 @@ if ($EnableCuda) {
 }
 
 # Promote only after all required inputs and build outputs exist. Keep one rollback copy.
-$promote = @('rdt_voice_backend','rdt_voice_web','windows-third-party-notices','windows_installation_guide')
+$promote = @('rdt_voice_backend','windows-third-party-notices','windows_installation_guide')
 $rollback = Join-Path $buildRoot 'rollback-resources'
 Remove-Item -Recurse -Force $rollback -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $rollback | Out-Null
@@ -366,11 +383,13 @@ foreach ($name in $promote) {
 }
 try {
   foreach ($name in $promote) {
-    $source = if ($name -eq 'rdt_voice_backend') { $backendStage } elseif ($name -eq 'rdt_voice_web') { $web } elseif ($name -eq 'windows_installation_guide') { $guideStage } else { $notices }
+    $source = if ($name -eq 'rdt_voice_backend') { $backendStage } elseif ($name -eq 'windows_installation_guide') { $guideStage } else { $notices }
     Copy-Item $source (Join-Path $ResourceRoot $name) -Recurse -Force
   }
 } catch {
   foreach ($name in $promote) { Remove-Item -Recurse -Force (Join-Path $ResourceRoot $name) -ErrorAction SilentlyContinue; if (Test-Path (Join-Path $rollback $name)) { Move-Item (Join-Path $rollback $name) (Join-Path $ResourceRoot $name) } }
   throw
 }
-Write-Host "Prepared native Windows $TargetArch resources at $ResourceRoot. This step does not build or qualify an NSIS installer, Windows TLS trust, or GPU execution."
+& node (Join-Path $RdtConnectScriptDir 'check-embedded-rdt-voice.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'Embedded Dev13/R99 resources changed or failed verification during Windows backend packaging.' }
+Write-Host "Prepared native Windows $TargetArch backend resources at $ResourceRoot; verified Dev13/R99 web resources were preserved. This step does not build or qualify an NSIS installer, Windows TLS trust, or GPU execution."

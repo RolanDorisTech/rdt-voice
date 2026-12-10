@@ -30,6 +30,13 @@ for relative, expected in CASES.items():
     assert "inputs.reuse_run_id != ''" not in text
     assert "continue-on-error: true" in text
     assert "steps.reuse.outputs.reused != 'true'" in text
+    assert "native_build_artifact.py snapshot" in text
+    assert "native_build_artifact.py verify-snapshot" in text
+    assert "--source-fingerprint-snapshot" in text
+    assert text.index("Snapshot prepared") < text.index("Find reusable")
+    assert text.index("Find reusable") < text.index("Compile")
+    assert text.index("Compile") < text.index("Verify prepared")
+    assert text.index("Verify prepared") < text.index("Write native")
     assert "REUSED_FROM_MANIFEST_SHA256" in text
     assert "--reused-from-manifest-sha256" in text
     assert expected["download"] in LOCK

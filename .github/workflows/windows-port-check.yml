@@ -224,6 +224,15 @@ jobs:
         working-directory: rdt_connect
         run: npm run test:versioning
 
+      - name: Snapshot prepared Windows native build inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $snapshot = Join-Path $env:RUNNER_TEMP "rdt-native-source-${{ matrix.arch }}-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
+          python rdt_connect/scripts/native_build_artifact.py snapshot --repo-root "$env:GITHUB_WORKSPACE" --output "$snapshot"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows prepared-source snapshot failed.' }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "RDT_NATIVE_SOURCE_SNAPSHOT=$snapshot" -Encoding utf8
+
       - name: Find reusable Windows compile artifact from prior run
         id: reuse_candidate
         if: ${{ github.event_name != 'pull_request' }}
@@ -279,6 +288,12 @@ jobs:
         working-directory: rdt_connect
         run: npx tauri build --target ${{ matrix.rust-target }} --config src-tauri/tauri.windows.check.conf.json --no-bundle
 
+      - name: Verify prepared Windows inputs remain unchanged after build or reuse
+        shell: pwsh
+        run: |
+          python rdt_connect/scripts/native_build_artifact.py verify-snapshot --repo-root "$env:GITHUB_WORKSPACE" --snapshot "$env:RDT_NATIVE_SOURCE_SNAPSHOT"
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked Windows build inputs changed after the prepared-source snapshot.' }
+
       - name: Write native Windows compile artifact provenance
         shell: pwsh
         env:
@@ -298,6 +313,7 @@ jobs:
             --rust-target "${{ matrix.rust-target }}" `
             --build-marker "${{ matrix.build-marker }}" `
             --workflow-file ".github/workflows/windows-port-check.yml" `
+            --source-fingerprint-snapshot "$env:RDT_NATIVE_SOURCE_SNAPSHOT" `
             --reused-from-run-id "$env:REUSED_FROM_RUN_ID" `
             --reused-from-run-attempt "$env:REUSED_FROM_RUN_ATTEMPT" `
             --reused-from-artifact-id "$env:REUSED_FROM_ARTIFACT_ID" `

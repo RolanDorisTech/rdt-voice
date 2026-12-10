@@ -14,7 +14,9 @@ import subprocess
 import sys
 
 SCHEMA = "rdt-connect-native-build-artifact"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SOURCE_SNAPSHOT_SCHEMA = "rdt-connect-native-source-snapshot"
+SOURCE_SNAPSHOT_SCHEMA_VERSION = 1
 
 SOURCE_PATHS = (
     ".github/scripts",
@@ -73,11 +75,13 @@ def _safe_relative(value: str, label: str) -> pathlib.PurePosixPath:
     return relative
 
 
-def _source_fingerprint(root: pathlib.Path) -> str:
-    """Hash tracked source as actually present in the build workspace.
+def _source_fingerprint_entries(root: pathlib.Path) -> list[list[object]]:
+    """Describe each tracked input exactly as present in the build workspace.
 
-    This intentionally includes tracked working-tree modifications, such as
-    platform version stamping, rather than hashing HEAD blobs alone.
+    The per-file records are retained in the manifest so a failed reuse check
+    can identify the precise tracked path that changed.  This intentionally
+    includes tracked working-tree modifications, such as platform version
+    stamping, rather than hashing HEAD blobs alone.
     """
     raw = _git(
         root,
@@ -88,7 +92,7 @@ def _source_fingerprint(root: pathlib.Path) -> str:
         *SOURCE_PATHS,
     )
 
-    entries = []
+    entries: list[list[object]] = []
     for record in raw.split(bytes([0])):
         if not record:
             continue
@@ -143,12 +147,238 @@ def _source_fingerprint(root: pathlib.Path) -> str:
         raise RuntimeError("No tracked source inputs found for provenance fingerprint.")
 
     entries.sort(key=lambda entry: entry[0])
+    return entries
+
+
+def _source_fingerprint_from_entries(entries: list[list[object]]) -> str:
     canonical = json.dumps(
         entries,
         ensure_ascii=True,
         separators=(",", ":"),
     ).encode("utf-8")
     return _hash_bytes(canonical)
+
+
+def _validate_source_fingerprint_entries(value: object) -> list[list[object]]:
+    if not isinstance(value, list) or not value:
+        raise ValueError("Manifest source fingerprint inventory is missing.")
+
+    allowed_modes = {
+        "100644": "file",
+        "100755": "file",
+        "120000": "symlink",
+        "160000": "gitlink",
+    }
+    validated: list[list[object]] = []
+    seen_paths: set[str] = set()
+    for entry in value:
+        if not isinstance(entry, list) or len(entry) != 5:
+            raise ValueError("Manifest source fingerprint entry is malformed.")
+        path, mode, kind, digest, size_bytes = entry
+        if not isinstance(path, str):
+            raise ValueError("Manifest source fingerprint path is invalid.")
+        relative = _safe_relative(path, "source fingerprint")
+        if relative.as_posix() != path or path in seen_paths:
+            raise ValueError("Manifest source fingerprint paths are not canonical and unique.")
+        if not isinstance(mode, str) or allowed_modes.get(mode) != kind:
+            raise ValueError("Manifest source fingerprint file mode is invalid.")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("Manifest source fingerprint digest is invalid.")
+        if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 0:
+            raise ValueError("Manifest source fingerprint size is invalid.")
+        seen_paths.add(path)
+        validated.append([path, mode, kind, digest, size_bytes])
+
+    if validated != sorted(validated, key=lambda entry: entry[0]):
+        raise ValueError("Manifest source fingerprint entries are not sorted.")
+    return validated
+
+
+def _source_fingerprint(root: pathlib.Path) -> str:
+    return _source_fingerprint_from_entries(_source_fingerprint_entries(root))
+
+
+def _source_fingerprint_difference_details(
+    expected_entries: list[list[object]],
+    current_entries: list[list[object]],
+) -> list[str]:
+    expected_by_path = {str(entry[0]): entry for entry in expected_entries}
+    current_by_path = {str(entry[0]): entry for entry in current_entries}
+    changed = []
+    for path in sorted(set(expected_by_path) | set(current_by_path)):
+        expected = expected_by_path.get(path)
+        current = current_by_path.get(path)
+        if expected == current:
+            continue
+        if expected is None:
+            changed.append(
+                f"{path} [unexpected tracked input: mode={current[1]} "
+                f"sha256={current[3]} bytes={current[4]}]"
+            )
+        elif current is None:
+            changed.append(
+                f"{path} [missing from workspace; expected mode={expected[1]} "
+                f"sha256={expected[3]} bytes={expected[4]}]"
+            )
+        else:
+            changed.append(
+                f"{path} [expected mode={expected[1]} sha256={expected[3]} "
+                f"bytes={expected[4]}; current mode={current[1]} "
+                f"sha256={current[3]} bytes={current[4]}]"
+            )
+    return changed
+
+
+def _mapping_difference_details(expected: object, current: object) -> list[str]:
+    if not isinstance(expected, dict) or not isinstance(current, dict):
+        return [f"expected={expected!r}; current={current!r}"]
+    details = []
+    for key in sorted(set(expected) | set(current)):
+        if expected.get(key) != current.get(key):
+            details.append(
+                f"{key} [expected={expected.get(key)!r}; current={current.get(key)!r}]"
+            )
+    return details
+
+
+def _source_snapshot_payload(root: pathlib.Path) -> dict:
+    entries = _source_fingerprint_entries(root)
+    lockfiles = _lockfile_fingerprints(root)
+    by_path = {str(entry[0]): entry for entry in entries}
+    for relative, digest in lockfiles.items():
+        record = by_path.get(relative)
+        if record is None or record[3] != digest:
+            raise RuntimeError(
+                "Lockfile fingerprint is inconsistent with the tracked source inventory: "
+                + relative
+            )
+    return {
+        "schema": SOURCE_SNAPSHOT_SCHEMA,
+        "schema_version": SOURCE_SNAPSHOT_SCHEMA_VERSION,
+        "commit_sha": _git(root, "rev-parse", "HEAD").decode("ascii").strip(),
+        "fingerprint_paths": list(SOURCE_PATHS),
+        "source_fingerprint_sha256": _source_fingerprint_from_entries(entries),
+        "source_fingerprint_entries": entries,
+        "lockfiles": lockfiles,
+    }
+
+
+def _write_snapshot(snapshot: dict, output_value: str) -> pathlib.Path:
+    output = pathlib.Path(output_value)
+    if output.is_symlink():
+        raise ValueError("Source snapshot destination must not be a symlink.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    parent = output.parent.resolve(strict=True)
+    output = parent / output.name
+    temporary = output.with_name(output.name + ".tmp")
+    payload = json.dumps(snapshot, ensure_ascii=True, indent=2, sort_keys=True) + "\n"
+    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, output)
+    return output
+
+
+def create_source_snapshot(repo_root: pathlib.Path, output_value: str) -> pathlib.Path:
+    root = repo_root.resolve(strict=True)
+    snapshot = _source_snapshot_payload(root)
+    output = _write_snapshot(snapshot, output_value)
+    print(
+        "PASS: captured prepared native source snapshot "
+        + snapshot["source_fingerprint_sha256"]
+        + " ("
+        + str(len(snapshot["source_fingerprint_entries"]))
+        + " tracked inputs).",
+        flush=True,
+    )
+    return output
+
+
+def load_and_verify_source_snapshot(
+    repo_root: pathlib.Path,
+    snapshot_value: str,
+) -> dict:
+    root = repo_root.resolve(strict=True)
+    supplied = pathlib.Path(snapshot_value)
+    snapshot_path = supplied if supplied.is_absolute() else root / supplied
+    if snapshot_path.is_symlink() or not snapshot_path.is_file():
+        raise ValueError("Prepared source snapshot is missing or is a symlink.")
+    try:
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as error:
+        raise ValueError("Prepared source snapshot is not valid JSON.") from error
+
+    if (
+        not isinstance(snapshot, dict)
+        or set(snapshot) != {
+            "schema",
+            "schema_version",
+            "commit_sha",
+            "fingerprint_paths",
+            "source_fingerprint_sha256",
+            "source_fingerprint_entries",
+            "lockfiles",
+        }
+        or snapshot.get("schema") != SOURCE_SNAPSHOT_SCHEMA
+        or snapshot.get("schema_version") != SOURCE_SNAPSHOT_SCHEMA_VERSION
+    ):
+        raise ValueError("Unsupported or malformed prepared source snapshot.")
+
+    current_commit = _git(root, "rev-parse", "HEAD").decode("ascii").strip()
+    if snapshot.get("commit_sha") != current_commit:
+        raise ValueError("Prepared source snapshot commit does not match the workspace.")
+    if snapshot.get("fingerprint_paths") != list(SOURCE_PATHS):
+        raise ValueError("Prepared source snapshot fingerprint paths are invalid.")
+
+    expected_entries = _validate_source_fingerprint_entries(
+        snapshot.get("source_fingerprint_entries")
+    )
+    expected_digest = snapshot.get("source_fingerprint_sha256")
+    if (
+        not isinstance(expected_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", expected_digest)
+        or expected_digest != _source_fingerprint_from_entries(expected_entries)
+    ):
+        raise ValueError("Prepared source snapshot fingerprint is malformed or inconsistent.")
+
+    expected_lockfiles = snapshot.get("lockfiles")
+    if (
+        not isinstance(expected_lockfiles, dict)
+        or set(expected_lockfiles) != set(LOCKFILE_PATHS)
+        or any(
+            not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in expected_lockfiles.values()
+        )
+    ):
+        raise ValueError("Prepared source snapshot lockfile inventory is malformed.")
+
+    expected_by_path = {str(entry[0]): entry for entry in expected_entries}
+    for relative, digest in expected_lockfiles.items():
+        record = expected_by_path.get(relative)
+        if record is None or record[3] != digest:
+            raise ValueError(
+                "Prepared source snapshot lockfile digest is inconsistent: " + relative
+            )
+
+    current_entries = _source_fingerprint_entries(root)
+    current_digest = _source_fingerprint_from_entries(current_entries)
+    current_lockfiles = _lockfile_fingerprints(root)
+    if expected_digest != current_digest or expected_lockfiles != current_lockfiles:
+        changed_paths = _source_fingerprint_difference_details(
+            expected_entries,
+            current_entries,
+        )
+        details = "; ".join(changed_paths[:12]) or "lockfile fingerprint changed"
+        if len(changed_paths) > 12:
+            details += f"; and {len(changed_paths) - 12} more"
+        raise ValueError(
+            "Tracked source changed after the prepared build snapshot: "
+            + details
+            + ". Refusing to publish an artifact with ambiguous inputs."
+        )
+
+    return snapshot
 
 
 def _lockfile_fingerprints(root: pathlib.Path) -> dict:
@@ -284,6 +514,7 @@ def create_manifest(
     repo_root: pathlib.Path,
     artifact_value: str,
     metadata: dict,
+    source_fingerprint_snapshot: str,
 ) -> dict:
     root = repo_root.resolve(strict=True)
 
@@ -344,7 +575,9 @@ def create_manifest(
             "artifact_sha256": supplied_reuse["reused_from_artifact_sha256"],
         }
 
-    commit_sha = _git(root, "rev-parse", "HEAD").decode("ascii").strip()
+    snapshot = load_and_verify_source_snapshot(root, source_fingerprint_snapshot)
+    commit_sha = snapshot["commit_sha"]
+    fingerprint_entries = snapshot["source_fingerprint_entries"]
 
     return {
         "schema": SCHEMA,
@@ -364,9 +597,12 @@ def create_manifest(
         "source": {
             "commit_sha": commit_sha,
             "github_sha": os.environ.get("GITHUB_SHA"),
-            "source_fingerprint_sha256": _source_fingerprint(root),
+            "source_fingerprint_sha256": _source_fingerprint_from_entries(
+                fingerprint_entries
+            ),
+            "source_fingerprint_entries": fingerprint_entries,
             "fingerprint_paths": list(SOURCE_PATHS),
-            "lockfiles": _lockfile_fingerprints(root),
+            "lockfiles": snapshot["lockfiles"],
         },
         "reuse": reuse,
         "run": {
@@ -490,8 +726,33 @@ def verify_manifest(
     if source.get("github_sha") and source.get("github_sha") != current_commit:
         raise ValueError("GitHub source SHA mismatch; rebuild the native artifact.")
 
-    if source.get("source_fingerprint_sha256") != _source_fingerprint(root):
-        raise ValueError("Source fingerprint mismatch; rebuild the native artifact.")
+    fingerprint_entries = _validate_source_fingerprint_entries(
+        source.get("source_fingerprint_entries")
+    )
+    fingerprint_digest = source.get("source_fingerprint_sha256")
+    if (
+        source.get("fingerprint_paths") != list(SOURCE_PATHS)
+        or fingerprint_digest != _source_fingerprint_from_entries(fingerprint_entries)
+    ):
+        raise ValueError("Source fingerprint inventory is malformed or inconsistent.")
+
+    current_fingerprint_entries = _source_fingerprint_entries(root)
+    current_fingerprint_digest = _source_fingerprint_from_entries(
+        current_fingerprint_entries
+    )
+    if fingerprint_digest != current_fingerprint_digest:
+        changed_paths = _source_fingerprint_difference_details(
+            fingerprint_entries,
+            current_fingerprint_entries,
+        )
+        detail = "; ".join(changed_paths[:12]) or "unidentified tracked input"
+        if len(changed_paths) > 12:
+            detail += f"; and {len(changed_paths) - 12} more"
+        raise ValueError(
+            "Source fingerprint mismatch; changed tracked paths: "
+            + detail
+            + "; rebuild the native artifact."
+        )
 
     if source.get("lockfiles") != _lockfile_fingerprints(root):
         raise ValueError("Lockfile mismatch; rebuild the native artifact.")
@@ -520,8 +781,18 @@ def verify_manifest(
             "Rust target environment mismatch; rebuild on the matching runner."
         )
 
-    if manifest.get("runner") != _runner_identity():
-        raise ValueError("Runner environment mismatch; rebuild the native artifact.")
+    current_runner = _runner_identity()
+    recorded_runner = manifest.get("runner")
+    if recorded_runner != current_runner:
+        details = _mapping_difference_details(recorded_runner, current_runner)
+        detail = "; ".join(details[:12]) or "unidentified runner mismatch"
+        if len(details) > 12:
+            detail += f"; and {len(details) - 12} more"
+        raise ValueError(
+            "Runner environment mismatch; differing fields: "
+            + detail
+            + "; rebuild the native artifact."
+        )
 
     records = manifest.get("artifacts")
     if not isinstance(records, list) or len(records) != 1:
@@ -551,6 +822,7 @@ def _parser() -> argparse.ArgumentParser:
     create.add_argument("--repo-root", required=True)
     create.add_argument("--artifact", required=True)
     create.add_argument("--output", required=True)
+    create.add_argument("--source-fingerprint-snapshot", required=True)
     create.add_argument("--platform", choices=("windows", "linux"), required=True)
     create.add_argument("--architecture", required=True)
     create.add_argument("--rust-target", required=True)
@@ -579,6 +851,14 @@ def _parser() -> argparse.ArgumentParser:
         "--kind",
         default="native-compile-check-no-installer",
     )
+
+    snapshot = commands.add_parser("snapshot")
+    snapshot.add_argument("--repo-root", required=True)
+    snapshot.add_argument("--output", required=True)
+
+    verify_snapshot = commands.add_parser("verify-snapshot")
+    verify_snapshot.add_argument("--repo-root", required=True)
+    verify_snapshot.add_argument("--snapshot", required=True)
     return parser
 
 
@@ -587,6 +867,19 @@ def main() -> int:
     root = pathlib.Path(arguments.repo_root).resolve(strict=True)
 
     try:
+        if arguments.operation == "snapshot":
+            create_source_snapshot(root, arguments.output)
+            return 0
+
+        if arguments.operation == "verify-snapshot":
+            snapshot = load_and_verify_source_snapshot(root, arguments.snapshot)
+            print(
+                "PASS: prepared native source snapshot remains unchanged: "
+                + snapshot["source_fingerprint_sha256"],
+                flush=True,
+            )
+            return 0
+
         if arguments.operation == "create":
             manifest = create_manifest(
                 root,
@@ -605,6 +898,7 @@ def main() -> int:
                     "reused_from_manifest_sha256": arguments.reused_from_manifest_sha256,
                     "reused_from_artifact_sha256": arguments.reused_from_artifact_sha256,
                 },
+                arguments.source_fingerprint_snapshot,
             )
             output = write_manifest(manifest, arguments.output, root)
             print(

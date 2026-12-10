@@ -143,6 +143,15 @@ jobs:
           test -s "$LINUX_NOTICES/opencc-js/LICENSE"
           test -s "$LINUX_NOTICES/rdt-offline-runtime/bundle-runtime-manifest.json"
 
+      - name: Snapshot prepared Linux native build inputs
+        run: |
+          set -euo pipefail
+          snapshot="$RUNNER_TEMP/rdt-native-source-${{ matrix.arch }}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          python3 rdt_connect/scripts/native_build_artifact.py snapshot \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --output "$snapshot"
+          printf 'RDT_NATIVE_SOURCE_SNAPSHOT=%s\n' "$snapshot" >> "$GITHUB_ENV"
+
       - name: Find reusable Linux compile artifact from prior run
         id: reuse_candidate
         if: ${{ github.event_name != 'pull_request' }}
@@ -196,6 +205,17 @@ jobs:
         working-directory: rdt_connect
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release
 
+      - name: Test Linux trusted local HTTPS (real OpenSSL; never modifies system trust)
+        working-directory: rdt_connect
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml linux_tls
+
+      - name: Verify prepared Linux inputs remain unchanged after build or reuse
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_artifact.py verify-snapshot \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --snapshot "$RDT_NATIVE_SOURCE_SNAPSHOT"
+
       - name: Write native Linux compile artifact provenance
         env:
           REUSED_FROM_RUN_ID: ${{ steps.reuse.outputs.reuse_from_run_id }}
@@ -205,6 +225,7 @@ jobs:
           REUSED_FROM_MANIFEST_SHA256: ${{ steps.reuse.outputs.reuse_from_manifest_sha256 }}
           REUSED_FROM_ARTIFACT_SHA256: ${{ steps.reuse.outputs.reuse_from_artifact_sha256 }}
         run: |
+          set -euo pipefail
           python3 rdt_connect/scripts/native_build_artifact.py create \
             --repo-root "$GITHUB_WORKSPACE" \
             --artifact "rdt_connect/src-tauri/target/release/rdt-connect-desktop" \
@@ -214,17 +235,13 @@ jobs:
             --rust-target "${{ matrix.rust-target }}" \
             --build-marker "${{ matrix.build-marker }}" \
             --workflow-file ".github/workflows/linux-port-check.yml" \
+            --source-fingerprint-snapshot "$RDT_NATIVE_SOURCE_SNAPSHOT" \
             --reused-from-run-id "$REUSED_FROM_RUN_ID" \
             --reused-from-run-attempt "$REUSED_FROM_RUN_ATTEMPT" \
             --reused-from-artifact-id "$REUSED_FROM_ARTIFACT_ID" \
             --reused-from-artifact-name "$REUSED_FROM_ARTIFACT_NAME" \
             --reused-from-manifest-sha256 "$REUSED_FROM_MANIFEST_SHA256" \
             --reused-from-artifact-sha256 "$REUSED_FROM_ARTIFACT_SHA256"
-
-
-      - name: Test Linux trusted local HTTPS (real OpenSSL; never modifies system trust)
-        working-directory: rdt_connect
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml linux_tls
 
       - name: Upload native Linux build and provenance evidence
         if: ${{ !cancelled() && hashFiles(format('rdt_connect/src-tauri/target/release/rdt-connect-ci-cleanup-run-{0}-{1}.marker', github.run_id, github.run_attempt)) != '' && hashFiles('rdt_connect/src-tauri/target/release/rdt-connect-desktop') != '' && hashFiles('rdt_connect/src-tauri/target/release/rdt-connect-desktop.manifest.json') != '' }}

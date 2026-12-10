@@ -76,6 +76,17 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         self.assertNotIn("prepare-macos-bundle.sh", self.source)
         self.assertNotIn("MLX", self.source)
 
+    def test_platform_contract_workflow_generates_current_dev13_r99_not_r82(self):
+        workflow = (ROOT / ".github/workflows/platform-contracts.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "Generate and verify canonical Dev13/R99 resources before saved validation",
+            workflow,
+        )
+        self.assertIn("generate-embedded-rdt-voice.py --repo-root", workflow)
+        self.assertNotIn("R82", workflow)
+
     def test_contract_validation_generates_resources_before_whisper_tests(self):
         script = (ROOT / ".github/scripts/validate-platform-contracts.sh").read_text()
         self.assertLess(
@@ -83,9 +94,9 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
             script.index('run_suite "Whisper / hardware / release contracts"'),
         )
 
-    def test_linux_generates_r82_before_rust_resource_tests(self):
+    def test_linux_generates_dev13_r99_before_rust_resource_tests(self):
         workflow = (ROOT / ".github/workflows/linux-native-qualification.yml").read_text()
-        generator = workflow.index("Generate canonical R82 resources before Rust tests")
+        generator = workflow.index("Generate and verify embedded Dev13/R99 resources before Rust tests")
         rust_tests = workflow.index("Run shared Rust Linux TLS tests")
         package = workflow.index("Build Linux Debian and signed AppImage artifacts")
         self.assertLess(generator, rust_tests)
@@ -109,26 +120,34 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         arm64 = (ROOT / ".github/workflows/windows-arm64-installer.yml").read_text()
         self.assertLess(linux.index("generate-embedded-rdt-voice.py"),
                         linux.index("Build Linux Debian and signed AppImage artifacts"))
+        self.assertLess(
+            x64.index("generate-embedded-rdt-voice.py"),
+            x64.index("Prepare native Windows backend resources; preserve generated Dev13/R99 web tree"),
+        )
+        self.assertLess(
+            arm64.index("generate-embedded-rdt-voice.py"),
+            arm64.index("Prepare native Windows backend resources; preserve generated Dev13/R99 web tree"),
+        )
         self.assertLess(x64.index("generate-embedded-rdt-voice.py"), x64.index("Build frontend"))
         self.assertLess(arm64.index("generate-embedded-rdt-voice.py"), arm64.index("Build frontend"))
 
-    def test_linux_generates_r82_before_python_resource_dependent_tests(self):
+    def test_linux_generates_dev13_r99_before_python_resource_dependent_tests(self):
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[3]
         workflow = (root / ".github/workflows/linux-native-qualification.yml").read_text(
             encoding="utf-8"
         )
-        generator = "- name: Generate canonical R82 resources before Rust tests"
+        generator = "- name: Generate and verify embedded Dev13/R99 resources before Rust tests"
         regression = "- name: Run Linux server regression suite"
 
-        self.assertEqual(workflow.count(generator), 1, "R82 generator step must exist exactly once")
+        self.assertEqual(workflow.count(generator), 1, "Dev13/R99 generator step must exist exactly once")
         self.assertEqual(regression.count("- name:"), 1)
         self.assertEqual(workflow.count(regression), 1, "Linux regression step must exist exactly once")
         self.assertLess(
             workflow.index(generator),
             workflow.index(regression),
-            "R82 resources must be generated before Python tests inspect embedded resources",
+            "Dev13/R99 resources must be generated before Python tests inspect embedded resources",
         )
 
     def test_node_syntax_check_uses_utf8_and_bounded_child_process(self):

@@ -440,6 +440,20 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
 
 
 class WindowsBackendBundleInputContractTests(unittest.TestCase):
+    def test_linux_pci_inventory_is_fingerprinted_for_all_four_targets(self):
+        expected_path = "backend/whisper_cpp/device_inventory.py"
+        for platform_name, architecture in (
+            ("linux", "x64"),
+            ("linux", "ARM64"),
+            ("windows", "x64"),
+            ("windows", "ARM64"),
+        ):
+            with self.subTest(platform=platform_name, architecture=architecture):
+                sources = MODULE.source_paths_for_target(
+                    platform_name, architecture
+                )
+                self.assertIn(expected_path, sources)
+
     def test_windows_backend_cache_excludes_per_run_generated_r99_web_resources(self):
         self.assertEqual(
             MODULE.BUNDLE_PATHS["windows"],

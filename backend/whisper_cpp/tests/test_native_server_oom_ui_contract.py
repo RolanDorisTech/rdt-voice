@@ -13,7 +13,13 @@ class NativeServerOutOfMemoryUiContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rust = RUST.read_text(encoding="utf-8")
-        cls.html = HTML.read_text(encoding="utf-8")
+        cls.html = HTML.read_text(encoding="utf-8") if HTML.is_file() else None
+
+    def require_embedded_html(self):
+        if self.html is None:
+            self.skipTest(
+                "Generated Dev13/R99 web resources are absent from this source-only worktree."
+            )
 
     def test_all_connect_locales_contain_message(self):
         files = sorted(LOCALES.glob("*.json"))
@@ -32,11 +38,13 @@ class NativeServerOutOfMemoryUiContractTests(unittest.TestCase):
             self.assertIn(f'"{locale}" => include_str!', self.rust)
 
     def test_voice_reads_and_removes_connect_message_parameter(self):
+        self.require_embedded_html()
         self.assertIn('params.get("rdt_connect_native_oom_message")', self.html)
         self.assertIn("RDT_CONNECT_NATIVE_OOM_MESSAGE = incomingNativeOomMessage", self.html)
         self.assertIn('params.delete("rdt_connect_native_oom_message")', self.html)
 
     def test_batch_maps_native_503_oom_to_connect_translation(self):
+        self.require_embedded_html()
         start = self.html.index("async function transcribeBatch(blob, durEstimate, runOptions={}){")
         end = self.html.index("async function transcribeBatchEasyWhisper(", start)
         batch = self.html[start:end]
@@ -44,6 +52,7 @@ class NativeServerOutOfMemoryUiContractTests(unittest.TestCase):
         self.assertIn("rdtNativeServerOutOfMemoryMessage()", batch)
 
     def test_live_maps_native_503_oom_and_keeps_message_visible(self):
+        self.require_embedded_html()
         start = self.html.index("async function transcribeLiveChunk(blob){")
         end = self.html.index("async function startBatchRec(", start)
         live = self.html[start:end]
@@ -62,6 +71,8 @@ class NativeServerOutOfMemoryUiContractTests(unittest.TestCase):
 
     def test_voice_locale_catalogs_are_not_given_connect_key(self):
         voice_locales = ROOT / "rdt_connect/src-tauri/resources/rdt_voice_web/locales"
+        if not voice_locales.is_dir():
+            self.skipTest("Generated Dev13/R99 locale resources are absent.")
         for path in voice_locales.glob("*.json"):
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertNotIn(MESSAGE_KEY, data)

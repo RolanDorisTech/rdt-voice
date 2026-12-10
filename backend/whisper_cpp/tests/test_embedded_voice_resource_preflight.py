@@ -19,6 +19,12 @@ class EmbeddedVoiceResourcePreflightTests(unittest.TestCase):
         self.assertIn("RDT_CONNECT_EMBEDDED_VOICE_PREFLIGHT", source)
         self.assertIn("prepare-embedded-rdt-voice.mjs", source)
 
+    @unittest.skipUnless(
+        (CONNECT / "src-tauri/resources/rdt_voice_web").is_dir()
+        and (CONNECT / "src-tauri/resources/rdt_voice_web_manifest.json").is_file()
+        and (CONNECT.parent / "site").is_dir(),
+        "Generated Dev13/R99 web resources and tracked site source are build prerequisites.",
+    )
     def test_shared_preflight_passes_embedded_resource_contract(self):
         # Simulate a clean GitHub runner with no sibling Voice checkout.
         with tempfile.TemporaryDirectory(prefix="rdt-preflight-clean-home-") as home:

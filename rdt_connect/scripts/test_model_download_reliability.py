@@ -399,7 +399,7 @@ class ModelCacheValidationTests(unittest.TestCase):
     def test_cancel_allows_owned_resource_tracker_helper_in_isolated_group(self):
         source = RUST_RS.read_text(encoding="utf-8")
         section = source[source.index("fn model_download_group_members_are_owned"):source.index("fn finish_stopping_model_download_group")]
-        with open("src-tauri/src/main.rs", encoding="utf-8") as rust_source_file:
+        with RUST_RS.open("r", encoding="utf-8") as rust_source_file:
             rust_source = rust_source_file.read()
         validator_start = rust_source.index("fn model_download_group_snapshot_is_owned")
         validator_end = rust_source.index("fn model_download_group_members_are_owned", validator_start)
@@ -681,7 +681,7 @@ class ModelCacheValidationTests(unittest.TestCase):
 
 
     def test_cancel_completion_does_not_claim_model_ready_before_inference(self):
-        source = Path("src-tauri/src/main.rs").read_text(encoding="utf-8")
+        source = RUST_RS.read_text(encoding="utf-8")
         self.assertNotIn(
             "The downloader has been safely stopped and the model is ready to use.",
             source,
@@ -697,7 +697,7 @@ class ModelCacheValidationTests(unittest.TestCase):
 
 
     def test_terminal_finalizer_requires_exact_identity_and_commits_both_stores(self):
-        source = Path("src-tauri/src/main.rs").read_text(encoding="utf-8")
+        source = RUST_RS.read_text(encoding="utf-8")
         self.assertIn("model_download_finalization: Arc<Mutex<()>>", source)
         helper = source[
             source.index("fn finalize_model_download_state_with"):
@@ -721,7 +721,7 @@ class ModelCacheValidationTests(unittest.TestCase):
         self.assertLess(pid_lock.start(), status_lock.start())
 
     def test_worker_and_cancel_use_one_finalization_gate(self):
-        source = Path("src-tauri/src/main.rs").read_text(encoding="utf-8")
+        source = RUST_RS.read_text(encoding="utf-8")
         worker = source[
             source.index("fn start_model_download_blocking("):
             source.index("// Model downloads use their own process group")
@@ -740,7 +740,7 @@ class ModelCacheValidationTests(unittest.TestCase):
         self.assertNotIn("cancel_requested.swap(false", worker)
 
     def test_retry_failure_does_not_release_pid_or_active_download(self):
-        source = Path("src-tauri/src/main.rs").read_text(encoding="utf-8")
+        source = RUST_RS.read_text(encoding="utf-8")
         helper = source[
             source.index("fn publish_model_download_failure_for_identity_with_gate"):
             source.index("fn model_download_group_members_are_owned")
@@ -756,7 +756,7 @@ class ModelCacheValidationTests(unittest.TestCase):
 class ModelDownloadLogCleanupContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open("src-tauri/src/main.rs", encoding="utf-8") as handle:
+        with RUST_RS.open("r", encoding="utf-8") as handle:
             cls.rust_source = handle.read()
 
     def test_log_cleanup_attempts_unlink_after_mutex_poison(self):
@@ -811,7 +811,7 @@ class ModelDownloadLogCleanupContractTests(unittest.TestCase):
 class ModelDownloadInspectionContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open("src-tauri/src/main.rs", encoding="utf-8") as handle:
+        with RUST_RS.open("r", encoding="utf-8") as handle:
             cls.rust_source = handle.read()
 
     def test_downloader_ownership_uses_checked_snapshot(self):
@@ -870,7 +870,7 @@ class ModelDownloadInspectionContractTests(unittest.TestCase):
 class ModelDownloadCheckedStopInspectionContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open("src-tauri/src/main.rs", encoding="utf-8") as handle:
+        with RUST_RS.open("r", encoding="utf-8") as handle:
             cls.rust_source = handle.read()
 
     @staticmethod
@@ -924,7 +924,7 @@ class ModelDownloadCheckedStopInspectionContractTests(unittest.TestCase):
 class ModelDownloadRegistrationMutexContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open("src-tauri/src/main.rs", encoding="utf-8") as handle:
+        with RUST_RS.open("r", encoding="utf-8") as handle:
             cls.rust_source = handle.read()
 
     def test_registration_stores_are_locked_before_spawn(self):

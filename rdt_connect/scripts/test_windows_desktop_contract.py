@@ -26,15 +26,15 @@ class WindowsBrowserContractTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.source = MAIN.read_text(encoding="utf-8")
 
-def test_windows_url_paths_never_use_explorer_as_browser(self):
-    windows_open = block_between(
-        self.source,
-        "fn open_url_windows",
-        "#[tauri::command]\nfn list_available_browsers",
-    )
-    self.assertIn("ShellExecuteW(", windows_open)
-    self.assertIn("browser_id", windows_open)
-    self.assertNotIn("explorer.exe", windows_open.lower())
+    def test_windows_url_paths_never_use_explorer_as_browser(self):
+        windows_open = block_between(
+            self.source,
+            "fn open_url_windows",
+            "#[tauri::command]\nfn list_available_browsers",
+        )
+        self.assertIn("ShellExecuteW(", windows_open)
+        self.assertIn("browser_id", windows_open)
+        self.assertNotIn("explorer.exe", windows_open.lower())
     def test_windows_browser_discovery_checks_registry_and_existing_executable(self) -> None:
         block = block_between(self.source, "fn windows_browser_executable", "#[cfg(windows)]\nfn browser_app_is_installed")
         self.assertIn("let exe_names", block)
@@ -79,14 +79,42 @@ def test_windows_url_paths_never_use_explorer_as_browser(self):
         self.assertIn("$checksum.file -ne $expectedFile", workflow)
         self.assertIn("([string]$checksum.sha).ToLowerInvariant()", workflow)
         self.assertIn("^[0-9a-f]{64}$", workflow)
-    def test_arm64_ffmpeg_preflight_checks_both_executables(self) -> None:
+    def test_arm64_ffmpeg_workflow_uses_shared_verified_downloader(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "windows-arm64-installer.yml").read_text(encoding="utf-8")
-        start = workflow.index("      - name: Prepare Windows ARM64 FFmpeg")
-        end = workflow.index("\n      - name:", start + 1)
-        step = workflow[start:end]
-        self.assertIn("$ffmpegVersion = & (Join-Path $destination 'ffmpeg.exe') -version", step)
-        self.assertIn("$ffprobeVersion = & (Join-Path $destination 'ffprobe.exe') -version", step)
-        self.assertGreaterEqual(step.count("if ($LASTEXITCODE -ne 0)"), 2)
+        workflow_lines = workflow.splitlines()
+        start = next(
+            index for index, line in enumerate(workflow_lines)
+            if line.startswith("      - name: Prepare Windows ARM64 FFmpeg")
+        )
+        end = next(
+            (
+                index for index in range(start + 1, len(workflow_lines))
+                if workflow_lines[index].startswith("      - name: ")
+            ),
+            len(workflow_lines),
+        )
+        step_lines = workflow_lines[start:end]
+        helper = (ROOT / ".github" / "scripts" / "download-pinned-ffmpeg.ps1").read_text(encoding="utf-8")
+
+        self.assertTrue(any("$downloader = Join-Path $env:GITHUB_WORKSPACE" in line and "download-pinned-ffmpeg.ps1" in line for line in step_lines))
+        self.assertTrue(any("& $downloader -Architecture 'arm64' -Destination $destination" in line for line in step_lines))
+        self.assertTrue(any("Test-Path -LiteralPath (Join-Path $destination 'ffmpeg.exe')" in line for line in step_lines))
+        self.assertTrue(any("RDT_FFMPEG_DIR=$destination" in line for line in step_lines))
+
+        self.assertIn("$ffmpegExe = Get-ChildItem -LiteralPath $extract -Filter ffmpeg.exe -File -Recurse", helper)
+        self.assertIn("$ffprobeExe = Get-ChildItem -LiteralPath $extract -Filter ffprobe.exe -File -Recurse", helper)
+        self.assertIn("if (-not $ffmpegExe -or -not $ffprobeExe -or", helper)
+        self.assertIn("$ffmpegExe.Directory.FullName -ne $ffprobeExe.Directory.FullName", helper)
+        self.assertIn("$expectedMachine = [int]$archPin.pe_machine", helper)
+        self.assertIn("foreach ($binary in @($ffmpegExe, $ffprobeExe))", helper)
+        self.assertIn("$machine = Get-PeMachine $binary.FullName", helper)
+        self.assertIn("if ($machine -ne $expectedMachine)", helper)
+        self.assertIn("$versionText = (& $ffmpegExe.FullName -version 2>&1 | Out-String)", helper)
+        self.assertIn("$probeVersion = (& $ffprobeExe.FullName -version 2>&1 | Out-String)", helper)
+        self.assertIn("$buildConf = (& $ffmpegExe.FullName -buildconf 2>&1 | Out-String)", helper)
+        self.assertIn("if ($buildConf -match '--enable-gpl|--enable-nonfree')", helper)
+        self.assertIn('Copy-Item -LiteralPath $ffmpegExe.FullName -Destination (Join-Path $Destination "ffmpeg.exe") -Force', helper)
+        self.assertIn('Copy-Item -LiteralPath $ffprobeExe.FullName -Destination (Join-Path $Destination "ffprobe.exe") -Force', helper)
 
 
 class WindowsTlsContractTests(unittest.TestCase):

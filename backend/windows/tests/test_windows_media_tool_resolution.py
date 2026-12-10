@@ -9,13 +9,16 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 WINDOWS_BACKEND = ROOT / "backend" / "windows"
-if str(WINDOWS_BACKEND) not in sys.path:
-    sys.path.insert(0, str(WINDOWS_BACKEND))
-
-from media_tools import resolve_media_tool
+from backend.windows.media_tools import resolve_media_tool
 
 
 class WindowsMediaToolResolutionTests(unittest.TestCase):
+    def test_resolver_import_is_namespaced_to_windows_backend(self) -> None:
+        self.assertEqual(
+            Path(resolve_media_tool.__code__.co_filename).resolve(),
+            (WINDOWS_BACKEND / "media_tools.py").resolve(),
+        )
+
     def test_explicit_override_wins(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             override = str(Path(temp) / "custom-ffmpeg.exe")

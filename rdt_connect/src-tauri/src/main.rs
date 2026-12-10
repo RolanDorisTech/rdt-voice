@@ -9781,6 +9781,7 @@ fn first_start_report_is_usable(report_path: &Path, model: &str) -> bool {
         )
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 fn first_start_progress_event(progress: &Value) -> Option<Value> {
     let phase = progress.get("phase").and_then(Value::as_str)?;
     if phase.is_empty()
@@ -9814,6 +9815,7 @@ fn first_start_progress_event(progress: &Value) -> Option<Value> {
     Some(payload)
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 fn first_start_cpu_readiness_passed(progress: &Value) -> bool {
     progress.get("phase").and_then(Value::as_str) == Some("cpu-readiness-complete")
         && progress.get("verified").and_then(Value::as_bool) == Some(true)

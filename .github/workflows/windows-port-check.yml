@@ -2,6 +2,12 @@ name: RDT Connect Windows Port Check
 
 on:
   workflow_dispatch:
+    inputs:
+      reuse_run_id:
+        description: "Optional prior run ID from this same workflow and commit; provenance is verified before reuse."
+        required: false
+        type: string
+        default: ""
   push:
     branches:
       - "windows-port-*"
@@ -16,6 +22,7 @@ on:
       - ".github/workflows/windows-port-check.yml"
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -63,12 +70,52 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'First-start cancellation contract failed.' }
           python -u backend/whisper_cpp/tests/test_first_start_session_budget_contract.py
           if ($LASTEXITCODE -ne 0) { throw 'First-start session-budget contract failed.' }
+          python -u backend/whisper_cpp/tests/test_native_build_artifact_manifest.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native artifact provenance contract failed.' }
+          python -u backend/whisper_cpp/tests/test_native_artifact_run_validation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native artifact run-reuse contract failed.' }
+          python -u backend/whisper_cpp/tests/test_native_artifact_reuse_workflow_contract.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native artifact workflow contract failed.' }
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: rdt_connect/src-tauri -> target
 
+
+      - name: Remove stale Windows compile output after cache restore
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifactDir = "rdt_connect/src-tauri/target/${{ matrix.rust-target }}/release"
+          $reuseDir = "rdt_connect/src-tauri/target/reuse-candidate"
+          if (Test-Path -LiteralPath $reuseDir) {
+            Remove-Item -LiteralPath $reuseDir -Recurse -Force
+          }
+          if (Test-Path -LiteralPath $reuseDir) {
+            throw 'Could not remove cached reuse-candidate directory.'
+          }
+          New-Item -ItemType Directory -Force -Path $artifactDir
+          $paths = @(
+            "$artifactDir/rdt-connect-desktop.exe",
+            "$artifactDir/rdt-connect-desktop.exe.manifest.json"
+          )
+          foreach ($path in $paths) {
+            if (Test-Path -LiteralPath $path) {
+              Remove-Item -LiteralPath $path -Force
+            }
+            if (Test-Path -LiteralPath $path) {
+              throw "Could not remove stale compile output: $path"
+            }
+          }
+          $marker = "$artifactDir/rdt-connect-ci-cleanup-run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.marker"
+          if (Test-Path -LiteralPath $marker) {
+            Remove-Item -LiteralPath $marker -Force
+          }
+          [System.IO.File]::WriteAllText($marker, "$env:GITHUB_RUN_ID/$env:GITHUB_RUN_ATTEMPT")
+          if (-not (Test-Path -LiteralPath $marker)) {
+            throw 'Failed to create current-run cleanup marker.'
+          }
       - name: Install frontend dependencies
         working-directory: rdt_connect
         run: npm ci
@@ -177,14 +224,96 @@ jobs:
         working-directory: rdt_connect
         run: npm run test:versioning
 
+      - name: Find reusable Windows compile artifact from prior run
+        id: reuse_candidate
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_run_id != '' }}
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_RUN_ID: ${{ inputs.reuse_run_id }}
+        run: >-
+          python rdt_connect/scripts/validate_native_artifact_run.py select
+          --source-run-id "$env:SOURCE_RUN_ID"
+          --platform windows
+          --architecture "${{ matrix.arch }}"
+          --workflow-file ".github/workflows/windows-port-check.yml"
+          --job-name "Windows ${{ matrix.arch }} compile check"
+
+      - name: Download selected Windows compile artifact
+        id: download_reuse
+        if: ${{ steps.reuse_candidate.outputs.artifact_id != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v7.0.0
+        with:
+          artifact-ids: ${{ steps.reuse_candidate.outputs.artifact_id }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: rdt_connect/src-tauri/target/reuse-candidate
+
+      - name: Verify and stage reusable Windows executable
+        id: reuse
+        if: ${{ steps.reuse_candidate.outputs.artifact_id != '' && steps.download_reuse.outcome == 'success' }}
+        shell: pwsh
+        env:
+          SOURCE_RUN_ID: ${{ inputs.reuse_run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.reuse_candidate.outputs.attempt }}
+        run: >-
+          python rdt_connect/scripts/validate_native_artifact_run.py stage
+          --repo-root "$env:GITHUB_WORKSPACE"
+          --download-directory "rdt_connect/src-tauri/target/reuse-candidate"
+          --destination-artifact "rdt_connect/src-tauri/target/${{ matrix.rust-target }}/release/rdt-connect-desktop.exe"
+          --platform windows --architecture "${{ matrix.arch }}"
+          --rust-target "${{ matrix.rust-target }}" --build-marker "${{ matrix.build-marker }}"
+          --workflow-file ".github/workflows/windows-port-check.yml"
+          --workflow-name "RDT Connect Windows Port Check"
+          --expected-run-id "$env:SOURCE_RUN_ID"
+          --expected-run-attempt "$env:SOURCE_RUN_ATTEMPT"
+          --expected-ref "$env:GITHUB_REF"
+          --expected-job-id "windows-architecture-check"
+          --expected-artifact-id "${{ steps.reuse_candidate.outputs.artifact_id }}"
+          --expected-artifact-name "${{ steps.reuse_candidate.outputs.artifact_name }}"
+
       - name: Compile native Windows app (no installer yet)
+        if: ${{ steps.reuse.outputs.reused != 'true' }}
         working-directory: rdt_connect
         run: npx tauri build --target ${{ matrix.rust-target }} --config src-tauri/tauri.windows.check.conf.json --no-bundle
 
-      - name: Upload compile-check executable (not a release build)
+      - name: Write native Windows compile artifact provenance
+        shell: pwsh
+        env:
+          REUSED_FROM_RUN_ID: ${{ steps.reuse.outputs.reuse_from_run_id }}
+          REUSED_FROM_RUN_ATTEMPT: ${{ steps.reuse.outputs.reuse_from_run_attempt }}
+          REUSED_FROM_ARTIFACT_ID: ${{ steps.reuse.outputs.reuse_from_artifact_id }}
+          REUSED_FROM_ARTIFACT_NAME: ${{ steps.reuse.outputs.reuse_from_artifact_name }}
+          REUSED_FROM_MANIFEST_SHA256: ${{ steps.reuse.outputs.reuse_from_manifest_sha256 }}
+          REUSED_FROM_ARTIFACT_SHA256: ${{ steps.reuse.outputs.reuse_from_artifact_sha256 }}
+        run: |
+          python rdt_connect/scripts/native_build_artifact.py create `
+            --repo-root "$env:GITHUB_WORKSPACE" `
+            --artifact "rdt_connect/src-tauri/target/${{ matrix.rust-target }}/release/rdt-connect-desktop.exe" `
+            --output "rdt_connect/src-tauri/target/${{ matrix.rust-target }}/release/rdt-connect-desktop.exe.manifest.json" `
+            --platform windows `
+            --architecture "${{ matrix.arch }}" `
+            --rust-target "${{ matrix.rust-target }}" `
+            --build-marker "${{ matrix.build-marker }}" `
+            --workflow-file ".github/workflows/windows-port-check.yml" `
+            --reused-from-run-id "$env:REUSED_FROM_RUN_ID" `
+            --reused-from-run-attempt "$env:REUSED_FROM_RUN_ATTEMPT" `
+            --reused-from-artifact-id "$env:REUSED_FROM_ARTIFACT_ID" `
+            --reused-from-artifact-name "$env:REUSED_FROM_ARTIFACT_NAME" `
+            --reused-from-manifest-sha256 "$env:REUSED_FROM_MANIFEST_SHA256" `
+            --reused-from-artifact-sha256 "$env:REUSED_FROM_ARTIFACT_SHA256"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows artifact provenance creation failed.' }
+
+
+      - name: Upload compile-check executable and provenance (not a release build)
+        if: ${{ !cancelled() && hashFiles(format('rdt_connect/src-tauri/target/{0}/release/rdt-connect-ci-cleanup-run-{1}-{2}.marker', matrix.rust-target, github.run_id, github.run_attempt)) != '' && hashFiles(format('rdt_connect/src-tauri/target/{0}/release/rdt-connect-desktop.exe', matrix.rust-target)) != '' && hashFiles(format('rdt_connect/src-tauri/target/{0}/release/rdt-connect-desktop.exe.manifest.json', matrix.rust-target)) != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rdt-connect-windows-${{ matrix.arch }}-compile-check
-          path: rdt_connect/src-tauri/target/${{ matrix.rust-target }}/release/rdt-connect-desktop.exe
+          name: rdt-connect-windows-${{ matrix.arch }}-compile-check-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            rdt_connect/src-tauri/target/${{ matrix.rust-target }}/release/rdt-connect-desktop.exe
+            rdt_connect/src-tauri/target/${{ matrix.rust-target }}/release/rdt-connect-desktop.exe.manifest.json
           if-no-files-found: error
           retention-days: 7

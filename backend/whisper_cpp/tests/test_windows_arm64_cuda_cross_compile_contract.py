@@ -64,6 +64,15 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("-PrebuiltCudaWorkerManifest", self.workflow)
         self.assertIn("-RequireGpuWorker", self.workflow)
 
+    def test_arm64_cuda_cross_build_requires_explicit_sass_and_single_ptx(self):
+        inputs = (ROOT / ".github/scripts/prepare-windows-arm64-cuda-worker-inputs.ps1").read_text(encoding="utf-8")
+        policy = (ROOT / "rdt_connect/scripts/cuda_architecture_policy.py").read_text(encoding="utf-8")
+        self.assertIn("^\\d+[af]?-(real|virtual)$", inputs)
+        self.assertIn("exactly one -virtual PTX target", inputs)
+        self.assertIn("parse_cuda_architectures", self.artifact_helper)
+        self.assertIn("cuda_architecture_policy.py", self.artifact_helper)
+        self.assertIn("exactly one -virtual PTX target", policy)
+
     def test_bundle_packager_validates_and_stages_the_pinned_prebuilt_worker(self):
         for value in (
             "PrebuiltCudaWorker",
@@ -79,6 +88,8 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("if ($EnableCuda -and -not $hasPrebuiltCudaWorker", self.bundle)
         self.assertIn("Build-WorkerVariant -Variant 'cuda'", self.bundle)
         self.assertIn("0xAA64", self.artifact_helper)
+        self.assertIn("cuda_architecture_policy.py", self.artifact_helper)
+        self.assertIn("invalid RDT_CUDA_ARCHITECTURES SASS/PTX policy", self.artifact_helper)
         self.assertIn("verify-package", self.bundle)
         self.assertIn("--expected-repository $env:GITHUB_REPOSITORY", self.bundle)
         self.assertIn("--expected-ref $env:GITHUB_REF", self.bundle)

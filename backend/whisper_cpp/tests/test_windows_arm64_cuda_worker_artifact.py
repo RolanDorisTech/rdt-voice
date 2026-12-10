@@ -33,7 +33,7 @@ INSTALLER_MD5 = {
 
 def make_environment(**overrides):
     environment = {
-        "cuda_architectures": "75;86;89",
+        "cuda_architectures": "75-real;86-real;89-virtual",
         "runner": dict(RUNNER),
         "toolchain": dict(TOOLCHAIN),
         "cuda_installer_md5": dict(INSTALLER_MD5),
@@ -139,13 +139,18 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
             artifact.verify_artifact(current, self.manifest, self.worker)
 
     def test_cuda_architecture_change_invalidates_component_cache(self):
-        changed = make_environment(cuda_architectures="86;89;90")
+        changed = make_environment(cuda_architectures="86-real;89-real;90-virtual")
         current = artifact.prepare_inputs(self.root, changed)
         with self.assertRaisesRegex(artifact.ArtifactError, "fingerprint mismatch"):
             artifact.verify_artifact(current, self.manifest, self.worker)
 
     def test_missing_native_architecture_selection_fails_closed(self):
-        for value in ("", "native", "75;;86", "75;75", "75;sm_86", "75; 86;90.0"):
+        for value in (
+            "", "native", "75;;86-real", "75-real;75-real;89-virtual",
+            "75-real;86-virtual;89-virtual", "75-virtual", "75;86-real;89-virtual",
+            "75-real; 86-real;89-virtual", "75-real;86-real;90.0-virtual",
+            "75-real;sm_86-virtual",
+        ):
             changed = make_environment(cuda_architectures=value)
             with self.subTest(value=value), self.assertRaises(artifact.ArtifactError):
                 artifact.prepare_inputs(self.root, changed)
@@ -185,27 +190,27 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
 
     def test_manifest_input_fingerprint_tampering_is_rejected(self):
         tampered = json.loads(json.dumps(self.manifest))
-        tampered["inputs"]["cuda_architectures"] = ["90"]
+        tampered["inputs"]["cuda_architectures"] = ["90-real"]
         with self.assertRaisesRegex(artifact.ArtifactError, "fingerprint is invalid"):
             artifact.verify_artifact(self.inputs, tampered, self.worker)
 
     def test_package_side_verification_rechecks_current_source_and_configuration(self):
         artifact.verify_package(
-            self.root, self.manifest, self.worker, "75;86;89",
+            self.root, self.manifest, self.worker, "75-real;86-real;89-virtual",
             expected_repository="RolanDorisTech/rdt-voice",
             expected_ref="refs/heads/validation/windows-linux-release",
         )
         with self.assertRaisesRegex(artifact.ArtifactError, "repository"):
             artifact.verify_package(
-                self.root, self.manifest, self.worker, "75;86;89",
+                self.root, self.manifest, self.worker, "75-real;86-real;89-virtual",
                 expected_repository="someone/else",
                 expected_ref="refs/heads/validation/windows-linux-release",
             )
         with self.assertRaisesRegex(artifact.ArtifactError, "architectures do not match"):
-            artifact.verify_package(self.root, self.manifest, self.worker, "75;86")
+            artifact.verify_package(self.root, self.manifest, self.worker, "75-real;86-virtual")
         with self.assertRaisesRegex(artifact.ArtifactError, "repository"):
             artifact.verify_package(
-                self.root, self.manifest, self.worker, "75;86;89",
+                self.root, self.manifest, self.worker, "75-real;86-real;89-virtual",
                 expected_repository="someone/else",
                 expected_ref="refs/heads/validation/windows-linux-release",
             )
@@ -213,7 +218,7 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
         source.write_text("changed cmake\n", encoding="utf-8")
         with self.assertRaisesRegex(artifact.ArtifactError, "different source files"):
             artifact.verify_package(
-                self.root, self.manifest, self.worker, "75;86;89",
+                self.root, self.manifest, self.worker, "75-real;86-real;89-virtual",
                 expected_repository="RolanDorisTech/rdt-voice",
                 expected_ref="refs/heads/validation/windows-linux-release",
             )

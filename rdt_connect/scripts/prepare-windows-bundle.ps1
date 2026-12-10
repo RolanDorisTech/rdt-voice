@@ -106,9 +106,15 @@ if ($hasPrebuiltCudaWorker -and (-not $EnableCuda -or $TargetArch -ne 'ARM64')) 
 if ($EnableCuda) {
   $cudaArchitectureList = @($CudaArchitectures -split ';' | ForEach-Object { $_.Trim() })
   if ([string]::IsNullOrWhiteSpace($CudaArchitectures) -or
-      @($cudaArchitectureList | Where-Object { $_ -notmatch '^[0-9]+[af]?(-real|-virtual)?$' }).Count -gt 0 -or
+      $CudaArchitectures -match '\s' -or
+      @($cudaArchitectureList | Where-Object { $_ -notmatch '^[0-9]+[af]?-(real|virtual)$' }).Count -gt 0 -or
       @($cudaArchitectureList | Select-Object -Unique).Count -ne $cudaArchitectureList.Count) {
-    throw 'RDT_CUDA_ARCHITECTURES must be a non-empty semicolon-separated list of unique numeric CUDA architectures.'
+    throw 'RDT_CUDA_ARCHITECTURES must contain unique explicit <compute>-real SASS targets and exactly one <compute>-virtual PTX target.'
+  }
+  $realCudaArchitectures = @($cudaArchitectureList | Where-Object { $_ -match '-real$' })
+  $virtualCudaArchitectures = @($cudaArchitectureList | Where-Object { $_ -match '-virtual$' })
+  if ($realCudaArchitectures.Count -lt 1 -or $virtualCudaArchitectures.Count -ne 1) {
+    throw 'RDT_CUDA_ARCHITECTURES requires at least one -real SASS target and exactly one -virtual PTX target.'
   }
 }
 if ($EnableCuda -and -not $hasPrebuiltCudaWorker -and

@@ -295,16 +295,7 @@ jobs:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import os, re, sys
-          raw = os.environ.get("RDT_CUDA_ARCHITECTURES", "")
-          tokens = [item.strip() for item in raw.split(";")]
-          pattern = re.compile(r"^[0-9]+[af]?(-real|-virtual)?$")
-          if not raw.strip() or any(not pattern.fullmatch(item) for item in tokens) or len(tokens) != len(set(tokens)):
-              raise SystemExit("STOP: configure the approved RDT_CUDA_ARCHITECTURES repository variable with unique numeric SASS/PTX targets; native/default inference is prohibited.")
-          print("PASS: explicit CUDA architecture list validated; no target values were inferred.")
-          PY
-
+          python3 rdt_connect/scripts/cuda_architecture_policy.py --value "$RDT_CUDA_ARCHITECTURES"
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
         shell: bash
         run: |

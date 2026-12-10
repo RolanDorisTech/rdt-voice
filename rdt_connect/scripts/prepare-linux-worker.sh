@@ -55,18 +55,10 @@ fi
 CUDA_ARCHITECTURES="${RDT_CUDA_ARCHITECTURES:-}"
 if [[ "$CUDA_MODE" == ON ]]; then
   if [[ -z "$CUDA_ARCHITECTURES" ]]; then
-    echo "STOP: RDT_CUDA_ARCHITECTURES must be set to the approved numeric target list." >&2
+    echo "STOP: RDT_CUDA_ARCHITECTURES must contain explicit SASS and PTX targets." >&2
     exit 5
   fi
-  IFS=';' read -r -a cuda_arch_list <<< "$CUDA_ARCHITECTURES"
-  declare -A seen_cuda_arch=()
-  for cuda_arch in "${cuda_arch_list[@]}"; do
-    if [[ ! "$cuda_arch" =~ ^[0-9]+[af]?(-real|-virtual)?$ || -n "${seen_cuda_arch[$cuda_arch]:-}" ]]; then
-      echo "STOP: RDT_CUDA_ARCHITECTURES must contain unique numeric targets separated by semicolons." >&2
-      exit 5
-    fi
-    seen_cuda_arch[$cuda_arch]=1
-  done
+  "$PYTHON" "$REPO_ROOT/rdt_connect/scripts/cuda_architecture_policy.py" --value "$CUDA_ARCHITECTURES"
 fi
 if [[ "$CUDA_MODE" == ON ]] && ! command -v nvcc >/dev/null 2>&1; then
   echo "RDT_ENABLE_CUDA requested, but nvcc is missing. Install a compatible CUDA Toolkit." >&2

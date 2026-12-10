@@ -8,10 +8,16 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $architectures = @($CudaArchitectures.Split(';') | ForEach-Object { $_.Trim() })
-if ($architectures.Count -eq 0 -or
-    @($architectures | Where-Object { $_ -notmatch '^\d+$' }).Count -gt 0 -or
+if ([string]::IsNullOrWhiteSpace($CudaArchitectures) -or
+    $CudaArchitectures -match '\s' -or
+    @($architectures | Where-Object { $_ -notmatch '^\d+[af]?-(real|virtual)$' }).Count -gt 0 -or
     @($architectures | Select-Object -Unique).Count -ne $architectures.Count) {
-  throw 'RDT_CUDA_ARCHITECTURES must be a non-empty semicolon-separated list of unique numeric CUDA architectures.'
+  throw 'RDT_CUDA_ARCHITECTURES must contain unique explicit <compute>-real SASS targets and exactly one <compute>-virtual PTX target.'
+}
+$realArchitectures = @($architectures | Where-Object { $_ -match '-real$' })
+$virtualArchitectures = @($architectures | Where-Object { $_ -match '-virtual$' })
+if ($realArchitectures.Count -lt 1 -or $virtualArchitectures.Count -ne 1) {
+  throw 'RDT_CUDA_ARCHITECTURES requires at least one -real SASS target and exactly one -virtual PTX target.'
 }
 
 $runnerArchitecture = [string]$env:RUNNER_ARCH

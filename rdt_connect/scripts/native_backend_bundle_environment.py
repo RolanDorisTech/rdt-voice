@@ -13,6 +13,11 @@ import subprocess
 import sys
 from typing import Any
 
+try:
+    from .cuda_architecture_policy import parse_cuda_architectures
+except ImportError:  # direct script execution from GitHub Actions
+    from cuda_architecture_policy import parse_cuda_architectures
+
 
 def _run(argv: list[str], label: str, *, allow_nonzero: bool = False) -> str:
     if argv[0] == "cl" and os.name == "nt":
@@ -224,10 +229,16 @@ def main() -> int:
             "cuda_architectures": manifest.get("inputs", {}).get("cuda_architectures"),
         }
 
+    cuda_architectures = os.environ.get("RDT_CUDA_ARCHITECTURES", "")
+    try:
+        cuda_architecture_tokens = parse_cuda_architectures(cuda_architectures)
+    except ValueError as exc:
+        raise SystemExit(f"invalid RDT_CUDA_ARCHITECTURES policy: {exc}") from exc
+
     configuration = {
         "target": f"{args.platform}-{args.architecture}",
         "whisper_cpp_pin": os.environ.get("WHISPER_CPP_PIN", "") or whisper_commit,
-        "cuda_architectures": os.environ.get("RDT_CUDA_ARCHITECTURES", ""),
+        "cuda_architectures": ";".join(cuda_architecture_tokens),
         "cuda_toolkit": "13.5",
         "vulkan_required": True,
         "cuda_required": True,

@@ -20,6 +20,11 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+try:
+    from .cuda_architecture_policy import parse_cuda_architectures
+except ImportError:  # direct script execution from GitHub Actions
+    from cuda_architecture_policy import parse_cuda_architectures
+
 SCHEMA = "rdt-windows-arm64-cuda-worker"
 SCHEMA_VERSION = 2
 ARTIFACT_NAME = "rdt-windows-arm64-cuda-worker"
@@ -49,6 +54,7 @@ INSTALLER_NAMES = (
 SOURCE_FILES = (
     ".github/scripts/build-windows-arm64-cuda-worker.ps1",
     ".github/scripts/prepare-windows-arm64-cuda-worker-inputs.ps1",
+    "rdt_connect/scripts/cuda_architecture_policy.py",
     ".github/workflows/actions.lock",
     ".github/workflows/windows-arm64-installer.yml",
     ".github/workflows/windows-linux-native-qualification.yml",
@@ -121,16 +127,10 @@ def _source_inventory(root: pathlib.Path) -> list[dict[str, Any]]:
 
 
 def _parse_cuda_architectures(value: str) -> list[str]:
-    if not isinstance(value, str) or not value.strip():
-        raise ArtifactError("RDT_CUDA_ARCHITECTURES is required; no CUDA target was selected")
-    parts = [part.strip() for part in value.split(";")]
-    if any(not part or not part.isdecimal() for part in parts):
-        raise ArtifactError(
-            "RDT_CUDA_ARCHITECTURES must be a semicolon-separated list of numeric CUDA architectures"
-        )
-    if len(set(parts)) != len(parts):
-        raise ArtifactError("RDT_CUDA_ARCHITECTURES contains duplicate targets")
-    return parts
+    try:
+        return parse_cuda_architectures(value)
+    except ValueError as exc:
+        raise ArtifactError(f"invalid RDT_CUDA_ARCHITECTURES SASS/PTX policy: {exc}") from exc
 
 
 def _validate_environment(environment: Any) -> dict[str, Any]:

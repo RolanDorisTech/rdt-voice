@@ -128,8 +128,16 @@ $env:CUDA_PATH = $cudaRoot
 $env:CUDAToolkit_ROOT = $cudaRoot
 $env:CUDACXX = $nvcc
 $env:PATH = "$(Join-Path $cudaRoot 'bin');$env:PATH"
-& $nvcc --version
-if ($LASTEXITCODE -ne 0) { throw 'CUDA nvcc version check failed.' }
+$nvccOutput = & $nvcc --version
+if ($LASTEXITCODE -ne 0 -or ($nvccOutput -join "`n") -notmatch 'release 13\.5') {
+  throw "Expected CUDA 13.5 nvcc; compiler verification failed: $($nvccOutput -join '; ')"
+}
+$nvccOutput
+python (Join-Path $repoRoot 'rdt_connect/scripts/cuda_architecture_policy.py') `
+  --value $CudaArchitectures --nvcc $nvcc
+if ($LASTEXITCODE -ne 0) {
+  throw 'Configured CUDA SASS/PTX targets are not supported by the CUDA 13.5 cross-build compiler.'
+}
 
 $whisperRoot = Join-Path $env:RUNNER_TEMP 'rdt-pinned-whisper-cpp-arm64'
 if (Test-Path -LiteralPath $whisperRoot) {

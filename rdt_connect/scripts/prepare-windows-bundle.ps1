@@ -117,9 +117,16 @@ if ($EnableCuda) {
     throw 'RDT_CUDA_ARCHITECTURES requires at least one -real SASS target and exactly one -virtual PTX target.'
   }
 }
-if ($EnableCuda -and -not $hasPrebuiltCudaWorker -and
-    -not (Get-Command nvcc -ErrorAction SilentlyContinue)) {
-  throw 'CUDA was requested, but nvcc is unavailable. Install a compatible CUDA Toolkit or supply a verified ARM64 prebuilt worker.'
+if ($EnableCuda -and -not $hasPrebuiltCudaWorker) {
+  $nvccCommand = Get-Command nvcc -ErrorAction SilentlyContinue
+  if (-not $nvccCommand) {
+    throw 'CUDA was requested, but nvcc is unavailable. Install a compatible CUDA Toolkit.'
+  }
+  & $pythonExe (Join-Path $RepoRoot 'rdt_connect/scripts/cuda_architecture_policy.py') `
+    --value $CudaArchitectures --nvcc $nvccCommand.Source
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Configured CUDA SASS/PTX targets are not supported by the installed nvcc.'
+  }
 }
 function Get-PeMachine([string]$Path) {
   $stream = [IO.File]::OpenRead($Path)

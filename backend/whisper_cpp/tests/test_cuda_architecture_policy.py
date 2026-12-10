@@ -1,10 +1,15 @@
 from pathlib import Path
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "rdt_connect/scripts"))
-from cuda_architecture_policy import parse_cuda_architectures  # noqa: E402
+from cuda_architecture_policy import (  # noqa: E402
+    parse_cuda_architectures,
+    validate_cuda_architectures_against_nvcc,
+)
 
 
 class CudaArchitecturePolicyTests(unittest.TestCase):
@@ -28,6 +33,11 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
         windows_bundle = (ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1").read_text(encoding="utf-8")
         cmake = (ROOT / "backend/whisper_cpp/worker/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("cuda_architecture_policy.py", linux_worker)
+        self.assertIn("--nvcc", linux_worker)
+        arm64_build = (ROOT / ".github/scripts/build-windows-arm64-cuda-worker.ps1").read_text(encoding="utf-8")
+        self.assertIn("--nvcc", windows_bundle)
+        self.assertIn("--nvcc", arm64_build)
+        self.assertIn("release 13\\.5", arm64_build)
         self.assertIn("cuda_architecture_policy.py --value", linux_workflow)
         self.assertIn("parse_cuda_architectures", windows_environment)
         self.assertIn("-real SASS targets", windows_arm64_input)
@@ -55,6 +65,68 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_cuda_architectures(value)
+
+
+    def test_nvcc_supports_configured_sass_and_ptx_targets(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"], 0, stdout="sm_75 sm_86 sm_90\n"
+            ),
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-arch"], 0, stdout="compute_75 compute_86 compute_90\n"
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs) as run:
+            result = validate_cuda_architectures_against_nvcc(
+                "75-real;86-real;90-virtual", "nvcc"
+            )
+        self.assertEqual(result, ["75-real", "86-real", "90-virtual"])
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [["nvcc", "--list-gpu-code"], ["nvcc", "--list-gpu-arch"]],
+        )
+
+    def test_rejects_sass_target_missing_from_installed_nvcc(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"], 0, stdout="sm_75 sm_90\n"
+            ),
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-arch"], 0, stdout="compute_75 compute_90\n"
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(ValueError, "configured SASS targets are not supported by this nvcc: 86"):
+                validate_cuda_architectures_against_nvcc(
+                    "75-real;86-real;90-virtual", "nvcc"
+                )
+
+    def test_rejects_ptx_target_missing_from_installed_nvcc(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"], 0, stdout="sm_75 sm_86\n"
+            ),
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-arch"], 0, stdout="compute_75 compute_86\n"
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(ValueError, "configured PTX targets are not supported by this nvcc: 90"):
+                validate_cuda_architectures_against_nvcc(
+                    "75-real;86-real;90-virtual", "nvcc"
+                )
+
+    def test_rejects_nvcc_probe_failure(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"], 2, stdout="nvcc probe failed\n"
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(ValueError, "failed with exit code 2"):
+                validate_cuda_architectures_against_nvcc(
+                    "75-real;90-virtual", "nvcc"
+                )
 
 
 if __name__ == "__main__":

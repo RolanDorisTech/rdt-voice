@@ -58,11 +58,13 @@ if [[ "$CUDA_MODE" == ON ]]; then
     echo "STOP: RDT_CUDA_ARCHITECTURES must contain explicit SASS and PTX targets." >&2
     exit 5
   fi
-  "$PYTHON" "$REPO_ROOT/rdt_connect/scripts/cuda_architecture_policy.py" --value "$CUDA_ARCHITECTURES"
 fi
 if [[ "$CUDA_MODE" == ON ]] && ! command -v nvcc >/dev/null 2>&1; then
   echo "RDT_ENABLE_CUDA requested, but nvcc is missing. Install a compatible CUDA Toolkit." >&2
   exit 5
+fi
+if [[ "$CUDA_MODE" == ON ]]; then
+  "$PYTHON" "$REPO_ROOT/rdt_connect/scripts/cuda_architecture_policy.py" --value "$CUDA_ARCHITECTURES" --nvcc "$(command -v nvcc)"
 fi
 if [[ "$VULKAN_MODE" == ON ]] && ! command -v glslc >/dev/null 2>&1; then
   echo "RDT_ENABLE_VULKAN requested, but glslc is missing. Install the Vulkan SDK/toolchain." >&2

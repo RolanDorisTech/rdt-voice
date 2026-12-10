@@ -128,6 +128,13 @@ class NativeArtifactManifestTests(unittest.TestCase):
         target_patch.start()
         self.addCleanup(target_patch.stop)
 
+        # GitHub Actions exports the real workflow SHA. This fixture uses
+        # a separate temporary Git repository, so do not bind its manifest
+        # to the enclosing workflow's commit.
+        github_sha_patch = patch.dict(MODULE.os.environ, {"GITHUB_SHA": ""})
+        github_sha_patch.start()
+        self.addCleanup(github_sha_patch.stop)
+
         manifest = MODULE.create_manifest(
             self.root,
             str(self.artifact),

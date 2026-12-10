@@ -10,7 +10,7 @@ $ProgressPreference = 'SilentlyContinue'
 $architectures = @($CudaArchitectures.Split(';') | ForEach-Object { $_.Trim() })
 if ([string]::IsNullOrWhiteSpace($CudaArchitectures) -or
     $CudaArchitectures -match '\s' -or
-    @($architectures | Where-Object { $_ -notmatch '^\d+[af]?-(real|virtual)$' }).Count -gt 0 -or
+    @($architectures | Where-Object { $_ -notmatch '^[1-9][0-9]*-(real|virtual)$' }).Count -gt 0 -or
     @($architectures | Select-Object -Unique).Count -ne $architectures.Count) {
   throw 'RDT_CUDA_ARCHITECTURES must contain unique explicit <compute>-real SASS targets and exactly one <compute>-virtual PTX target.'
 }

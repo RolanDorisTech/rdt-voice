@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
+import sys
 
-_TOKEN = re.compile(r"^(?P<arch>[0-9]+[af]?)-(?P<kind>real|virtual)$")
+_TOKEN = re.compile(r"^(?P<arch>[1-9][0-9]*)-(?P<kind>real|virtual)$")
 
 
 def parse_cuda_architectures(value: str) -> list[str]:
@@ -40,22 +41,54 @@ def _query_nvcc_architectures(nvcc: str, option: str, prefix: str) -> set[str]:
     completed = subprocess.run(
         command,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
         check=False,
     )
-    output = completed.stdout or ""
-    if output:
-        print(output, end="" if output.endswith("\n") else "\n")
+    stdout = completed.stdout or ""
+    stderr = completed.stderr or ""
+
+    # Preserve the compiler's original diagnostics for the build log.
+    if stdout:
+        print(stdout, end="" if stdout.endswith("\n") else "\n")
+    if stderr:
+        print(f"NVCC_STDERR={option}", file=sys.stderr)
+        print(stderr, end="" if stderr.endswith("\n") else "\n", file=sys.stderr)
+
     if completed.returncode != 0:
         raise ValueError(
             f"nvcc {option} failed with exit code {completed.returncode}"
         )
-    supported = set(
-        re.findall(rf"(?<![A-Za-z0-9_]){prefix}_([0-9]+[af]?)(?![A-Za-z0-9_])", output)
-    )
+
+    # NVCC documents these options as listing non-architecture-specific
+    # sm_XX and compute_XX targets. Accept whitespace or comma delimiters,
+    # but reject banners, warnings, suffix variants and any other text.
+    # Strip ANSI CSI sequences only from the private parsing copy; the
+    # original stdout/stderr above remain unchanged in the terminal log.
+    parsing_output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", stdout)
+    raw_tokens = [
+        token
+        for token in re.split(r"[\s,]+", parsing_output.strip())
+        if token
+    ]
+    token_pattern = re.compile(rf"{re.escape(prefix)}_([1-9][0-9]*)")
+    supported: set[str] = set()
+    unexpected: list[str] = []
+
+    for token in raw_tokens:
+        match = token_pattern.fullmatch(token)
+        if match:
+            supported.add(match.group(1))
+        else:
+            unexpected.append(token)
+
+    if unexpected:
+        raise ValueError(
+            f"nvcc {option} returned unexpected output token(s): "
+            + ", ".join(repr(token) for token in unexpected)
+        )
     if not supported:
         raise ValueError(
             f"nvcc {option} returned no recognizable {prefix}_ architecture entries"

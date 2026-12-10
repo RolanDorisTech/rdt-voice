@@ -107,7 +107,7 @@ if ($EnableCuda) {
   $cudaArchitectureList = @($CudaArchitectures -split ';' | ForEach-Object { $_.Trim() })
   if ([string]::IsNullOrWhiteSpace($CudaArchitectures) -or
       $CudaArchitectures -match '\s' -or
-      @($cudaArchitectureList | Where-Object { $_ -notmatch '^[0-9]+[af]?-(real|virtual)$' }).Count -gt 0 -or
+      @($cudaArchitectureList | Where-Object { $_ -notmatch '^[1-9][0-9]*-(real|virtual)$' }).Count -gt 0 -or
       @($cudaArchitectureList | Select-Object -Unique).Count -ne $cudaArchitectureList.Count) {
     throw 'RDT_CUDA_ARCHITECTURES must contain unique explicit <compute>-real SASS targets and exactly one <compute>-virtual PTX target.'
   }

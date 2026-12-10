@@ -67,7 +67,7 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
     def test_arm64_cuda_cross_build_requires_explicit_sass_and_single_ptx(self):
         inputs = (ROOT / ".github/scripts/prepare-windows-arm64-cuda-worker-inputs.ps1").read_text(encoding="utf-8")
         policy = (ROOT / "rdt_connect/scripts/cuda_architecture_policy.py").read_text(encoding="utf-8")
-        self.assertIn("^\\d+[af]?-(real|virtual)$", inputs)
+        self.assertIn("^[1-9][0-9]*-(real|virtual)$", inputs)
         self.assertIn("exactly one -virtual PTX target", inputs)
         self.assertIn("parse_cuda_architectures", self.artifact_helper)
         self.assertIn("cuda_architecture_policy.py", self.artifact_helper)

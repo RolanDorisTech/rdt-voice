@@ -129,5 +129,120 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
                 )
 
 
+    def test_rejects_architecture_specific_suffixes_and_leading_zeroes(self):
+        invalid_values = (
+            "90a-real;90-virtual",
+            "90-real;90a-virtual",
+            "100f-real;90-virtual",
+            "100-real;90f-virtual",
+            "090-real;90-virtual",
+        )
+        for value in invalid_values:
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    parse_cuda_architectures(value)
+
+    def test_nvcc_stderr_cannot_satisfy_missing_sass_target(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"],
+                0,
+                stdout="sm_75\n",
+                stderr="warning: diagnostic mentions sm_86\n",
+            ),
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-arch"],
+                0,
+                stdout="compute_75\n",
+                stderr="warning: diagnostic mentions compute_90\n",
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(
+                ValueError,
+                "configured SASS targets are not supported by this nvcc: 86",
+            ):
+                validate_cuda_architectures_against_nvcc(
+                    "75-real;86-real;75-virtual", "nvcc"
+                )
+
+    def test_nvcc_stderr_cannot_satisfy_missing_ptx_target(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"],
+                0,
+                stdout="sm_75\n",
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-arch"],
+                0,
+                stdout="compute_75\n",
+                stderr="warning: diagnostic mentions compute_90\n",
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(
+                ValueError,
+                "configured PTX targets are not supported by this nvcc: 90",
+            ):
+                validate_cuda_architectures_against_nvcc(
+                    "75-real;90-virtual", "nvcc"
+                )
+
+    def test_nvcc_rejects_unexpected_stdout_tokens(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"],
+                0,
+                stdout="Supported architectures: sm_75 sm_86\n",
+                stderr="",
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(
+                ValueError,
+                "unexpected output token",
+            ):
+                validate_cuda_architectures_against_nvcc(
+                    "75-real;75-virtual", "nvcc"
+                )
+
+    def test_nvcc_accepts_whitespace_and_comma_delimited_lists(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"],
+                0,
+                stdout="sm_75,sm_86 sm_90\n",
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-arch"],
+                0,
+                stdout="compute_75,compute_86 compute_90\n",
+                stderr="",
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            result = validate_cuda_architectures_against_nvcc(
+                "75-real;86-real;90-virtual", "nvcc"
+            )
+        self.assertEqual(result, ["75-real", "86-real", "90-virtual"])
+
+    def test_windows_preflight_validators_match_numeric_policy(self):
+        windows_bundle = (
+            ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1"
+        ).read_text(encoding="utf-8")
+        windows_arm64_inputs = (
+            ROOT / ".github/scripts/prepare-windows-arm64-cuda-worker-inputs.ps1"
+        ).read_text(encoding="utf-8")
+
+        expected = "'^[1-9][0-9]*-(real|virtual)$'"
+        self.assertIn(expected, windows_bundle)
+        self.assertIn(expected, windows_arm64_inputs)
+        self.assertNotIn("[af]?", windows_bundle)
+        self.assertNotIn("[af]?", windows_arm64_inputs)
+
+
 if __name__ == "__main__":
     unittest.main()

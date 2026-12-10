@@ -211,7 +211,7 @@ jobs:
         id: backend-bundle-download
         if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' }}
         continue-on-error: true
-        uses: actions/download-artifact@v7.0.2
+        uses: actions/download-artifact@v7.0.0
         with:
           artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}
           path: ${{ runner.temp }}/rdt-backend-bundle/candidate

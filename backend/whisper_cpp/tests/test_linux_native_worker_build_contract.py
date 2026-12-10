@@ -43,7 +43,7 @@ class LinuxNativeWorkerBuildContractTests(unittest.TestCase):
 
     def test_linux_vulkan_worker_installs_spirv_headers_development_files(self):
         step_start = self.workflow.index(
-            "- name: Build packaged CPU and Vulkan worker variants for first-start benchmark"
+            "- name: Install Linux Vulkan build dependencies"
         )
         step_end = self.workflow.find("\n      - name:", step_start + 1)
         step = self.workflow[step_start:] if step_end < 0 else self.workflow[step_start:step_end]

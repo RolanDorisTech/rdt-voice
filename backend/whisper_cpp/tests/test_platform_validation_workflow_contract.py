@@ -17,6 +17,13 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
         self.assertIn('.requirements-${REQ_HASH}', script)
         self.assertIn('"$VENV/bin/python" -m pip install', script)
 
+    def test_validation_script_identifies_current_dev13_r99_resources(self):
+        script = (ROOT / ".github/scripts/validate-platform-contracts.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Generate and verify embedded Dev13/R99 resources", script)
+        self.assertNotIn("R82 resources", script)
+
     def test_all_python_suites_use_the_same_cached_environment(self):
         script = (ROOT / ".github/scripts/validate-platform-contracts.sh").read_text(
             encoding="utf-8"

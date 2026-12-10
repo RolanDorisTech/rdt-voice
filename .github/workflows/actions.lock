@@ -5,6 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/linux-native-qualification.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v7.0.0'
         - 'actions/setup-node@v7.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
@@ -58,6 +59,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/windows-x64-installer.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v7.0.0'
         - 'actions/setup-node@v7.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'

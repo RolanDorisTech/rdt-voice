@@ -15,7 +15,7 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
         bundle_download = arm.split(
             "- name: Download reusable Windows ARM64 backend bundle", 1
         )[1].split("\n      - name:", 1)[0]
-        self.assertIn("uses: actions/download-artifact@v7.0.2", bundle_download)
+        self.assertIn("uses: actions/download-artifact@v7.0.0", bundle_download)
         self.assertIn("actions/upload-artifact@v7.0.2", arm)
 
     def test_x64_installs_full_toolkit_and_verifies_nvcc(self):

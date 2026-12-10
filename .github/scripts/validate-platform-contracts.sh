@@ -62,7 +62,7 @@ run_suite() {
 }
 
 echo
-echo "===== Generate and verify embedded RDT Voice R82 resources ====="
+echo "===== Generate and verify embedded Dev13/R99 resources ====="
 if "$VENV/bin/python" rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root "$ROOT"; then
   echo "PASS: embedded RDT Voice resources generated before resource-dependent tests"
 else

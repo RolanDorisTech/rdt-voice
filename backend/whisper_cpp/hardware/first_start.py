@@ -243,8 +243,7 @@ def _load_interrupted_attempt_state(path: Path) -> dict[str, Any]:
         "last_unqualified_run_id": value.get("last_unqualified_run_id"),
         "disabled": (
             value.get("disabled") is True
-            or interrupted >= FIRST_START_RETRY_LIMIT
-            or unqualified >= FIRST_START_RETRY_LIMIT
+            or interrupted + unqualified >= FIRST_START_RETRY_LIMIT
         ),
     }
 
@@ -262,8 +261,8 @@ def _record_interrupted_attempt(
     )
     state["last_interrupted_run_id"] = run_id or None
     state["disabled"] = (
-        state["interrupted_attempts"] >= FIRST_START_RETRY_LIMIT
-        or state["unqualified_comparisons"] >= FIRST_START_RETRY_LIMIT
+        state["interrupted_attempts"] + state["unqualified_comparisons"]
+        >= FIRST_START_RETRY_LIMIT
     )
     write_json_private(path, state)
     return state
@@ -282,8 +281,8 @@ def _record_unqualified_comparison(
     )
     state["last_unqualified_run_id"] = run_id or None
     state["disabled"] = (
-        state["interrupted_attempts"] >= FIRST_START_RETRY_LIMIT
-        or state["unqualified_comparisons"] >= FIRST_START_RETRY_LIMIT
+        state["interrupted_attempts"] + state["unqualified_comparisons"]
+        >= FIRST_START_RETRY_LIMIT
     )
     write_json_private(path, state)
     return state
@@ -745,7 +744,7 @@ def execute_first_start_benchmark(
                 "reason": (
                     "retry_state_unavailable"
                     if retry_state_write_failed
-                    else "mandatory_benchmark_disabled_after_two_interrupted_or_unqualified_comparisons"
+                    else "mandatory_benchmark_disabled_after_two_failed_attempts"
                 ),
                 "retry_state": attempt_state,
                 "candidate_results": [],
@@ -1198,6 +1197,20 @@ def execute_first_start_benchmark(
                 "recovered_interrupted_run": recovered,
             })
             write_json_private(report_file, failure)
+            try:
+                attempt_state = _record_interrupted_attempt(
+                    attempt_state_path, run_id
+                )
+                failure["retry_state"] = attempt_state
+                write_json_private(report_file, failure)
+                _remove_run_marker(marker)
+            except OSError as state_error:
+                # Preserve the marker so the next launch can recover this run.
+                # The run ID makes recovery accounting idempotent.
+                print(
+                    "[RDT Connect] Could not persist the failed first-start "
+                    f"attempt ({type(state_error).__name__}); preserving its marker."
+                )
             report_progress({
                 "phase": "failed",
                 "status": "failed",
@@ -1205,5 +1218,4 @@ def execute_first_start_benchmark(
                 "completed": False,
                 "reason": failure["reason"],
             })
-            _remove_run_marker(marker)
             return failure

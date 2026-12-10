@@ -171,5 +171,70 @@ class LinuxPciDeviceInventoryTests(unittest.TestCase):
         self.assertEqual(candidate["driver"], "nvidia")
 
 
+    def test_vulkan_discovery_reconciles_intel_and_amd_as_distinct_pci_candidates(self):
+        # These are vendor-ID fixtures, not assertions about retail device IDs.
+        self.add_device(
+            "0000:03:00.0", vendor="0x8086", device="0x0001"
+        )
+        self.add_device(
+            "0000:04:00.0", vendor="0x1002", device="0x0002"
+        )
+        drivers = {
+            "0000:03:00.0": "xe",
+            "0000:04:00.0": "amdgpu",
+        }
+        with patch(
+            "backend.whisper_cpp.device_inventory._bound_driver",
+            side_effect=lambda device_path: drivers.get(device_path.name),
+        ):
+            inventory = discover_linux_pci_gpus(
+                sysfs_root=self.sysfs,
+                nvidia_proc_root=self.proc,
+            )
+
+        worker = self.root / "rdt_whisper_worker_vulkan"
+        worker.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' "
+            "'DEVICE\t2\tvulkan\t0\tIntel Arc B-series fixture\tpci-bdf\t0000:03:00.0\t8589934592' "
+            "'DEVICE\t2\tvulkan\t1\tAMD Radeon fixture\tpci-bdf\t0000:04:00.0\t17179869184'\n",
+            encoding="utf-8",
+        )
+        worker.chmod(0o755)
+
+        with patch(
+            "backend.whisper_cpp.device_inventory.discover_linux_pci_gpus",
+            return_value=inventory,
+        ):
+            candidates = discover_hardware_candidates(
+                worker_paths=[worker],
+                platform_name="linux",
+            )
+
+        self.assertEqual(len(candidates), 2)
+        by_vendor = {item["vendor_id"]: item for item in candidates}
+        self.assertEqual(set(by_vendor), {"8086", "1002"})
+
+        intel = by_vendor["8086"]
+        self.assertEqual(intel["provider"], "vulkan")
+        self.assertEqual(intel["identity_kind"], "pci-bdf")
+        self.assertEqual(intel["identity_value"], "0000:03:00.0")
+        self.assertEqual(intel["runtime_selector_kind"], "vulkan-ordinal")
+        self.assertEqual(intel["runtime_selector"], "0")
+        self.assertEqual(intel["hardware_class"], "pci:8086:0001")
+        self.assertEqual(intel["driver"], "xe")
+        self.assertTrue(intel["fallback_usable"])
+
+        amd = by_vendor["1002"]
+        self.assertEqual(amd["provider"], "vulkan")
+        self.assertEqual(amd["identity_kind"], "pci-bdf")
+        self.assertEqual(amd["identity_value"], "0000:04:00.0")
+        self.assertEqual(amd["runtime_selector_kind"], "vulkan-ordinal")
+        self.assertEqual(amd["runtime_selector"], "1")
+        self.assertEqual(amd["hardware_class"], "pci:1002:0002")
+        self.assertEqual(amd["driver"], "amdgpu")
+        self.assertTrue(amd["fallback_usable"])
+
+
 if __name__ == "__main__":
     unittest.main()

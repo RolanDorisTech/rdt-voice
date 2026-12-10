@@ -1383,6 +1383,56 @@ const startButtonLabel = $("start-button-label");
 const startProgress = $("start-progress");
 const startProgressText = $("start-progress-text");
 const startProgressDescription = $("start-progress-description");
+
+// Native Windows/Linux first-start progress is emitted by start_backend.
+// Subscribe once during app initialization; the normal Start Server action
+// opts in only on Windows/Linux. macOS manual MLX remains independent.
+void listenNative<Record<string, unknown>>(
+  "rdt-first-start-progress",
+  (event) => {
+    if (!isWindowsOrLinuxRuntime()) return;
+
+    const payload = event.payload;
+    const phase = payload.phase;
+    if (typeof phase !== "string" || phase.length === 0) return;
+
+    startProgress.dataset.firstStartPhase = phase;
+    startProgress.classList.remove("hidden");
+
+    if (phase === "benchmark-finished") {
+      startProgress.setAttribute("aria-busy", "false");
+      startProgressText.textContent = benchmarkMessage(
+        "msg.benchmark_stage_finishing_up.1d20",
+      );
+      startProgressDescription.textContent = benchmarkMessage(
+        "msg.benchmark_getting_ready.1d20",
+      );
+      return;
+    }
+
+    if (phase === "benchmark-skipped") {
+      startProgressText.textContent = benchmarkMessage(
+        "msg.benchmark_skipped_title.1d20",
+      );
+      startProgressDescription.textContent = benchmarkMessage(
+        "msg.benchmark_skipped_description.1d20",
+      );
+      startProgress.setAttribute("aria-busy", "false");
+      return;
+    }
+
+    startProgress.setAttribute("aria-busy", "true");
+    startProgressText.textContent = benchmarkMessage(
+      "msg.benchmark_getting_ready.1d20",
+    );
+    startProgressDescription.textContent = benchmarkMessage(
+      "msg.benchmark_intro_finding.1d22",
+    );
+  },
+).catch((error) => {
+  console.warn("[RDT Connect] First-start progress subscription failed:", error);
+});
+
 const aboutCompanyLink = $("about-company-link") as HTMLAnchorElement;
 const aboutYoutubeButton = $("about-youtube-button") as HTMLButtonElement;
 const aboutBusinessContactLink = $("about-business-contact-link") as HTMLAnchorElement;
@@ -4444,6 +4494,7 @@ async function startSelectedBackendModel(
         backend = await invoke<BackendStatus>("start_backend", {
           model: modelSelect.value,
           preferredPort: startPort,
+          showFirstStartUi: isWindowsOrLinuxRuntime(),
         });
         startedBackendHere = true;
       }

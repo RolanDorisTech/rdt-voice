@@ -9713,7 +9713,6 @@ const FIRST_START_NATIVE_CLEANUP_RESERVE: Duration = Duration::from_secs(20);
 
 const FIRST_START_CLEANUP_UNCONFIRMED_MARKER: &str = "startup_process_cleanup_unconfirmed";
 
-#[cfg(any(windows, target_os = "linux"))]
 fn first_start_path_is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|metadata| metadata.file_type().is_symlink())
@@ -9952,8 +9951,16 @@ fn ensure_windows_linux_first_start_benchmark(
     let windows_job = match create_windows_job() {
         Ok(job) => job,
         Err(error) => {
+            let retry_state =
+                record_first_start_native_launch_failure(&profile_path, &run_token).map_err(
+                    |state_error| {
+                        format!(
+                            "Windows Job Object creation failed ({error}); first-start retry accounting could not be persisted: {state_error}"
+                        )
+                    },
+                )?;
             eprintln!(
-                "[RDT Connect] Windows Job Objects could not be created ({error}); skipping the first-start benchmark and using capability-aware fallback."
+                "[RDT Connect] Windows Job Objects could not be created ({error}); skipping the first-start benchmark. The safely recovered native launch failure was recorded: {retry_state}; using capability-aware fallback."
             );
             return Ok(());
         }
@@ -10043,8 +10050,18 @@ fn ensure_windows_linux_first_start_benchmark(
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             *control = FirstStartControl::default();
+            drop(control);
+
+            let retry_state =
+                record_first_start_native_launch_failure(&profile_path, &run_token).map_err(
+                    |state_error| {
+                        format!(
+                            "First-start benchmark spawn failed ({error}); retry accounting could not be persisted: {state_error}"
+                        )
+                    },
+                )?;
             eprintln!(
-                "[RDT Connect] First-start benchmark could not launch ({error}); using capability-aware backend fallback."
+                "[RDT Connect] First-start benchmark could not launch ({error}); the native launch failure was recorded: {retry_state}. Using capability-aware backend fallback."
             );
             return Ok(());
         }
@@ -10063,8 +10080,15 @@ fn ensure_windows_linux_first_start_benchmark(
                     &cancel_path,
                     &progress_path,
                 );
+                let retry_state =
+                    record_first_start_native_launch_failure(&profile_path, &run_token)
+                        .map_err(|state_error| {
+                            format!(
+                                "Windows Job Object assignment failed ({error}); the child was stopped, but retry accounting could not be persisted: {state_error}"
+                            )
+                        })?;
                 eprintln!(
-                    "[RDT Connect] Benchmark could not enter a Windows Job Object; its suspended child was stopped and capability-aware fallback will be used: {error}"
+                    "[RDT Connect] Benchmark could not enter a Windows Job Object; its suspended child was stopped and the native launch failure was recorded: {retry_state}. Capability-aware fallback will be used: {error}"
                 );
                 return Ok(());
             }
@@ -10091,8 +10115,15 @@ fn ensure_windows_linux_first_start_benchmark(
                     &cancel_path,
                     &progress_path,
                 );
+                let retry_state =
+                    record_first_start_native_launch_failure(&profile_path, &run_token)
+                        .map_err(|state_error| {
+                            format!(
+                                "Windows benchmark thread resume failed ({error}); the job was stopped, but retry accounting could not be persisted: {state_error}"
+                            )
+                        })?;
                 eprintln!(
-                    "[RDT Connect] Benchmark primary-thread resume was not verified; its job was stopped and capability-aware fallback will be used: {error}"
+                    "[RDT Connect] Benchmark primary-thread resume was not verified; its job was stopped and the native launch failure was recorded: {retry_state}. Capability-aware fallback will be used: {error}"
                 );
                 return Ok(());
             }
@@ -12693,6 +12724,112 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+// Keep native pre-Python launch failures in the exact state file and schema
+// consumed by backend/whisper_cpp/hardware/first_start.py. This helper is
+// called only after the native process is known not to have started, or after
+// its suspended process has been confirmed stopped.
+fn first_start_native_retry_state_path(profile_path: &Path) -> Result<PathBuf, String> {
+    let profile_name = profile_path
+        .file_name()
+        .ok_or_else(|| "First-start profile path has no file name.".to_string())?;
+    let mut state_name = profile_name.to_os_string();
+    state_name.push(".attempt-state.json");
+    Ok(profile_path.with_file_name(state_name))
+}
+
+fn record_first_start_native_launch_failure(
+    profile_path: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    if run_id.is_empty()
+        || run_id.len() > 128
+        || !run_id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+    {
+        return Err("Native first-start retry run ID is invalid.".into());
+    }
+
+    let state_path = first_start_native_retry_state_path(profile_path)?;
+    if first_start_path_is_symlink(&state_path) {
+        return Err("First-start retry-state path is a symbolic link.".into());
+    }
+
+    let existing = match fs::read(&state_path) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).map_err(|error| {
+            format!("Could not parse existing first-start retry state: {error}")
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({
+            "schema": 1,
+            "interrupted_attempts": 0,
+            "unqualified_comparisons": 0,
+            "last_interrupted_run_id": null,
+            "last_unqualified_run_id": null,
+            "disabled": false
+        }),
+        Err(error) => {
+            return Err(format!("Could not read first-start retry state: {error}"));
+        }
+    };
+
+    if !existing.is_object() || existing.get("schema").and_then(Value::as_u64) != Some(1) {
+        return Err("Existing first-start retry state has an unsupported schema.".into());
+    }
+
+    let read_count = |key: &str| -> Result<u64, String> {
+        match existing.get(key) {
+            None => Ok(0),
+            Some(value) => value.as_u64().ok_or_else(|| {
+                format!("Existing first-start retry state has an invalid {key} value.")
+            }),
+        }
+    };
+    let read_run_id = |key: &str| -> Result<Value, String> {
+        match existing.get(key) {
+            None | Some(Value::Null) => Ok(Value::Null),
+            Some(Value::String(value)) => Ok(Value::String(value.clone())),
+            Some(_) => Err(format!(
+                "Existing first-start retry state has an invalid {key} value."
+            )),
+        }
+    };
+
+    const RETRY_LIMIT: u64 = 2;
+    let interrupted = read_count("interrupted_attempts")?.min(RETRY_LIMIT);
+    let unqualified = read_count("unqualified_comparisons")?.min(RETRY_LIMIT);
+    let last_interrupted = read_run_id("last_interrupted_run_id")?;
+    let last_unqualified = read_run_id("last_unqualified_run_id")?;
+    let already_disabled = existing.get("disabled").and_then(Value::as_bool) == Some(true);
+    let disabled = already_disabled || interrupted + unqualified >= RETRY_LIMIT;
+
+    // Match Python's idempotency rule: a recovered run ID can be accounted
+    // once, even if a later operation retries the native persistence call.
+    if disabled || last_interrupted.as_str() == Some(run_id) {
+        return Ok(json!({
+            "schema": 1,
+            "interrupted_attempts": interrupted,
+            "unqualified_comparisons": unqualified,
+            "last_interrupted_run_id": last_interrupted,
+            "last_unqualified_run_id": last_unqualified,
+            "disabled": disabled
+        }));
+    }
+
+    let next_interrupted = (interrupted + 1).min(RETRY_LIMIT);
+    let next = json!({
+        "schema": 1,
+        "interrupted_attempts": next_interrupted,
+        "unqualified_comparisons": unqualified,
+        "last_interrupted_run_id": run_id,
+        "last_unqualified_run_id": last_unqualified,
+        "disabled": next_interrupted + unqualified >= RETRY_LIMIT
+    });
+    let bytes = serde_json::to_vec_pretty(&next)
+        .map_err(|error| format!("Could not encode first-start retry state: {error}"))?;
+    write_private_atomic(&state_path, &bytes)?;
+    Ok(next)
 }
 
 #[derive(Serialize)]
@@ -18409,6 +18546,110 @@ mod native_benchmark_tests {
         assert!(native_benchmark_fixture_spec("", None).is_err());
         assert!(native_benchmark_fixture_spec("preview", None).is_err());
         assert!(native_benchmark_fixture_spec("librispeech", None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod first_start_native_retry_state_tests {
+    use super::*;
+
+    fn test_root(label: &str) -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "rdt-first-start-native-retry-{}-{nonce}-{label}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("create retry-state test directory");
+        path
+    }
+
+    #[test]
+    fn native_launch_failures_share_python_schema_and_dedupe_run_ids() {
+        let root = test_root("shared-schema");
+        let profile = root.join("first-start-profile-test.json");
+        let state_path = first_start_native_retry_state_path(&profile).expect("retry-state path");
+        assert_eq!(
+            state_path.file_name().and_then(|name| name.to_str()),
+            Some("first-start-profile-test.json.attempt-state.json")
+        );
+
+        let first = record_first_start_native_launch_failure(&profile, "native-run-one")
+            .expect("record first native failure");
+        assert_eq!(first["schema"].as_u64(), Some(1));
+        assert_eq!(first["interrupted_attempts"].as_u64(), Some(1));
+        assert_eq!(first["unqualified_comparisons"].as_u64(), Some(0));
+        assert_eq!(
+            first["last_interrupted_run_id"].as_str(),
+            Some("native-run-one")
+        );
+        assert_eq!(first["disabled"].as_bool(), Some(false));
+
+        let duplicate = record_first_start_native_launch_failure(&profile, "native-run-one")
+            .expect("deduplicate repeated native failure");
+        assert_eq!(duplicate["interrupted_attempts"].as_u64(), Some(1));
+
+        let second = record_first_start_native_launch_failure(&profile, "native-run-two")
+            .expect("record second native failure");
+        assert_eq!(second["interrupted_attempts"].as_u64(), Some(2));
+        assert_eq!(second["disabled"].as_bool(), Some(true));
+
+        let persisted: Value =
+            serde_json::from_slice(&fs::read(&state_path).expect("read persisted state"))
+                .expect("parse persisted state");
+        assert_eq!(persisted, second);
+
+        fs::remove_dir_all(root).expect("remove retry-state test directory");
+    }
+
+    #[test]
+    fn native_failure_preserves_existing_unqualified_comparison_count() {
+        let root = test_root("mixed-failures");
+        let profile = root.join("profile.json");
+        let state_path = first_start_native_retry_state_path(&profile).expect("retry-state path");
+        let existing = json!({
+            "schema": 1,
+            "interrupted_attempts": 0,
+            "unqualified_comparisons": 1,
+            "last_interrupted_run_id": null,
+            "last_unqualified_run_id": "python-unqualified-run",
+            "disabled": false
+        });
+        let bytes = serde_json::to_vec_pretty(&existing).expect("encode existing state");
+        write_private_atomic(&state_path, &bytes).expect("write existing retry state");
+
+        let updated = record_first_start_native_launch_failure(&profile, "native-run")
+            .expect("record mixed native failure");
+        assert_eq!(updated["interrupted_attempts"].as_u64(), Some(1));
+        assert_eq!(updated["unqualified_comparisons"].as_u64(), Some(1));
+        assert_eq!(
+            updated["last_unqualified_run_id"].as_str(),
+            Some("python-unqualified-run")
+        );
+        assert_eq!(updated["disabled"].as_bool(), Some(true));
+
+        fs::remove_dir_all(root).expect("remove retry-state test directory");
+    }
+
+    #[test]
+    fn malformed_retry_state_is_not_overwritten() {
+        let root = test_root("corrupt-state");
+        let profile = root.join("profile.json");
+        let state_path = first_start_native_retry_state_path(&profile).expect("retry-state path");
+        fs::write(&state_path, b"{not-json").expect("write malformed state");
+
+        assert!(
+            record_first_start_native_launch_failure(&profile, "native-run").is_err(),
+            "malformed persisted state must fail closed"
+        );
+        assert_eq!(
+            fs::read(&state_path).expect("read preserved malformed state"),
+            b"{not-json"
+        );
+
+        fs::remove_dir_all(root).expect("remove retry-state test directory");
     }
 }
 

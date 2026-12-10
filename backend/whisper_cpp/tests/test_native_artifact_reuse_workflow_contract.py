@@ -22,6 +22,12 @@ for relative, expected in CASES.items():
     for key in ("input", "selector", "stage", "workflow", "job", "retention"):
         assert expected[key] in text, f"{relative}: missing {key} contract"
     assert "actions: read" in text
+    assert "github.event_name != 'pull_request'" in text
+    assert "steps.reuse_candidate.outputs.run_id" in text
+    assert "run-id: ${{ steps.reuse_candidate.outputs.run_id }}" in text
+    assert "REQUESTED_SOURCE_RUN_ID: ${{ inputs.reuse_run_id }}" in text
+    assert "SOURCE_RUN_ID: ${{ steps.reuse_candidate.outputs.run_id }}" in text
+    assert "inputs.reuse_run_id != ''" not in text
     assert "continue-on-error: true" in text
     assert "steps.reuse.outputs.reused != 'true'" in text
     assert "REUSED_FROM_MANIFEST_SHA256" in text
@@ -32,5 +38,7 @@ print("PASS: cross-run workflow reuse contract")
 
 helper = (ROOT / "rdt_connect/scripts/validate_native_artifact_run.py").read_text()
 assert "compile was skipped without a successful verified-reuse step" in helper
+assert "select_latest_candidate" in helper
+assert 'select.add_argument("--source-run-id", default="")' in helper
 assert "os.chmod(target_abs, 0o755)" in helper
 print("PASS: chained reuse lineage and Linux executable permissions")

@@ -238,6 +238,121 @@ def select_candidate(
     return None
 
 
+
+def select_latest_candidate(
+    *,
+    platform_name: str,
+    architecture: str,
+    workflow_file: str,
+    job_name: str,
+    repository: str,
+    sha: str,
+    ref: str,
+    token: str,
+    current_run_id: str = "",
+    api_get=None,
+) -> dict | None:
+    """Find the newest verified artifact for this workflow, branch and commit."""
+    if platform_name not in STEP_NAMES:
+        raise ValueError("Unsupported platform.")
+    if repository.casefold() != TRUSTED_REPOSITORY.casefold():
+        return None
+    if not ref.startswith("refs/heads/"):
+        return None
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+        return None
+    if not token:
+        raise ApiError("GITHUB_TOKEN is unavailable; fresh compilation will run.")
+    if api_get is None:
+        api_get = _api_get
+
+    expected_workflow = _expected_workflow_path(workflow_file)
+    workflow_id = urllib.parse.quote(
+        pathlib.PurePosixPath(expected_workflow).name,
+        safe="",
+    )
+    repo_path = urllib.parse.quote(repository, safe="/")
+    branch = ref.removeprefix("refs/heads/")
+    current_run_id = str(current_run_id or "")
+    summaries = []
+
+    for page in range(1, 11):
+        query = urllib.parse.urlencode({
+            "branch": branch,
+            "head_sha": sha,
+            "status": "completed",
+            "per_page": 100,
+            "page": page,
+            "sort": "created",
+            "direction": "desc",
+        })
+        response = api_get(
+            f"/repos/{repo_path}/actions/workflows/{workflow_id}/runs?{query}",
+            token,
+        )
+        runs = response.get("workflow_runs")
+        if not isinstance(runs, list):
+            raise ApiError("GitHub workflow-run listing returned an invalid response.")
+        summaries.extend(item for item in runs if isinstance(item, dict))
+        if len(runs) < 100:
+            break
+
+    def run_order(summary):
+        try:
+            run_number = int(summary.get("run_number") or 0)
+        except (TypeError, ValueError):
+            run_number = 0
+        try:
+            run_id = int(summary.get("id") or 0)
+        except (TypeError, ValueError):
+            run_id = 0
+        return (
+            run_number,
+            str(summary.get("created_at") or ""),
+            run_id,
+        )
+
+    summaries.sort(key=run_order, reverse=True)
+    checked_candidates = 0
+
+    for summary in summaries:
+        source_run_id = str(summary.get("id") or "")
+        summary_path = summary.get("path")
+        if not isinstance(summary_path, str):
+            continue
+        if (
+            not re.fullmatch(r"[1-9][0-9]*", source_run_id)
+            or source_run_id == current_run_id
+            or summary.get("head_sha") != sha
+            or summary.get("head_branch") != branch
+            or summary_path.split("@", 1)[0] != expected_workflow
+            or summary.get("event") not in ("push", "workflow_dispatch")
+            or summary.get("status") != "completed"
+        ):
+            continue
+
+        checked_candidates += 1
+        candidate = select_candidate(
+            source_run_id,
+            platform_name=platform_name,
+            architecture=architecture,
+            workflow_file=expected_workflow,
+            job_name=job_name,
+            repository=repository,
+            sha=sha,
+            ref=ref,
+            token=token,
+            api_get=api_get,
+        )
+        if candidate:
+            selected = dict(candidate)
+            selected["run_id"] = source_run_id
+            return selected
+        if checked_candidates >= 25:
+            return None
+
+    return None
+
 def _load_manifest_helper(repo_root: pathlib.Path):
     helper = repo_root / "rdt_connect/scripts/native_build_artifact.py"
     spec = importlib.util.spec_from_file_location("native_build_artifact_reuse", helper)
@@ -378,7 +493,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="operation", required=True)
     select = sub.add_parser("select")
-    for name in ("source-run-id", "platform", "architecture", "workflow-file", "job-name"):
+    select.add_argument("--source-run-id", default="")
+    for name in ("platform", "architecture", "workflow-file", "job-name"):
         select.add_argument("--" + name, required=True)
     stage = sub.add_parser("stage")
     for name in (
@@ -395,21 +511,30 @@ def _parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = _parser().parse_args()
     if args.operation == "select":
-        outputs = {"artifact_id": "", "artifact_name": "", "attempt": "", "job_id": "", "found": "false"}
+        outputs = {"artifact_id": "", "artifact_name": "", "attempt": "", "job_id": "", "run_id": "", "found": "false"}
         try:
-            candidate = select_candidate(
-                args.source_run_id,
-                platform_name=args.platform,
-                architecture=args.architecture,
-                workflow_file=args.workflow_file,
-                job_name=args.job_name,
-                repository=os.environ.get("GITHUB_REPOSITORY", ""),
-                sha=os.environ.get("GITHUB_SHA", ""),
-                ref=os.environ.get("GITHUB_REF", ""),
-                token=os.environ.get("GITHUB_TOKEN", ""),
-            )
+            selection = {
+                "platform_name": args.platform,
+                "architecture": args.architecture,
+                "workflow_file": args.workflow_file,
+                "job_name": args.job_name,
+                "repository": os.environ.get("GITHUB_REPOSITORY", ""),
+                "sha": os.environ.get("GITHUB_SHA", ""),
+                "ref": os.environ.get("GITHUB_REF", ""),
+                "token": os.environ.get("GITHUB_TOKEN", ""),
+            }
+            if args.source_run_id:
+                candidate = select_candidate(args.source_run_id, **selection)
+                if candidate is not None:
+                    candidate = dict(candidate)
+                    candidate["run_id"] = str(args.source_run_id)
+            else:
+                candidate = select_latest_candidate(
+                    current_run_id=os.environ.get("GITHUB_RUN_ID", ""),
+                    **selection,
+                )
             if candidate:
-                outputs.update({key: str(candidate[key]) for key in ("artifact_id", "artifact_name", "attempt", "job_id")})
+                outputs.update({key: str(candidate[key]) for key in ("artifact_id", "artifact_name", "attempt", "job_id", "run_id")})
                 outputs["found"] = "true"
                 print("REUSE_CANDIDATE: " + json.dumps(candidate, sort_keys=True), flush=True)
             else:

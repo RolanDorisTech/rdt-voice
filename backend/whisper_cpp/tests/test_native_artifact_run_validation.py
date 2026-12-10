@@ -83,6 +83,144 @@ class SelectCandidateTests(unittest.TestCase):
             repository=REPO, sha=SHA, ref=REF, token="fixture-token", api_get=self.api,
         )
 
+    def test_automatic_selection_chooses_newest_eligible_run(self):
+        older = {
+            "id": int(RUN_ID),
+            "head_sha": SHA,
+            "head_branch": "validation/test",
+            "path": WINDOWS_WORKFLOW + "@refs/heads/validation/test",
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "run_number": 21,
+        }
+        newer = {
+            "id": 9002,
+            "head_sha": SHA,
+            "head_branch": "validation/test",
+            "path": WINDOWS_WORKFLOW + "@refs/heads/validation/test",
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "run_number": 22,
+        }
+        newer_run = good_run()
+        newer_run["id"] = 9002
+        newer_artifact = good_artifact(2)
+        newer_artifact["id"] = 2236
+        newer_artifact["name"] = "rdt-connect-windows-x64-compile-check-9002-2"
+        newer_artifact["workflow_run"]["id"] = 9002
+        list_calls = []
+
+        def automatic_api(path, token):
+            if "/actions/workflows/windows-port-check.yml/runs?" in path:
+                list_calls.append(path)
+                self.assertIn("branch=validation%2Ftest", path)
+                self.assertIn("head_sha=" + SHA, path)
+                self.assertIn("status=completed", path)
+                self.assertIn("sort=created", path)
+                self.assertIn("direction=desc", path)
+                return {"workflow_runs": [older, newer]}
+            if path.endswith("/actions/runs/9002"):
+                return newer_run
+            if path.endswith("/actions/runs/9002/artifacts?per_page=100"):
+                return {"artifacts": [newer_artifact]}
+            if "/actions/runs/9002/attempts/" in path:
+                return {"jobs": [good_job()]}
+            return self.api(path, token)
+
+        value = MODULE.select_latest_candidate(
+            platform_name="windows",
+            architecture="x64",
+            workflow_file=WINDOWS_WORKFLOW,
+            job_name=WINDOWS_JOB,
+            repository=REPO,
+            sha=SHA,
+            ref=REF,
+            token="fixture-token",
+            current_run_id="9999",
+            api_get=automatic_api,
+        )
+        self.assertEqual(len(list_calls), 1)
+        self.assertEqual(value["run_id"], "9002")
+        self.assertEqual(value["artifact_id"], 2236)
+
+    def test_automatic_selection_excludes_current_run(self):
+        current = {
+            "id": int(RUN_ID),
+            "head_sha": SHA,
+            "head_branch": "validation/test",
+            "path": WINDOWS_WORKFLOW + "@refs/heads/validation/test",
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "run_number": 21,
+        }
+        calls = []
+
+        def automatic_api(path, token):
+            calls.append(path)
+            if "/actions/workflows/windows-port-check.yml/runs?" in path:
+                return {"workflow_runs": [current]}
+            raise AssertionError("Current run must not be queried as a reuse source.")
+
+        value = MODULE.select_latest_candidate(
+            platform_name="windows",
+            architecture="x64",
+            workflow_file=WINDOWS_WORKFLOW,
+            job_name=WINDOWS_JOB,
+            repository=REPO,
+            sha=SHA,
+            ref=REF,
+            token="fixture-token",
+            current_run_id=RUN_ID,
+            api_get=automatic_api,
+        )
+        self.assertIsNone(value)
+        self.assertEqual(len(calls), 1)
+
+    def test_automatic_selection_skips_untrusted_newer_run(self):
+        newer = {
+            "id": 9002,
+            "head_sha": SHA,
+            "head_branch": "validation/test",
+            "path": WINDOWS_WORKFLOW + "@refs/heads/validation/test",
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "run_number": 22,
+        }
+        older = {
+            "id": int(RUN_ID),
+            "head_sha": SHA,
+            "head_branch": "validation/test",
+            "path": WINDOWS_WORKFLOW + "@refs/heads/validation/test",
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "run_number": 21,
+        }
+        untrusted_run = good_run()
+        untrusted_run["id"] = 9002
+        untrusted_run["head_repository"]["full_name"] = "untrusted/fork"
+
+        def automatic_api(path, token):
+            if "/actions/workflows/windows-port-check.yml/runs?" in path:
+                return {"workflow_runs": [older, newer]}
+            if path.endswith("/actions/runs/9002"):
+                return untrusted_run
+            return self.api(path, token)
+
+        value = MODULE.select_latest_candidate(
+            platform_name="windows",
+            architecture="x64",
+            workflow_file=WINDOWS_WORKFLOW,
+            job_name=WINDOWS_JOB,
+            repository=REPO,
+            sha=SHA,
+            ref=REF,
+            token="fixture-token",
+            current_run_id="9999",
+            api_get=automatic_api,
+        )
+        self.assertEqual(value["run_id"], RUN_ID)
+        self.assertEqual(value["artifact_id"], 1236)
+
     def test_selects_latest_matching_successful_attempt(self):
         value = self.select()
         self.assertEqual(value["attempt"], 2)

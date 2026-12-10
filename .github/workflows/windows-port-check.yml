@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       reuse_run_id:
-        description: "Optional prior run ID from this same workflow and commit; provenance is verified before reuse."
+        description: "Optional exact source run override; leave blank to automatically discover the newest verified artifact for this commit."
         required: false
         type: string
         default: ""
@@ -226,14 +226,14 @@ jobs:
 
       - name: Find reusable Windows compile artifact from prior run
         id: reuse_candidate
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_run_id != '' }}
+        if: ${{ github.event_name != 'pull_request' }}
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SOURCE_RUN_ID: ${{ inputs.reuse_run_id }}
+          REQUESTED_SOURCE_RUN_ID: ${{ inputs.reuse_run_id }}
         run: >-
           python rdt_connect/scripts/validate_native_artifact_run.py select
-          --source-run-id "$env:SOURCE_RUN_ID"
+          --source-run-id "$env:REQUESTED_SOURCE_RUN_ID"
           --platform windows
           --architecture "${{ matrix.arch }}"
           --workflow-file ".github/workflows/windows-port-check.yml"
@@ -247,7 +247,7 @@ jobs:
         with:
           artifact-ids: ${{ steps.reuse_candidate.outputs.artifact_id }}
           repository: ${{ github.repository }}
-          run-id: ${{ inputs.reuse_run_id }}
+          run-id: ${{ steps.reuse_candidate.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: rdt_connect/src-tauri/target/reuse-candidate
 
@@ -256,7 +256,7 @@ jobs:
         if: ${{ steps.reuse_candidate.outputs.artifact_id != '' && steps.download_reuse.outcome == 'success' }}
         shell: pwsh
         env:
-          SOURCE_RUN_ID: ${{ inputs.reuse_run_id }}
+          SOURCE_RUN_ID: ${{ steps.reuse_candidate.outputs.run_id }}
           SOURCE_RUN_ATTEMPT: ${{ steps.reuse_candidate.outputs.attempt }}
         run: >-
           python rdt_connect/scripts/validate_native_artifact_run.py stage

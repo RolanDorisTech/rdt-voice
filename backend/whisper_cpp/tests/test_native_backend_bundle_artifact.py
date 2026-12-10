@@ -342,6 +342,43 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         self.assertIsNone(candidate)
 
 
+    def test_packaged_benchmark_fixture_mutation_invalidates_four_target_fingerprints(self):
+        fixture_rel = "backend/whisper_cpp/tests/fixtures/smoke-multilingual-16k-mono.wav"
+        fixture = self.source_repo / fixture_rel
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_bytes(b"benchmark-fixture-version-one")
+        self._git(self.source_repo, "add", "--", fixture_rel)
+
+        with mock.patch.dict(
+            MODULE.SOURCE_PATHS,
+            {
+                "linux": ["inputs", fixture_rel],
+                "windows": ["inputs", fixture_rel],
+            },
+        ):
+            targets = (
+                ("linux", "x64"),
+                ("linux", "ARM64"),
+                ("windows", "x64"),
+                ("windows", "ARM64"),
+            )
+            before = {
+                target: self._prepare(*target)["input_fingerprint_sha256"]
+                for target in targets
+            }
+
+            fixture.write_bytes(b"benchmark-fixture-version-two")
+
+            after = {
+                target: self._prepare(*target)["input_fingerprint_sha256"]
+                for target in targets
+            }
+
+        for target in targets:
+            with self.subTest(target=target):
+                self.assertNotEqual(before[target], after[target])
+
+
 class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/linux-native-qualification.yml").read_text(encoding="utf-8")
@@ -509,6 +546,22 @@ class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
         self.assertNotIn("backend/windows/requirements-windows-arm64.txt", win_x64_sources)
         self.assertNotIn("backend/windows/requirements-windows-x64.txt", win_arm64_sources)
 
+
+
+class PackagedBenchmarkFixtureFingerprintContractTests(unittest.TestCase):
+    def test_benchmark_fixture_is_explicitly_fingerprinted_for_all_targets(self):
+        fixture = "backend/whisper_cpp/tests/fixtures/smoke-multilingual-16k-mono.wav"
+        for platform_name, architecture in (
+            ("linux", "x64"),
+            ("linux", "ARM64"),
+            ("windows", "x64"),
+            ("windows", "ARM64"),
+        ):
+            with self.subTest(platform=platform_name, architecture=architecture):
+                self.assertIn(
+                    fixture,
+                    MODULE.source_paths_for_target(platform_name, architecture),
+                )
 
 
 if __name__ == "__main__":

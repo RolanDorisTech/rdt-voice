@@ -32,6 +32,31 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("if: steps.stage-cuda-worker.outcome != 'success'", self.workflow)
         self.assertIn("retention-days: 7", self.workflow)
 
+    def test_arm64_cuda_cross_build_has_four_hour_job_budget(self):
+        lines = self.workflow.splitlines()
+        job_header = "  build-cuda-arm64-worker:"
+        self.assertIn(job_header, lines, "ARM64 CUDA worker job is missing.")
+
+        job_start = lines.index(job_header)
+        job_body = []
+
+        for line in lines[job_start + 1:]:
+            if line.strip():
+                indent = len(line) - len(line.lstrip(" "))
+                if indent <= 2:
+                    break
+            job_body.append(line)
+
+        self.assertEqual(
+            [
+                line.strip()
+                for line in job_body
+                if line.strip().startswith("timeout-minutes:")
+            ],
+            ["timeout-minutes: 240"],
+            "ARM64 CUDA worker must retain exactly one four-hour build budget.",
+        )
+
     def test_nvidia_cross_toolchain_is_pinned_and_arm64_outputs_are_verified(self):
         for value in (
             "cuda_13.5.0_windows_x86_64.exe",

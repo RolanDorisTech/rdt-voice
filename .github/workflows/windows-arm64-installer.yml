@@ -48,7 +48,7 @@ jobs:
       actions: read
       contents: read
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 240
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -33,6 +34,36 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
                 digest,
                 name,
             )
+
+    def test_windows_checkout_preserves_lf_for_pinned_r99_text_sources(self):
+        text_sources = sorted(
+            name
+            for name in self.manifest["alpha_source_files"]
+            if name == "_headers" or Path(name).suffix.lower() in {".html", ".js", ".json"}
+        )
+        self.assertEqual(len(text_sources), 64)
+
+        paths = [f"site/{name}" for name in text_sources]
+        paths.append("site/assets/logo.png")
+        result = subprocess.run(
+            ["git", "check-attr", "-z", "text", "eol", "--", *paths],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+        )
+        fields = result.stdout.split(b"\0")
+        self.assertEqual(fields[-1], b"")
+        attributes = {}
+        for index in range(0, len(fields) - 1, 3):
+            path, attribute, value = (part.decode("utf-8") for part in fields[index:index + 3])
+            attributes[(path, attribute)] = value
+
+        for path in paths[:-1]:
+            self.assertEqual(attributes[(path, "text")], "set", path)
+            self.assertEqual(attributes[(path, "eol")], "lf", path)
+
+        self.assertEqual(attributes[("site/assets/logo.png", "text")], "unspecified")
+        self.assertEqual(attributes[("site/assets/logo.png", "eol")], "unspecified")
 
     def test_generator_uses_root_assets_and_pinned_support_map(self):
         self.assertIn('root_assets = repo / "assets"', self.source)

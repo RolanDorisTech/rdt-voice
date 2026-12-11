@@ -73,7 +73,26 @@ fi
 
 VARIANT_DIR="$BUILD_DIR/variants"
 mkdir -p "$VARIANT_DIR"
-
+ONLY_VARIANT="${RDT_ONLY_VARIANT:-all}"
+case "$ONLY_VARIANT" in
+  all|cpu|cuda|vulkan|dotprod) ;;
+  *)
+    echo "RDT_ONLY_VARIANT must be all, cpu, cuda, vulkan, or dotprod; got: $ONLY_VARIANT" >&2
+    exit 5
+    ;;
+esac
+if [[ "$ONLY_VARIANT" == cuda && ( "$CUDA_MODE" != ON || "$CUDA_REQUIRED" != ON ) ]]; then
+  echo "STOP: isolated CUDA build requires CUDA enabled and required." >&2
+  exit 5
+fi
+if [[ "$ONLY_VARIANT" == vulkan && ( "$VULKAN_MODE" != ON || "$VULKAN_REQUIRED" != ON ) ]]; then
+  echo "STOP: isolated Vulkan build requires Vulkan enabled and required." >&2
+  exit 5
+fi
+if [[ "$ONLY_VARIANT" == dotprod ]] && ! [[ "$(uname -m)" == aarch64 || "$(uname -m)" == arm64 ]]; then
+  echo "STOP: isolated dot-product build requires Linux ARM64." >&2
+  exit 5
+fi
 build_variant() {
   local variant="$1" cuda="$2" vulkan="$3" dotprod="$4" output="$5"
   local cmake_build="$BUILD_DIR/cmake-$variant"
@@ -106,26 +125,44 @@ build_variant() {
   printf 'Built and staged %s\n' "$VARIANT_DIR/$output"
 }
 
-# The canonical portable CPU worker is built separately by the Linux
-# qualification workflow. Keep this variant enabled by default for existing
-# callers, but allow that workflow to avoid a duplicate CPU compile.
-if [[ "$CPU_VARIANT_MODE" == ON ]]; then
-  build_variant cpu OFF OFF OFF rdt_whisper_worker
-else
-  printf 'Skipping duplicate CPU variant; using the separately verified portable CPU worker.\n'
-fi
-if [[ "$CUDA_MODE" == ON ]]; then
-  build_variant cuda ON OFF OFF rdt_whisper_worker_cuda
-fi
-if [[ "$VULKAN_MODE" == ON ]]; then
-  build_variant vulkan OFF ON OFF rdt_whisper_worker_vulkan
-fi
-
-case "$(uname -m)" in
-  aarch64|arm64)
+# The default "all" mode preserves existing callers. The qualification
+# workflow selects one variant at a time so each completed binary can be
+# verified and cached before the next expensive native build starts.
+case "$ONLY_VARIANT" in
+  cpu)
+    [[ "$CPU_VARIANT_MODE" == ON ]] || {
+      echo "STOP: isolated CPU build requested while RDT_BUILD_CPU_VARIANT is OFF." >&2
+      exit 5
+    }
+    build_variant cpu OFF OFF OFF rdt_whisper_worker
+    ;;
+  cuda)
+    build_variant cuda ON OFF OFF rdt_whisper_worker_cuda
+    ;;
+  vulkan)
+    build_variant vulkan OFF ON OFF rdt_whisper_worker_vulkan
+    ;;
+  dotprod)
     build_variant dotprod OFF OFF ON rdt_whisper_worker_dotprod
     ;;
+  all)
+    if [[ "$CPU_VARIANT_MODE" == ON ]]; then
+      build_variant cpu OFF OFF OFF rdt_whisper_worker
+    else
+      printf 'Skipping duplicate CPU variant; using the separately verified portable CPU worker.\n'
+    fi
+    if [[ "$CUDA_MODE" == ON ]]; then
+      build_variant cuda ON OFF OFF rdt_whisper_worker_cuda
+    fi
+    if [[ "$VULKAN_MODE" == ON ]]; then
+      build_variant vulkan OFF ON OFF rdt_whisper_worker_vulkan
+    fi
+    case "$(uname -m)" in
+      aarch64|arm64)
+        build_variant dotprod OFF OFF ON rdt_whisper_worker_dotprod
+        ;;
+    esac
+    ;;
 esac
-
 printf 'Worker variants directory: %s\nPin evidence: %s\n' "$VARIANT_DIR" "$BUILD_DIR/engine-pin-report.json"
 printf 'Build completion does not prove GPU inference; runtime qualification is still required.\n'

@@ -393,26 +393,33 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
         self.assertIn("submodule status --recursive", source_step)
         self.assertNotIn("build-linux-worker.sh", source_step)
 
-    def test_portable_cpu_worker_build_is_gated_by_verified_bundle_miss(self):
-        step = self.workflow.split(
-            "      - name: Build and qualify portable CPU worker (cache miss only)\n", 1
-        )[1].split("      - name:", 1)[0]
-        self.assertIn("id: backend-cpu-worker-base-build", step)
-        self.assertIn("if: ${{ steps.backend-bundle-stage.outcome != 'success' }}", step)
-        self.assertIn("RDT_WORKER_BUILD_ROOT=", step)
-        self.assertIn("test -x \"$WORKER\"", step)
-        self.assertIn("generic x64 worker is configured for x86-64-v1", step)
-        self.assertIn("unresolved shared-library dependencies", step)
-        self.assertIn('cp "$WORKER" "$RUNNER_TEMP/rdt-linux-qualification/rdt_whisper_worker"', step)
+    def test_linux_worker_components_restore_and_save_before_bundle_assembly(self):
+        for component in ("cpu", "cuda", "vulkan", "dotprod"):
+            with self.subTest(component=component):
+                label = {"cpu": "portable CPU", "cuda": "CUDA", "vulkan": "Vulkan", "dotprod": "ARM64 dot-product"}[component]
+                self.assertIn(f"Verify or build {label} worker component", self.workflow)
+                self.assertIn(f"rdt-linux-worker-cache/{component}", self.workflow)
+                self.assertIn(f"outputs.{component}_key", self.workflow)
+                self.assertIn(f"prepare-linux-worker-component.sh {component}", self.workflow)
+        self.assertLess(
+            self.workflow.index("Save reusable portable CPU worker component"),
+            self.workflow.index("Restore verified CUDA worker cache"),
+        )
+        self.assertLess(
+            self.workflow.index("Save reusable Vulkan worker component"),
+            self.workflow.index("Restore verified ARM64 dot-product worker cache"),
+        )
+        self.assertLess(
+            self.workflow.index("Save reusable ARM64 dot-product worker component"),
+            self.workflow.index("Build one-folder Linux backend bundle"),
+        )
 
-    def test_worker_variant_step_does_not_compile_duplicate_cpu_worker(self):
-        step = self.workflow.split(
-            "      - name: Build packaged CPU, CUDA, Vulkan and ARM64 dot-product worker variants\n", 1
-        )[1].split("      - name:", 1)[0]
-        self.assertIn("if: ${{ steps.backend-bundle-stage.outcome != 'success' }}", step)
-        self.assertIn("RDT_BUILD_CPU_VARIANT=OFF", step)
-        self.assertIn("RDT_ENABLE_CUDA=ON", step)
-        self.assertIn("RDT_ENABLE_VULKAN=ON", step)
+    def test_variant_build_script_isolates_components_without_changing_default_behavior(self):
+        self.assertIn('ONLY_VARIANT="${RDT_ONLY_VARIANT:-all}"', self.worker_script)
+        self.assertIn("all|cpu|cuda|vulkan|dotprod", self.worker_script)
+        self.assertIn("isolated CUDA build requires CUDA enabled and required", self.worker_script)
+        self.assertIn("isolated Vulkan build requires Vulkan enabled and required", self.worker_script)
+        self.assertIn("isolated dot-product build requires Linux ARM64", self.worker_script)
 
     def test_worker_script_keeps_cpu_variant_default_for_existing_callers(self):
         self.assertIn('CPU_VARIANT_MODE="$(normalize_mode "${RDT_BUILD_CPU_VARIANT:-ON}")"', self.worker_script)
@@ -577,6 +584,13 @@ class PackagedBenchmarkFixtureFingerprintContractTests(unittest.TestCase):
                     MODULE.source_paths_for_target(platform_name, architecture),
                 )
 
+
+
+class LinuxComponentCacheSourceInventoryTests(unittest.TestCase):
+    def test_linux_component_cache_controller_is_part_of_full_bundle_fingerprint(self):
+        sources = MODULE.source_paths_for_target("linux", "x64")
+        self.assertIn(".github/scripts/prepare-linux-worker-component.sh", sources)
+        self.assertIn("rdt_connect/scripts/native_backend_component_cache.py", sources)
 
 if __name__ == "__main__":
     unittest.main()

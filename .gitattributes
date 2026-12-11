@@ -1,1 +1,7 @@
 /rdt_connect/vendor/rdt-voice-r82-alpha/** whitespace=-blank-at-eol
+/site/_headers text eol=lf
+/site/index.html text eol=lf
+/site/assets/opencc-js-1.4.2-full.js text eol=lf
+/site/locales/*.json text eol=lf
+/site/models.manifest.json text eol=lf
+/site/*.js text eol=lf

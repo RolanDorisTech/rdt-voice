@@ -173,16 +173,12 @@ jobs:
           export PYTHONPATH="$GITHUB_WORKSPACE/backend/whisper_cpp${PYTHONPATH:+:$PYTHONPATH}"
           mkdir -p "$RUNNER_TEMP/rdt-linux-qualification"
           PYTHONTRACEMALLOC=3 "$RUNNER_TEMP/rdt-python/bin/python" \
-            -W always::ResourceWarning backend/linux/tests/test_linux_transcription_regressions.py -v \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/linux-server-tests.log"
+            -W always::ResourceWarning backend/linux/tests/test_linux_transcription_regressions.py -v
           PYTHONPATH=backend/whisper_cpp "$RUNNER_TEMP/rdt-python/bin/python" \
-            backend/whisper_cpp/tests/test_model_registry.py -v \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/model-registry-tests.log"
-          "$RUNNER_TEMP/rdt-python/bin/python" backend/linux/tests/test_python_qualification.py -v \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/python-qualification-tests.log"
+            backend/whisper_cpp/tests/test_model_registry.py -v
+          "$RUNNER_TEMP/rdt-python/bin/python" backend/linux/tests/test_python_qualification.py -v
           "$RUNNER_TEMP/rdt-python/bin/python" -m unittest discover \
-            -s backend/whisper_cpp/tests -p 'test_*.py' -v \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-hardware-tests.log"
+            -s backend/whisper_cpp/tests -p 'test_*.py' -v
           "$RUNNER_TEMP/rdt-python/bin/python" -m py_compile \
             backend/linux/server.py backend/whisper_cpp/engine.py \
             backend/whisper_cpp/model_registry.py \
@@ -221,8 +217,7 @@ jobs:
           python3 backend/linux/tests/test_linux_tls_resource_contract.py -v
 
           cargo test --locked --manifest-path rdt_connect/src-tauri/Cargo.toml \
-            linux_tls::tests --no-fail-fast \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/linux-tls-tests.log"
+            linux_tls::tests --no-fail-fast
 
       - name: Fetch and validate pinned whisper.cpp source
         run: |
@@ -266,8 +261,7 @@ jobs:
           RDT_GGML_MODEL_DIR="$RUNNER_TEMP/rdt-models" \
           WHISPER_MODEL_ID="$MODEL_UI_ID" \
             "$RUNNER_TEMP/rdt-python/bin/python" backend/linux/server.py \
-              --download-model "$MODEL_UI_ID" \
-              2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/model-download-verification.log"
+              --download-model "$MODEL_UI_ID"
           MODEL="$RUNNER_TEMP/rdt-models/ggml-large-v3-turbo-q5_0.bin"
           test -f "$MODEL"
           test -f "$MODEL.rdt-verified.json"
@@ -388,62 +382,137 @@ jobs:
             --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
             --upload-directory "$RUNNER_TEMP/rdt-backend-bundle/upload"
 
-      - name: Build and qualify portable CPU worker (cache miss only)
-        id: backend-cpu-worker-base-build
+      - name: Derive exact Linux worker component cache keys
+        id: worker-component-keys
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_backend_component_cache.py keys \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --cache-root "$RUNNER_TEMP/rdt-linux-worker-cache"
+      - name: Restore verified portable CPU worker cache
+        id: cache-linux-cpu-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cpu
+          key: ${{ steps.worker-component-keys.outputs.cpu_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.cpu_restore_prefix }}
+      - name: Verify or build portable CPU worker component
+        id: cache-linux-cpu-ready
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          SRC="$RUNNER_TEMP/whisper.cpp"
-          WORKER_BUILD_ROOT="$RUNNER_TEMP/rdt-linux-worker-base"
-          RDT_BUILD_JOBS=2 RDT_WORKER_BUILD_ROOT="$WORKER_BUILD_ROOT" \
-            bash backend/whisper_cpp/scripts/build-linux-worker.sh cpu "$SRC"
-          WORKER=backend/whisper_cpp/bin/rdt_whisper_worker
-          test -x "$WORKER"
-          if [[ "${{ matrix.arch }}" == "x64" ]]; then
-            BUILD_DIR="$WORKER_BUILD_ROOT/cpu"
-            CACHE="$BUILD_DIR/CMakeCache.txt"
-            COMPILE_COMMANDS="$BUILD_DIR/compile_commands.json"
-            test -s "$CACHE"
-            test -s "$COMPILE_COMMANDS"
-            for feature in SSE42 AVX AVX_VNNI AVX2 BMI2 FMA F16C AVX512 AVX512_VBMI AVX512_VNNI AVX512_BF16 AMX_TILE AMX_INT8 AMX_BF16; do
-              grep -Fxq "GGML_${feature}:BOOL=OFF" "$CACHE" || {
-                echo "STOP: generic x64 worker has GGML_${feature} enabled or unset." >&2
-                exit 1
-              }
-            done
-            if grep -Eq -- '-m(sse3|ssse3|sse4\.1|sse4\.2|avx[^[:space:],"]*|f16c|fma[^[:space:],"]*|bmi[^[:space:],"]*|popcnt|lzcnt|aes|pclmul|sha[^[:space:],"]*|vaes|vpclmulqdq|gfni|amx[^[:space:],"]*)' "$COMPILE_COMMANDS"; then
-              echo "STOP: generic x64 worker compile commands enable an optional x86 ISA flag." >&2
-              exit 1
-            fi
-            if grep -Eq -- '(^|[[:space:],"])-(march|mcpu)=' "$COMPILE_COMMANDS"; then
-              echo "STOP: generic x64 worker explicitly sets -march/-mcpu; expected compiler-default x86-64-v1 baseline." >&2
-              exit 1
-            fi
-            echo "PASS: generic x64 worker is configured for x86-64-v1; optional x86 ISA flags are absent."
-          fi
-          LDD_OUTPUT="$(ldd "$WORKER")"
-          printf '%s\n' "$LDD_OUTPUT"
-          if grep -q 'not found' <<<"$LDD_OUTPUT"; then
-            echo "STOP: native worker has unresolved shared-library dependencies." >&2
-            exit 1
-          fi
-          sha256sum "$WORKER"
-          cp "$WORKER" "$RUNNER_TEMP/rdt-linux-qualification/rdt_whisper_worker"
-
-      - name: Build packaged CPU, CUDA, Vulkan and ARM64 dot-product worker variants
-        id: backend-bundle-build
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          BUILD_ARCH="$BUILD_ARCH" \
+          RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+            bash .github/scripts/prepare-linux-worker-component.sh cpu \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/cpu"
+      - name: Save reusable portable CPU worker component
+        if: ${{ steps.cache-linux-cpu-ready.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cpu
+          key: ${{ steps.worker-component-keys.outputs.cpu_key }}
+      - name: Restore verified CUDA worker cache
+        id: cache-linux-cuda-restore
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cuda
+          key: ${{ steps.worker-component-keys.outputs.cuda_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.cuda_restore_prefix }}
+      - name: Verify or build CUDA worker component
+        id: cache-linux-cuda-ready
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
-          RDT_LINUX_WORKER_BUILD_DIR="$RUNNER_TEMP/rdt-linux-workers" \
+          BUILD_ARCH="$BUILD_ARCH" \
           RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
-          RDT_BUILD_CPU_VARIANT=OFF \
-          RDT_CUDA_ARCHITECTURES="${{ vars.RDT_CUDA_ARCHITECTURES }}" \
-          RDT_ENABLE_VULKAN=ON RDT_ENABLE_CUDA=ON RDT_REQUIRE_CUDA=ON RDT_REQUIRE_VULKAN=ON \
-            bash rdt_connect/scripts/prepare-linux-worker.sh
-
+            bash .github/scripts/prepare-linux-worker-component.sh cuda \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/cuda"
+      - name: Save reusable CUDA worker component
+        if: ${{ steps.cache-linux-cuda-ready.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cuda
+          key: ${{ steps.worker-component-keys.outputs.cuda_key }}
+      - name: Restore verified Vulkan worker cache
+        id: cache-linux-vulkan-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/vulkan
+          key: ${{ steps.worker-component-keys.outputs.vulkan_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.vulkan_restore_prefix }}
+      - name: Verify or build Vulkan worker component
+        id: cache-linux-vulkan-ready
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          BUILD_ARCH="$BUILD_ARCH" \
+          RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+            bash .github/scripts/prepare-linux-worker-component.sh vulkan \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/vulkan"
+      - name: Save reusable Vulkan worker component
+        if: ${{ steps.cache-linux-vulkan-ready.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/vulkan
+          key: ${{ steps.worker-component-keys.outputs.vulkan_key }}
+      - name: Restore verified ARM64 dot-product worker cache
+        id: cache-linux-dotprod-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/dotprod
+          key: ${{ steps.worker-component-keys.outputs.dotprod_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.dotprod_restore_prefix }}
+      - name: Verify or build ARM64 dot-product worker component
+        id: cache-linux-dotprod-ready
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
+        shell: bash
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          BUILD_ARCH="$BUILD_ARCH" \
+          RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+            bash .github/scripts/prepare-linux-worker-component.sh dotprod \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/dotprod"
+      - name: Save reusable ARM64 dot-product worker component
+        if: ${{ steps.cache-linux-dotprod-ready.outcome == 'success' && matrix.arch == 'ARM64' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/dotprod
+          key: ${{ steps.worker-component-keys.outputs.dotprod_key }}
       - name: Build one-folder Linux backend bundle
         id: backend-bundle-create-build
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
@@ -530,8 +599,7 @@ jobs:
           TRAY_LIBRARY_PATH="$(ldconfig -p | awk '$1 == "libayatana-appindicator3.so.1" { print $NF; exit }')"
           test -f "$TRAY_LIBRARY_PATH"
           export TRAY_LIBRARY_PATH
-          (cd rdt_connect && npx --no-install tauri build --config src-tauri/tauri.linux.conf.json --bundles deb,appimage --verbose) \
-            2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/tauri-linux-build.log"
+          (cd rdt_connect && npx --no-install tauri build --config src-tauri/tauri.linux.conf.json --bundles deb,appimage --verbose)
           DEB="$(find rdt_connect/src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -type f -print -quit)"
           test -n "$DEB"
           APPIMAGE_DIR="rdt_connect/src-tauri/target/release/bundle/appimage"
@@ -704,7 +772,7 @@ jobs:
                 --output-json /evidence/clean-container-installed-inference.json \
                 --model-id "$MODEL_UI_ID" \
                 --timeout-seconds 900
-            ' 2>&1 | tee "$RUNNER_TEMP/rdt-linux-qualification/clean-container-installed-inference.log"
+            '
 
       - name: Create Linux release identity manifest
         shell: bash

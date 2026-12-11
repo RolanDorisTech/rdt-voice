@@ -200,19 +200,19 @@ class WindowsPackagingContractTests(unittest.TestCase):
         downloader = downloader_path.read_text(encoding="utf-8")
 
         self.assertEqual(pins["release"]["repository"], "FFmpeg-Builds/FFmpeg-Builds")
-        self.assertEqual(pins["release"]["tag"], "autobuild-2026-11-23-12-43")
+        self.assertEqual(pins["release"]["tag"], "autobuild-2026-11-30-12-45")
         self.assertEqual(
             pins["release"]["checksum_sha256"],
-            "d0fb40099e1c98a5683457868da3ac7ddddc4ab155836b3cf8cc8b18cb00a96b",
+            "12562bc1a450a00acd788df0968a0c7178925c2c55f96148fef061206a7a391b",
         )
         self.assertEqual(pins["release"]["checksum_asset"], "checksums.sha256")
         self.assertEqual(
             pins["architectures"]["x64"]["asset"],
-            "ffmpeg-N-129241-g05c674c913-win64-lgpl-shared.zip",
+            "ffmpeg-N-129410-g7deb6639f9-win64-lgpl-shared.zip",
         )
         self.assertEqual(
             pins["architectures"]["arm64"]["asset"],
-            "ffmpeg-N-129241-g05c674c913-winarm64-lgpl-shared.zip",
+            "ffmpeg-N-129410-g7deb6639f9-winarm64-lgpl-shared.zip",
         )
 
         base_url_line = '$baseUrl = "https://github.com/$repo/releases/download/$tag"'

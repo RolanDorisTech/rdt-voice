@@ -11,23 +11,41 @@ class WindowsFfmpegDistributionContractTests(unittest.TestCase):
             (ROOT / ".github/config/windows-ffmpeg-pins.json").read_text(encoding="utf-8")
         )
         self.assertEqual(pins["release"]["repository"], "FFmpeg-Builds/FFmpeg-Builds")
-        self.assertEqual(pins["release"]["tag"], "autobuild-2026-11-23-12-43")
+        self.assertEqual(pins["release"]["tag"], "autobuild-2026-11-30-12-45")
         self.assertEqual(
             pins["release"]["release_commit"],
-            "b9ebe81995b58cd4e3177a6c0ad5dc2392f7f7fd",
+            "c749f2e6531ef8ff4b83c5babe7af739d5243aa6",
         )
         self.assertEqual(
             pins["release"]["checksum_sha256"],
-            "d0fb40099e1c98a5683457868da3ac7ddddc4ab155836b3cf8cc8b18cb00a96b",
+            "12562bc1a450a00acd788df0968a0c7178925c2c55f96148fef061206a7a391b",
         )
         self.assertEqual(pins["ffmpeg"]["source_commit"],
-                         "05c674c9132eb13e65e3fb6e9b4cf1cad1219fd5")
+                         "7deb6639f90c4adaa43084c0cd268bb7ab711f19")
         self.assertEqual(pins["ffmpeg"]["build_variant"], "LGPL shared")
         self.assertEqual(pins["ffmpeg"]["spdx_license"], "LGPL-2.1-or-later")
+        self.assertEqual(pins["ffmpeg"]["version"], "N-129410-g7deb6639f9")
+        self.assertEqual(pins["release"]["retention_policy"], "month-end-two-years")
         self.assertIn("-lgpl-shared.zip", pins["architectures"]["x64"]["asset"])
         self.assertIn("-lgpl-shared.zip", pins["architectures"]["arm64"]["asset"])
         self.assertEqual(pins["architectures"]["x64"]["pe_machine"], 34404)
         self.assertEqual(pins["architectures"]["arm64"]["pe_machine"], 43620)
+        self.assertEqual(
+            pins["architectures"]["x64"]["asset"],
+            "ffmpeg-N-129410-g7deb6639f9-win64-lgpl-shared.zip",
+        )
+        self.assertEqual(
+            pins["architectures"]["arm64"]["asset"],
+            "ffmpeg-N-129410-g7deb6639f9-winarm64-lgpl-shared.zip",
+        )
+        self.assertEqual(
+            pins["architectures"]["x64"]["archive_sha256"],
+            "dac96d65fe5fd1da67489bf0502ac1cd5507d39898603e54ee51ee5fcbd9be9c",
+        )
+        self.assertEqual(
+            pins["architectures"]["arm64"]["archive_sha256"],
+            "b5881a905761b2804318f0ec5904cb3580c1a794fa1b9358a56590683fd39c18",
+        )
 
     def test_downloader_enforces_https_redirects_hashes_architecture_and_shared_licensing(self):
         helper = (ROOT / ".github/scripts/download-pinned-ffmpeg.ps1").read_text()

@@ -139,3 +139,36 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_native_release_orchestrator_targets_1d54_and_seven_day_retention():
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[3]
+    combined = (repo / ".github/workflows/windows-linux-native-qualification.yml").read_text(
+        encoding="utf-8"
+    )
+
+    expected_branch = '      - "validation/windows-job-object-1d54-20261208T192500Z"'
+    retired_branch = "windows-linux-1d47-integration-20261122"
+
+    assert expected_branch in combined
+    assert retired_branch not in combined
+
+    workflows = (
+        ".github/workflows/linux-native-qualification.yml",
+        ".github/workflows/windows-x64-installer.yml",
+        ".github/workflows/windows-arm64-installer.yml",
+    )
+
+    for filename in workflows:
+        workflow = (repo / filename).read_text(encoding="utf-8")
+        retention_values = re.findall(
+            r"(?m)^\s*retention-days:\s*(\d+)\s*$",
+            workflow,
+        )
+        assert retention_values, f"No numeric artifact retention declarations in {filename}"
+        assert all(value == "7" for value in retention_values), (
+            f"Artifact retention must remain seven days in {filename}: {retention_values}"
+        )

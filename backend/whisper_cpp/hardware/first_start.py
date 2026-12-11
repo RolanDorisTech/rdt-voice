@@ -31,6 +31,29 @@ class _FirstStartCancellationFile:
         except OSError:
             return False
 
+    def reason(self) -> str | None:
+        """Return the native cancellation reason; unknown markers fail closed."""
+        if self.path is None:
+            return None
+        try:
+            if self.path.is_symlink():
+                return "unknown"
+            if not self.path.is_file():
+                return None
+            value = self.path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            return "unknown"
+        return value if value in {"start-now", "shutdown"} else "unknown"
+
+
+def _first_start_cancel_was_shutdown(
+    cancel_event: _FirstStartCancellationFile,
+) -> bool:
+    reason = cancel_event.reason()
+    # Start Now is an intentional resumable checkpoint. Shutdown and any
+    # unrecognized cancellation marker are interruptions, not user checkpoints.
+    return reason is not None and reason != "start-now"
+
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -299,6 +322,23 @@ def _clear_interrupted_attempts(path: Path) -> dict[str, Any]:
         "last_unqualified_run_id": None,
     })
     write_json_private(path, state)
+    return state
+
+
+def _finalize_shutdown_interruption(
+    attempt_state_path: Path,
+    report_path: Path,
+    marker_path: Path,
+    report: dict[str, Any],
+    run_id: str,
+) -> dict[str, Any]:
+    """Persist shutdown interruption before retiring its running marker."""
+    state = _record_interrupted_attempt(attempt_state_path, run_id)
+    report["reason"] = "first_start_interrupted_by_app_shutdown"
+    report["retry_state"] = state
+    write_json_private(report_path, report)
+    # If either durable write fails, leave the running marker for recovery.
+    _remove_run_marker(marker_path)
     return state
 
 
@@ -792,105 +832,131 @@ def execute_first_start_benchmark(
         try:
             fixture = locate_fixture()
             cpu_candidate = _portable_cpu_readiness_candidate(worker_paths_list)
+
+            # Inventory first. A single identity-verified candidate does not
+            # need a mandatory comparison or a separate CPU readiness inference.
+            candidates = discover_hardware_candidates(
+                worker_paths=worker_paths_list,
+                deadline_monotonic=session_deadline,
+            )
+            benchmarkable_candidates = (
+                _identity_verified_first_start_candidates(candidates)
+            )
+            cpu_readiness_required = len(benchmarkable_candidates) >= 2
             cpu_readiness = {
                 "verified": False,
-                "status": "unavailable" if cpu_candidate is None else "unconfigured",
+                "status": (
+                    "unavailable" if cpu_candidate is None else
+                    ("unconfigured" if cpu_readiness_required else "not-required")
+                ),
                 "timeout_calibrated": False,
                 "calibration_status": "requires_slowest_supported_cpu_measurement",
                 "timeout_seconds": None,
                 "worker_path": cpu_candidate["worker_path"] if cpu_candidate else None,
                 "reason": (
                     "portable_cpu_worker_not_packaged"
-                    if cpu_candidate is None else "cpu_readiness_timeout_not_configured"
+                    if cpu_candidate is None else
+                    (
+                        "cpu_readiness_timeout_not_configured"
+                        if cpu_readiness_required else
+                        "fewer_than_two_identity_verified_candidates"
+                    )
                 ),
             }
 
-            try:
-                readiness_timeout = _configured_cpu_readiness_timeout_seconds()
-            except Exception as exc:
-                readiness_timeout = None
-                cpu_readiness.update({
-                    "status": "failed",
-                    "reason": "cpu_readiness_timeout_configuration:" + type(exc).__name__,
-                })
-
-            if cpu_candidate is not None and readiness_timeout is not None:
-                readiness_started = time.monotonic()
-                readiness_deadline = readiness_started + readiness_timeout
-                latest_safe_deadline = (
-                    session_deadline - FIRST_START_NEW_CANDIDATE_RESERVE_SECONDS
-                )
-                if readiness_deadline > latest_safe_deadline:
+            if cpu_candidate is not None and cpu_readiness_required:
+                try:
+                    readiness_timeout = _configured_cpu_readiness_timeout_seconds()
+                except Exception as exc:
+                    readiness_timeout = None
                     cpu_readiness.update({
                         "status": "failed",
-                        "reason": "cpu_readiness_cap_conflicts_with_session_reserve",
-                        "timeout_seconds": readiness_timeout,
+                        "reason": "cpu_readiness_timeout_configuration:" + type(exc).__name__,
                     })
-                else:
-                    cpu_readiness["timeout_seconds"] = readiness_timeout
-                    report_progress({
-                        "phase": "cpu-readiness-start",
-                        "provider": "cpu",
-                        "timeout_seconds": readiness_timeout,
-                    })
-                    try:
-                        readiness_result = run_cpu_readiness(
-                            cpu_candidate,
-                            {
-                                "model_id": str(model_id),
-                                "architecture": platform.machine().lower(),
-                                "model_sha256": _sha256(model),
-                                "fixture_sha256": _sha256(fixture),
-                                "language": "auto",
-                                "_benchmark_deadline_monotonic": session_deadline,
-                                "_cpu_readiness_deadline_monotonic": readiness_deadline,
-                            },
-                            model,
-                            fixture,
-                        )
-                        cpu_readiness.update(readiness_result)
+
+                if readiness_timeout is not None:
+                    readiness_started = time.monotonic()
+                    readiness_deadline = readiness_started + readiness_timeout
+                    latest_safe_deadline = (
+                        session_deadline - FIRST_START_NEW_CANDIDATE_RESERVE_SECONDS
+                    )
+                    if readiness_deadline > latest_safe_deadline:
                         cpu_readiness.update({
-                            "verified": True,
-                            "status": "verified",
-                            "timeout_calibrated": False,
-                            "calibration_status": (
-                                "requires_slowest_supported_cpu_measurement"
-                            ),
-                        })
-                        cpu_candidate["fallback_usable"] = True
-                        report_progress({
-                            "phase": "cpu-readiness-complete",
-                            "provider": "cpu",
-                            "verified": True,
-                            "total_ms": cpu_readiness.get("total_ms"),
-                        })
-                    except Exception as exc:
-                        cpu_readiness.update({
-                            "verified": False,
                             "status": "failed",
-                            "reason": "cpu_readiness_failed:" + type(exc).__name__,
+                            "reason": "cpu_readiness_cap_conflicts_with_session_reserve",
+                            "timeout_seconds": readiness_timeout,
                         })
+                    else:
+                        cpu_readiness["timeout_seconds"] = readiness_timeout
                         report_progress({
-                            "phase": "cpu-readiness-failed",
+                            "phase": "cpu-readiness-start",
                             "provider": "cpu",
-                            "verified": False,
-                            "reason": cpu_readiness["reason"],
+                            "timeout_seconds": readiness_timeout,
                         })
+                        try:
+                            readiness_result = run_cpu_readiness(
+                                cpu_candidate,
+                                {
+                                    "model_id": str(model_id),
+                                    "architecture": platform.machine().lower(),
+                                    "model_sha256": _sha256(model),
+                                    "fixture_sha256": _sha256(fixture),
+                                    "language": "auto",
+                                    "_benchmark_deadline_monotonic": session_deadline,
+                                    "_cpu_readiness_deadline_monotonic": readiness_deadline,
+                                },
+                                model,
+                                fixture,
+                            )
+                            cpu_readiness.update(readiness_result)
+                            cpu_readiness.update({
+                                "verified": True,
+                                "status": "verified",
+                                "timeout_calibrated": False,
+                                "calibration_status": (
+                                    "requires_slowest_supported_cpu_measurement"
+                                ),
+                            })
+                            cpu_candidate["fallback_usable"] = True
+                            report_progress({
+                                "phase": "cpu-readiness-complete",
+                                "provider": "cpu",
+                                "verified": True,
+                                "total_ms": cpu_readiness.get("total_ms"),
+                            })
+                        except Exception as exc:
+                            cpu_readiness.update({
+                                "verified": False,
+                                "status": "failed",
+                                "reason": "cpu_readiness_failed:" + type(exc).__name__,
+                            })
+                            report_progress({
+                                "phase": "cpu-readiness-failed",
+                                "provider": "cpu",
+                                "verified": False,
+                                "reason": cpu_readiness["reason"],
+                            })
+                else:
+                    report_progress({
+                        "phase": "cpu-readiness-not-verified",
+                        "provider": "cpu",
+                        "verified": False,
+                        "reason": cpu_readiness["reason"],
+                    })
             else:
                 report_progress({
-                    "phase": "cpu-readiness-not-verified",
+                    "phase": (
+                        "cpu-readiness-not-required"
+                        if cpu_candidate is not None and not cpu_readiness_required
+                        else "cpu-readiness-not-verified"
+                    ),
                     "provider": "cpu",
                     "verified": False,
                     "reason": cpu_readiness["reason"],
                 })
 
-            # Portable CPU is not eligible as a fallback until the explicit
-            # readiness inference above has passed. Other CPU workers such as
-            # ARM dotprod remain independent comparison candidates.
-            candidates = discover_hardware_candidates(
-                worker_paths=worker_paths_list,
-                deadline_monotonic=session_deadline,
-            )
+            # The portable CPU worker needs an explicit readiness inference
+            # only when it participates in a mandatory multi-candidate comparison.
             portable_name = (
                 "rdt_whisper_worker.exe" if os.name == "nt" else "rdt_whisper_worker"
             )
@@ -899,6 +965,7 @@ def execute_first_start_benchmark(
                 if (
                     str(item.get("provider", "")).lower() == "cpu"
                     and worker_name == portable_name.casefold()
+                    and cpu_readiness_required
                     and not cpu_readiness["verified"]
                 ):
                     item["eligible"] = False
@@ -913,6 +980,7 @@ def execute_first_start_benchmark(
             benchmarkable_candidates = (
                 _identity_verified_first_start_candidates(candidates)
             )
+
             report_progress({
                 "phase": "hardware-discovered",
                 "eligible_count": sum(1 for item in candidates if item.get("eligible", True)),
@@ -966,7 +1034,6 @@ def execute_first_start_benchmark(
                     context,
                     lambda candidate, ctx: run_candidate_benchmark(
                         candidate, ctx, model, fixture,
-                        cancel_event=cancel_event,
                     ),
                     cache_path=profile,
                     force=recovered,
@@ -1017,6 +1084,9 @@ def execute_first_start_benchmark(
                 report.get("status") == "failed" and not has_pending_candidates
             )
             is_not_required = report.get("status") == "not-required"
+            shutdown_interrupted = (
+                is_incomplete and _first_start_cancel_was_shutdown(cancel_event)
+            )
             if (
                 selected is None
                 and not selected_id
@@ -1140,20 +1210,43 @@ def execute_first_start_benchmark(
                 "cpu_readiness_verified": bool(cpu_readiness.get("verified")),
             })
             if is_incomplete:
-                checkpoint_marker = _load_json_object(marker) or {}
-                checkpoint_marker.update({
-                    "schema": 1,
-                    "status": "checkpointed",
-                    "run_id": run_id,
-                    "checkpointed_at": _utc_now(),
-                    "reason": str(
-                        report.get("reason") or report.get("status") or "incomplete"
-                    ),
-                    "pending_candidate_ids": list(
-                        report.get("pending_candidate_ids", [])
-                    ),
-                })
-                write_json_private(marker, checkpoint_marker)
+                if shutdown_interrupted:
+                    try:
+                        attempt_state = _finalize_shutdown_interruption(
+                            attempt_state_path,
+                            report_file,
+                            marker,
+                            report,
+                            run_id,
+                        )
+                        print(
+                            "[RDT Connect] App shutdown interruption was durably "
+                            "recorded; completed candidate results and the scheduler "
+                            f"checkpoint were preserved ({attempt_state})."
+                        )
+                    except OSError as state_error:
+                        # Leave the running marker as a recovery witness. The next
+                        # application process will account for this run idempotently.
+                        print(
+                            "[RDT Connect] Could not persist the app-shutdown "
+                            "interruption; preserving its running marker "
+                            f"({type(state_error).__name__})."
+                        )
+                else:
+                    checkpoint_marker = _load_json_object(marker) or {}
+                    checkpoint_marker.update({
+                        "schema": 1,
+                        "status": "checkpointed",
+                        "run_id": run_id,
+                        "checkpointed_at": _utc_now(),
+                        "reason": str(
+                            report.get("reason") or report.get("status") or "incomplete"
+                        ),
+                        "pending_candidate_ids": list(
+                            report.get("pending_candidate_ids", [])
+                        ),
+                    })
+                    write_json_private(marker, checkpoint_marker)
             elif terminal_unqualified_comparison:
                 try:
                     attempt_state = _record_unqualified_comparison(

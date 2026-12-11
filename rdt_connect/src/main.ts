@@ -20,14 +20,26 @@ async function bootstrapRdtConnect(): Promise<void> {
 await initializeLocalization();
 
 function formatHardwareDeviceText(value: string): string {
+  const windowsLinux = isWindowsOrLinuxRuntime();
+  const gpuLabel = windowsLinux ? "GPU" : appleGpuDisplayLabel;
+  const cpuLabel = windowsLinux ? "CPU" : "Apple CPU";
   return value
-    .replace(/\bmlx-metal-gpu\s*\(\s*Device\s*\(\s*gpu\s*,\s*\d+\s*\)\s*\)/gi, appleGpuDisplayLabel)
-    .replace(/\bmlx-metal-gpu\b/gi, appleGpuDisplayLabel)
-    .replace(/\bDevice\s*\(\s*gpu\s*,\s*\d+\s*\)/gi, appleGpuDisplayLabel);
+    .replace(/\bmlx-metal-gpu\s*\(\s*Device\s*\(\s*gpu\s*,\s*\d+\s*\)\s*\)/gi, gpuLabel)
+    .replace(/\bmlx-metal-gpu\b/gi, gpuLabel)
+    .replace(/\bmlx-cpu-(?:selected|fallback)\b/gi, cpuLabel)
+    .replace(/\bDevice\s*\(\s*gpu\s*,\s*\d+\s*\)/gi, gpuLabel)
+    .replace(/\bDevice\s*\(\s*cpu\s*,\s*\d+\s*\)/gi, cpuLabel);
 }
 
 function formatLifetimeHardwareDeviceLabel(value: string): string {
   const attribution = value.trim();
+  if (
+    isWindowsOrLinuxRuntime() &&
+    (/\bmlx-cpu-(?:selected|fallback)\b/i.test(attribution)
+      || /\bDevice\s*\(\s*cpu\s*,\s*\d+\s*\)/i.test(attribution))
+  ) {
+    return "CPU";
+  }
   if (
     /\bmlx-cpu-(?:selected|fallback)\b/i.test(attribution) ||
     /\bDevice\s*\(\s*cpu\s*,\s*\d+\s*\)/i.test(attribution)
@@ -43,14 +55,15 @@ function formatLifetimeHardwareDeviceLabel(value: string): string {
 
 
 const appleGpuDisplayLabelPromise: Promise<void> =
-  invoke<string>("get_apple_gpu_display_label").then((label) => {
+  (/Macintosh|Mac OS X/i.test(navigator.userAgent) || navigator.platform === "MacIntel")
+    ? invoke<string>("get_apple_gpu_display_label").then((label) => {
     const value = label.trim().replace(/\s+/g, " ");
     if (/^Apple M\d+(?: (?:Pro|Max|Ultra))* GPU · Metal$/.test(value)) {
       appleGpuDisplayLabel = value;
       window.dispatchEvent(new Event("rdt-apple-gpu-display-label-ready"));
     }
-  }).catch(() => {});
-
+  }).catch(() => {})
+    : Promise.resolve();
 
 let appleGpuDisplayLabel = "Apple GPU · Metal";
 
@@ -857,6 +870,7 @@ if (isWindowsOrLinuxRuntime()) {
   mlxBenchmarkDescription?.classList.add("hidden");
 }
 const openNativeBenchmarkButton = $("open-native-benchmark-button") as HTMLButtonElement;
+openNativeBenchmarkButton.textContent = benchmarkMessage("msg.benchmark_run_button.1d22");
 const trayTestPhraseStatus = document.querySelector<HTMLElement>("#tray-test-phrase-status");
 localPortTools.classList.toggle("hidden", !developerOptionsEnabled);
 inferenceBenchmarkCard.classList.toggle("hidden", !developerOptionsEnabled);
@@ -1383,6 +1397,14 @@ const startButtonLabel = $("start-button-label");
 const startProgress = $("start-progress");
 const startProgressText = $("start-progress-text");
 const startProgressDescription = $("start-progress-description");
+const firstStartConfirmationPanel = $("first-start-confirmation");
+const firstStartConfirmationButton = $("first-start-confirm-button") as HTMLButtonElement;
+const firstStartStartNowButton = $("first-start-start-now-button") as HTMLButtonElement;
+let windowsLinuxFirstStartAwaitingConfirmation = false;
+let windowsLinuxFirstStartStartNowAvailable = false;
+let windowsLinuxFirstStartBenchmarkSkipped = false;
+firstStartConfirmationButton.textContent = benchmarkMessage("msg.benchmark_first_start_button.1d20");
+firstStartStartNowButton.textContent = benchmarkMessage("msg.benchmark_first_start_start_now.1d20");
 
 // Native Windows/Linux first-start progress is emitted by start_backend.
 // Subscribe once during app initialization; the normal Start Server action
@@ -1396,8 +1418,59 @@ void listenNative<Record<string, unknown>>(
     const phase = payload.phase;
     if (typeof phase !== "string" || phase.length === 0) return;
 
+    if (typeof payload.startNowAvailable === "boolean") {
+      windowsLinuxFirstStartStartNowAvailable = payload.startNowAvailable === true;
+      firstStartStartNowButton.classList.toggle(
+        "hidden",
+        !windowsLinuxFirstStartStartNowAvailable,
+      );
+      firstStartStartNowButton.disabled = !windowsLinuxFirstStartStartNowAvailable;
+    }
+
     startProgress.dataset.firstStartPhase = phase;
+    if (phase === "optimization-started") {
+      windowsLinuxFirstStartBenchmarkSkipped = false;
+      windowsLinuxFirstStartAwaitingConfirmation = false;
+      firstStartConfirmationPanel.classList.add("hidden");
+      firstStartConfirmationButton.disabled = false;
+    }
     startProgress.classList.remove("hidden");
+
+    if (phase === "benchmark-awaiting-confirmation") {
+      windowsLinuxFirstStartAwaitingConfirmation = true;
+      firstStartConfirmationPanel.classList.remove("hidden");
+      firstStartConfirmationButton.disabled = false;
+      startProgress.setAttribute("aria-busy", "false");
+      startProgressText.textContent = benchmarkMessage(
+        "msg.benchmark_results_recommended_setting.1d20",
+      );
+
+      const winner = typeof payload.device === "string" && payload.device.trim()
+        ? payload.device
+        : (payload.provider === "cpu" ? "CPU" : "GPU");
+      const comparisonComplete = payload.comparisonComplete === true;
+      startProgressDescription.textContent = comparisonComplete
+        ? benchmarkMessage("msg.benchmark_first_start_complete.1d20", { winner })
+        : benchmarkMessage("msg.benchmark_first_start_provisional.1d20", { winner });
+
+      const medianMs = Number(payload.medianInferenceMs);
+      if (Number.isFinite(medianMs) && medianMs > 0) {
+        startProgressDescription.textContent +=
+          ` · ${benchmarkMessage("msg.benchmark_first_start_median.1d20", { ms: Math.round(medianMs) })}`;
+      }
+      const qualifiedCount = Number(payload.qualifiedCount);
+      const failedCount = Number(payload.failedCount);
+      const pendingCount = Number(payload.pendingCount);
+      if ([qualifiedCount, failedCount, pendingCount].every(Number.isFinite)) {
+        startProgressDescription.textContent +=
+          ` · ${benchmarkMessage("msg.benchmark_first_start_counts.1d20", {
+            passed: qualifiedCount,
+            failed: failedCount,
+            pending: pendingCount,
+          })}`;
+      }
+      return;
+    }
 
     if (phase === "benchmark-finished") {
       startProgress.setAttribute("aria-busy", "false");
@@ -1411,6 +1484,7 @@ void listenNative<Record<string, unknown>>(
     }
 
     if (phase === "benchmark-skipped") {
+      windowsLinuxFirstStartBenchmarkSkipped = true;
       startProgressText.textContent = benchmarkMessage(
         "msg.benchmark_skipped_title.1d20",
       );
@@ -1431,6 +1505,60 @@ void listenNative<Record<string, unknown>>(
   },
 ).catch((error) => {
   console.warn("[RDT Connect] First-start progress subscription failed:", error);
+});
+
+firstStartConfirmationButton.addEventListener("click", async () => {
+  if (
+    !windowsLinuxFirstStartAwaitingConfirmation
+    || firstStartConfirmationButton.disabled
+    || !isWindowsOrLinuxRuntime()
+  ) {
+    return;
+  }
+
+  firstStartConfirmationButton.disabled = true;
+  try {
+    const confirmed = await invoke<boolean>("confirm_first_start", {
+      model: modelSelect.value,
+    });
+    if (!confirmed) {
+      throw new Error("The first-start recommendation is no longer awaiting confirmation.");
+    }
+    windowsLinuxFirstStartAwaitingConfirmation = false;
+    firstStartConfirmationPanel.classList.add("hidden");
+    startProgressText.textContent = benchmarkMessage("msg.benchmark_first_start_starting.1d20");
+    startProgressDescription.textContent = benchmarkMessage("msg.benchmark_getting_ready.1d20");
+    startProgress.setAttribute("aria-busy", "true");
+  } catch (error) {
+    firstStartConfirmationButton.disabled = false;
+    showNotice(benchmarkMessage("msg.benchmark_first_start_error.1d20"), "error");
+  }
+});
+
+firstStartStartNowButton.addEventListener("click", async () => {
+  if (
+    !windowsLinuxFirstStartStartNowAvailable
+    || firstStartStartNowButton.disabled
+    || !isWindowsOrLinuxRuntime()
+  ) {
+    return;
+  }
+
+  firstStartStartNowButton.disabled = true;
+  try {
+    const accepted = await invoke<boolean>("start_now_first_start");
+    if (!accepted) {
+      throw new Error("The first-start benchmark can no longer be cancelled.");
+    }
+    windowsLinuxFirstStartStartNowAvailable = false;
+    firstStartStartNowButton.classList.add("hidden");
+    startProgressText.textContent = benchmarkMessage("msg.benchmark_first_start_starting.1d20");
+    startProgressDescription.textContent = benchmarkMessage("msg.benchmark_getting_ready.1d20");
+    startProgress.setAttribute("aria-busy", "true");
+  } catch (error) {
+    firstStartStartNowButton.disabled = false;
+    showNotice(benchmarkMessage("msg.benchmark_first_start_error.1d20"), "error");
+  }
 });
 
 const aboutCompanyLink = $("about-company-link") as HTMLAnchorElement;
@@ -3203,7 +3331,7 @@ function updateSettingsLockHelp() {
     ? stopServerSettingTitle("Finish or cancel active downloads before deleting cached models.")
     : modelDownloadBusy
       ? "Finish or cancel the active model download to use this feature. Other model repositories are not touched."
-      : "Delete only the supported RDT Connect MLX Whisper cache entries; other repositories are not touched.";
+      : "Delete only supported RDT Connect Whisper model cache entries; other model repositories are not touched.";
   transportHttpsInput.disabled = locked;
   transportHttpInput.disabled = locked;
   transportHttpsInput.title = stopServerSettingTitle(translateKey("msg.use_https_with_a_valid_trusted_certificate.d876b6f6", {}, getActiveLocale()));
@@ -4658,7 +4786,7 @@ startButton.addEventListener("click", async () => {
     setBusy(false);
     return;
   }
-  if (!wasRunning && precheckedStartupCache?.modelCached && (!isFirstRunHardwareOptimizationResolved() || isQaFirstRunHardwareOptimizationArmed())) {
+  if (!wasRunning && !isWindowsOrLinuxRuntime() && precheckedStartupCache?.modelCached && (!isFirstRunHardwareOptimizationResolved() || isQaFirstRunHardwareOptimizationArmed())) {
     const https = await refreshLocalHttpsStatus(false);
     if (!https || https.mode !== "https" || !https.configured || !https.trusted) {
       showNotice("Set up and trust local HTTPS before the first hardware check. Then click Start Server again; RDT Connect will run the check automatically.", "warning");
@@ -4779,7 +4907,19 @@ startButton.addEventListener("click", async () => {
         }
       }
     } else {
-      await startSelectedBackendModel(precheckedStartupCache ?? undefined);
+      const selectedModelStarted = await startSelectedBackendModel(precheckedStartupCache ?? undefined);
+      if (
+        selectedModelStarted
+        && backend.running
+        && isWindowsOrLinuxRuntime()
+        && windowsLinuxFirstStartBenchmarkSkipped
+      ) {
+        windowsLinuxFirstStartBenchmarkSkipped = false;
+        showNotice(
+          benchmarkMessage("msg.benchmark_skipped_description.1d20"),
+          "warning",
+        );
+      }
     }
   } finally {
     modelSwitchTargetAfterStop = null;
@@ -5919,7 +6059,7 @@ if (phrase === "hardware selector") {
   void invoke<boolean>("is_hardware_optimization_supported").then((supported) => {
     if (!supported) {
       if (phraseStatus) phraseStatus.textContent =
-        "Hardware selector simulation is available on Apple Silicon Macs only.";
+        "Hardware selector simulation is not available here; Windows and Linux use detected hardware candidates.";
       return;
     }
     forceManualHardwareSelectorForDev = !forceManualHardwareSelectorForDev;
@@ -6273,6 +6413,8 @@ syncBenchmarkOverlayScrollLock();
 
 const benchmarkInvitePanel = benchmarkInviteOverlay.querySelector<HTMLElement>(".hardware-optimization-panel")!;
 const benchmarkInviteIntroFirstLine = benchmarkInviteOverlay.querySelector<HTMLElement>(".benchmark-invite-intro > span:first-child")!;
+const benchmarkInviteIntroDetail = benchmarkInviteOverlay.querySelector<HTMLElement>(".benchmark-invite-intro > span:nth-child(2)")!;
+if (isWindowsOrLinuxRuntime()) benchmarkInviteIntroDetail.hidden = true;
 benchmarkInvitePanel.tabIndex = -1;
 const benchmarkInviteStatus = benchmarkInviteOverlay.querySelector<HTMLElement>("#benchmark-invite-status")!;
 const benchmarkInviteResult = benchmarkInviteOverlay.querySelector<HTMLElement>("#benchmark-invite-result")!;
@@ -7636,7 +7778,11 @@ benchmarkInviteCustomButton.addEventListener("click", async () => {
     resolveHardwareOptimizationChoice = null;
     if (source === "results" || source === "manual" || source === "first-run") {
       hardwareOptimizationSource = null;
-      openManualHardwareSelection();
+      if (isWindowsOrLinuxRuntime()) {
+        await openManualHardwareSelector();
+      } else {
+        openManualHardwareSelection();
+      }
     }
   } catch (error) {
     benchmarkInviteCustomButton.disabled = false;
@@ -7706,7 +7852,7 @@ async function runWindowsLinuxManualHardwareBenchmarkReserved(): Promise<Hardwar
     throw new Error(benchmarkMessage("msg.benchmark_choose_available_hardware.1d20"));
   }
   if (busy || serverOperation !== null || modelDownloadStatus.active || modelStorageBusy) {
-    showNotice(benchmarkMessage("msg.benchmark_busy_notice.1.21"), "warning");
+    showNotice(benchmarkMessage("msg.benchmark_busy_notice.1d21"), "warning");
     return "skipped";
   }
 

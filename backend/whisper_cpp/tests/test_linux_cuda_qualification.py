@@ -18,6 +18,7 @@ from backend.whisper_cpp.scripts.qualify_linux_cuda import (
     _version_string,
     _write_failure_evidence,
     _atomic_private_json,
+    _require_unused_evidence_path,
     nvcc_gencode_arguments,
     _worker_build_cache_key,
     _worker_build_source_identity,
@@ -180,6 +181,23 @@ class LinuxCudaQualificationTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "kernel_execution_not_verified"):
             parse_cuda_probe_output(kernel_failure)
+
+    def test_evidence_destination_existing_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "evidence.json"
+            _require_unused_evidence_path(destination)
+            destination.write_text("prior evidence", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "already_exists"):
+                _require_unused_evidence_path(destination)
+
+    def test_evidence_destination_dangling_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            destination = root / "evidence.json"
+            destination.symlink_to(root / "missing-target.json")
+            self.assertFalse(destination.exists())
+            with self.assertRaisesRegex(RuntimeError, "must_not_be_symlink"):
+                _require_unused_evidence_path(destination)
 
     def test_failure_evidence_is_written_private_without_user_content(self):
         with tempfile.TemporaryDirectory() as directory:

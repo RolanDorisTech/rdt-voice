@@ -1068,6 +1068,7 @@ def run_first_start_benchmark(
     session_deadline_enabled: bool = True,
     session_reserve_seconds: float = 15.0,
     provider_first: str | None = None,
+    cancel_event: Any | None = None,
 ) -> dict[str, Any]:
     """Benchmark every eligible candidate using a real runner.
 
@@ -1248,6 +1249,70 @@ def run_first_start_benchmark(
 
     total_candidates = len(selected_for_test)
     for index, candidate in enumerate(pending_candidates, 1):
+        # Start Now is cooperative: never interrupt a candidate while its
+        # isolated worker is loading or running inference. Observe the request
+        # at this boundary, after the preceding candidate was checkpointed.
+        if cancel_event is not None and cancel_event.is_set():
+            unstarted_candidates = pending_candidates[index - 1:]
+            pending_ids = [
+                str(item["candidate_id"]) for item in unstarted_candidates
+            ]
+            warning = _write_checkpoint(
+                checkpoint_file, cache_key, selected_for_test,
+                base["candidate_results"], pending_ids,
+            )
+            if warning:
+                base["checkpoint_persistence_warning"] = warning
+
+            # These are report-only skipped entries. The durable checkpoint
+            # above deliberately contains only completed candidates, leaving
+            # every unstarted candidate eligible for a later safe resume.
+            base["candidate_results"].extend(
+                {
+                    **_public_candidate(item),
+                    "status": "skipped",
+                    "reason": "first_start_cancelled_by_user",
+                }
+                for item in unstarted_candidates
+            )
+            base["status"] = "incomplete"
+            base["selection_kind"] = "incomplete"
+            base["pending_candidate_ids"] = pending_ids
+            base["reason"] = "first_start_cancelled_by_user"
+
+            if qualified:
+                best_so_far = min(
+                    qualified, key=lambda item: item["median_inference_ms"]
+                )
+                base["selected_candidate_id"] = best_so_far["candidate_id"]
+                base["selected_candidate"] = best_so_far
+            else:
+                base["selected_candidate_id"] = None
+                base.pop("selected_candidate", None)
+
+            ranking_history = _merge_ranking_history(
+                ranking_history, selected_for_test,
+                base["candidate_results"], context,
+            )
+            base["ranking_history"] = ranking_history
+            history_warning = _persist_ranking_history(
+                cache_path, ranking_history
+            )
+            if history_warning:
+                base["ranking_history_persistence_warning"] = history_warning
+
+            completed_count = sum(
+                1 for item in base["candidate_results"]
+                if item.get("status") in {"qualified", "disqualified"}
+            )
+            _emit_progress(
+                progress_callback, "benchmark-incomplete",
+                completed_count=completed_count,
+                pending_count=len(pending_ids),
+                reason=base["reason"],
+            )
+            return base
+
         now = __import__("time").monotonic()
         remaining = (
             session_deadline - now if session_deadline is not None else float("inf")

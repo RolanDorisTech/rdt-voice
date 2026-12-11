@@ -319,17 +319,92 @@ class ModelCacheValidationTests(unittest.TestCase):
         self.assertIn("model loading and inference have not yet been checked", download.lower())
         self.assertIn("model loading and inference will be checked when you start the server", download.lower())
 
-    def test_normal_backend_startup_allows_bounded_model_load_and_warmup(self):
+    def test_normal_backend_startup_loads_model_before_health_and_first_start_warms(self):
         source = RUST_RS.read_text(encoding="utf-8")
         start = source.index("const NORMAL_BACKEND_STARTUP_TIMEOUT")
         end = source.index("fn start_backend_blocking_with_options(", start)
         normal_start = source[start:end]
         self.assertIn("Duration::from_secs(180)", normal_start)
         self.assertIn("NORMAL_BACKEND_STARTUP_TIMEOUT", normal_start)
-        self.assertIn("warm-up inference happen before /health", normal_start)
         self.assertIn(
             "Duration::from_secs(startup_timeout_seconds.clamp(1, 90))",
             source,
+        )
+
+        for platform, lifespan_name in (
+            ("Windows", "_windows_lifespan"),
+            ("Linux", "_linux_lifespan"),
+        ):
+            server_path = ROOT / (
+                "backend/windows/server.py"
+                if platform == "Windows"
+                else "backend/linux/server.py"
+            )
+            server = server_path.read_text(encoding="utf-8")
+            lifespan_function = server.index(f"async def {lifespan_name}")
+            lifespan_start = server.rfind(
+                "@asynccontextmanager",
+                0,
+                lifespan_function,
+            )
+            self.assertGreaterEqual(
+                lifespan_start,
+                0,
+                f"{platform} lifespan must use the ASGI context manager.",
+            )
+            app_start = server.index(
+                f"app = FastAPI(lifespan={lifespan_name})",
+                lifespan_function,
+            )
+            lifespan = server[lifespan_start:app_start]
+            engine_init = lifespan.index(
+                "await run_in_threadpool(_ensure_engine)"
+            )
+            yield_at = lifespan.index("yield")
+            shutdown = lifespan.index(
+                "await run_in_threadpool(_shutdown_engine)"
+            )
+            self.assertLess(
+                engine_init,
+                yield_at,
+                f"{platform} must initialize the model worker before serving health checks.",
+            )
+            self.assertLess(
+                yield_at,
+                shutdown,
+                f"{platform} must stop the engine during ASGI shutdown.",
+            )
+
+            health_start = server.index('@app.get("/health")')
+            health_end = server.index(
+                "# RDT Connect browser handoff",
+                health_start,
+            )
+            health = server[health_start:health_end]
+            self.assertIn("inference_verified", health)
+            self.assertIn("_ENGINE_INFERENCE_VERIFIED", health)
+
+        engine = (ROOT / "backend/whisper_cpp/engine.py").read_text(encoding="utf-8")
+        self.assertIn("ready = _parse_worker_ready(line)", engine)
+
+        runner = (ROOT / "backend/whisper_cpp/hardware/runner.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("warmup_result = _validate_transcription(", runner)
+        self.assertIn("warmup_ms", runner)
+
+        startup_start = source.index("fn start_backend_blocking(")
+        startup_end = source.index(
+            "fn start_backend_blocking_with_options(",
+            startup_start,
+        )
+        startup = source[startup_start:startup_end]
+        benchmark = startup.index("ensure_windows_linux_first_start_benchmark(")
+        backend = startup.index("start_backend_blocking_with_options_until(")
+        self.assertLess(
+            benchmark,
+            backend,
+            "Windows/Linux first-start qualification must precede normal server startup.",
         )
 
     def test_failed_normal_model_switch_restores_previous_verified_model(self):

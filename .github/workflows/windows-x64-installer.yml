@@ -502,7 +502,7 @@ jobs:
           name: windows-x64-cuda-installer-diagnostics
           path: ${{ runner.temp }}/rdt-cuda-installer-logs/
           if-no-files-found: ignore
-          retention-days: 5
+          retention-days: 7
       - name: Generate and verify embedded Dev13/R99 Voice resources (Windows x64)
         shell: pwsh
         run: |
@@ -587,7 +587,7 @@ jobs:
           name: windows-x64-native-worker-diagnostics
           path: ${{ runner.temp }}/rdt-x64-worker-*.log
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 7
 
       - name: Install frontend dependencies
         working-directory: rdt_connect
@@ -678,7 +678,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          retention-days: 30
+          retention-days: 7
           name: rdt-windows-x64-installed-qualification-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-windows-x64-installed/
           if-no-files-found: warn
@@ -846,7 +846,7 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-x64-DISTRIBUTION.zip
             ${{ runner.temp }}/RDT-Connect-Windows-x64-DISTRIBUTION.zip.sha256
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload Windows pre-install guide artifact
         uses: actions/upload-artifact@v7.0.2
@@ -856,7 +856,7 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip.sha256
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload test installer artifact
         uses: actions/upload-artifact@v7.0.2
@@ -868,7 +868,7 @@ jobs:
             rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
             rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig.sha256
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload Windows x64 release identity manifest
         uses: actions/upload-artifact@v7.0.2
@@ -876,7 +876,7 @@ jobs:
           name: rdt-connect-windows-x64-release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-release-manifest/release-manifest.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
       - name: Upload Windows X64 failure diagnostics and partial packages
         if: failure()
         uses: actions/upload-artifact@v7.0.2

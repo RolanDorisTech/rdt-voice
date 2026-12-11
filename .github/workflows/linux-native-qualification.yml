@@ -603,6 +603,35 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rdt-linux-qualification/package"
           cp "$DEB" "$APPIMAGE" "$APPIMAGE.sig" "$APPIMAGE.sha256" "$APPIMAGE.sig.sha256" "$RUNNER_TEMP/rdt-linux-qualification/package/"
 
+      - name: Launch signed Linux AppImage under Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes xvfb xauth dbus-x11
+          shopt -s globstar nullglob
+          APPIMAGES=(rdt_connect/src-tauri/target/**/bundle/appimage/*.AppImage)
+          if [[ "${#APPIMAGES[@]}" -ne 1 ]]; then
+            printf 'FAIL: expected exactly one current AppImage, found %s.\n' "${#APPIMAGES[@]}"
+            printf 'Discovered: %s\n' "${APPIMAGES[@]}"
+            exit 1
+          fi
+          APPIMAGE="${APPIMAGES[0]}"
+          if [[ ! -s "$APPIMAGE" || ! -x "$APPIMAGE" ]]; then
+            printf 'FAIL: AppImage is missing, empty or not executable: %s\n' "$APPIMAGE"
+            exit 1
+          fi
+          printf 'Launching verified AppImage under Xvfb: %s\n' "$APPIMAGE"
+          set +e
+          timeout --signal=TERM --kill-after=5s 20s xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" dbus-run-session -- env APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 "$APPIMAGE"
+          APPIMAGE_STATUS=$?
+          set -e
+          if [[ "$APPIMAGE_STATUS" -ne 124 ]]; then
+            printf 'FAIL: AppImage exited before the 20-second launch window; status=%s\n' "$APPIMAGE_STATUS"
+            exit 1
+          fi
+          printf 'PASS: signed AppImage remained running under Xvfb for 20 seconds.\n'
+
       - name: Verify localized model names in compiled frontend
         shell: bash
         run: python3 rdt_connect/scripts/test_model_localization_build.py
@@ -699,7 +728,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          retention-days: 30
+          retention-days: 7
           name: rdt-connect-linux-${{ matrix.arch }}-qualification-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |

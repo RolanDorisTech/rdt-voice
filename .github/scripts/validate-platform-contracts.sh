@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# RDT_PLATFORM_VALIDATOR_PYTHONPATH
+# Make backend hardware modules importable in every test-discovery subprocess,
+# regardless of the caller's interactive-shell environment or working directory.
+RDT_PLATFORM_VALIDATOR_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+RDT_PLATFORM_VALIDATOR_ROOT="$(cd -- "${RDT_PLATFORM_VALIDATOR_SCRIPT_DIR}/../.." && pwd)"
+export PYTHONPATH="${RDT_PLATFORM_VALIDATOR_ROOT}/backend/whisper_cpp:${RDT_PLATFORM_VALIDATOR_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
@@ -95,6 +103,11 @@ run_suite "Connect / localization / desktop contracts" \
 
 run_suite "Platform build-stamping contract" \
   node rdt_connect/scripts/test-platform-build-stamping.cjs
+
+run_suite "Windows/Linux platform language and behavior contract" \
+  node rdt_connect/scripts/test-platform-hardware-ux-contract.cjs
+run_suite "Windows/Linux all-locale localization contract" \
+  node rdt_connect/scripts/test-windows-linux-localization-contract.cjs
 
 if command -v actionlint >/dev/null 2>&1; then
   run_suite "GitHub workflow lint" \

@@ -869,6 +869,14 @@ def _output_path(raw: Path | None, work_dir: Path) -> Path:
     return parent / expanded.name
 
 
+def _require_unused_evidence_path(path: Path) -> None:
+    """Reject evidence collisions before expensive qualification work begins."""
+    if path.is_symlink():
+        raise RuntimeError("evidence_output_must_not_be_symlink")
+    if path.exists():
+        raise RuntimeError("evidence_output_already_exists")
+
+
 def qualify(args: argparse.Namespace) -> int:
     global _CURRENT_STAGE
     _CURRENT_STAGE = "preflight"
@@ -882,6 +890,7 @@ def qualify(args: argparse.Namespace) -> int:
     work_dir = args.work_dir.expanduser().resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
     report_path = _output_path(args.output, work_dir)
+    _require_unused_evidence_path(report_path)
     fixture = (REPO_ROOT / FIXTURE_RELATIVE).resolve(strict=True)
     fixture_hash = sha256_file(fixture)
     source = args.whisper_source.expanduser().resolve(strict=True)

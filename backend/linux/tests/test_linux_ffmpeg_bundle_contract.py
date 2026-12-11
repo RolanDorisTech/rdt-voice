@@ -161,3 +161,50 @@ class LinuxFfmpegBundleContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+def test_linux_appimage_launch_smoke_is_bounded_and_desktop_ready():
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[3]
+    workflow = (repo / ".github/workflows/linux-native-qualification.yml").read_text(
+        encoding="utf-8"
+    )
+
+    build_step = "      - name: Build Linux Debian and signed AppImage artifacts (no publish)"
+    launch_step = "      - name: Launch signed Linux AppImage under Xvfb"
+    deb_step = "      - name: Install Debian package in a clean native container and run real inference"
+
+    assert workflow.count(build_step) == 1
+    assert workflow.count(launch_step) == 1
+    assert workflow.count(deb_step) == 1
+    assert workflow.index(build_step) < workflow.index(launch_step)
+    assert workflow.index(launch_step) < workflow.index(deb_step)
+    assert re.search(r"(?m)^\s*minisign\s+-V\b", workflow[:workflow.index(launch_step)])
+
+    start = workflow.index(launch_step)
+    remaining = workflow[start + len(launch_step):]
+    next_step = re.search(r"(?m)^      - name:", remaining)
+    smoke = remaining[:next_step.start()] if next_step else remaining
+
+    required = (
+        "sudo apt-get install --no-install-recommends --yes xvfb xauth dbus-x11",
+        "APPIMAGES=(rdt_connect/src-tauri/target/**/bundle/appimage/*.AppImage)",
+        'if [[ "${#APPIMAGES[@]}" -ne 1 ]]',
+        '[[ ! -s "$APPIMAGE" || ! -x "$APPIMAGE" ]]',
+        "timeout --signal=TERM --kill-after=5s 20s",
+        "xvfb-run --auto-servernum",
+        "dbus-run-session -- env",
+        "APPIMAGE_EXTRACT_AND_RUN=1",
+        "WEBKIT_DISABLE_COMPOSITING_MODE=1",
+        "LIBGL_ALWAYS_SOFTWARE=1",
+        "APPIMAGE_STATUS=$?",
+        '[[ "$APPIMAGE_STATUS" -ne 124 ]]',
+        "PASS: signed AppImage remained running under Xvfb for 20 seconds.",
+    )
+    for item in required:
+        assert item in smoke, f"Missing AppImage launch requirement: {item}"
+
+    assert "2>&1" not in smoke
+    assert "| tee " not in smoke

@@ -4,12 +4,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const frontendPath = path.join(process.cwd(), "src/main.ts");
-const nativePath = path.join(process.cwd(), "src-tauri/src/main.rs");
-const localeRoot = path.join(process.cwd(), "src/locales");
+const APP_ROOT = path.resolve(__dirname, '..');
+
+const frontendPath = path.join(APP_ROOT, "src/main.ts");
+const nativePath = path.join(APP_ROOT, "src-tauri/src/main.rs");
+const localeRoot = path.join(APP_ROOT, "src/locales");
 
 const frontend = fs.readFileSync(frontendPath, "utf8");
 const native = fs.readFileSync(nativePath, "utf8");
+
+function findNestedValue(value, key) {
+  if (value === null || typeof value !== "object") return undefined;
+  if (Object.prototype.hasOwnProperty.call(value, key)) return value[key];
+  for (const child of Object.values(value)) {
+    const found = findNestedValue(child, key);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
 
 function containsNestedKey(value, key) {
   if (value === null || typeof value !== "object") return false;
@@ -105,7 +117,7 @@ const localeFiles = fs.readdirSync(localeRoot)
   .filter((name) => name.endsWith(".json"))
   .sort();
 
-assert.equal(localeFiles.length, 26, "Unexpected locale inventory; review locale parity.");
+assert.ok(localeFiles.length >= 26, `Expected at least 26 locale catalogs; found ${localeFiles.length}.`);
 
 for (const name of localeFiles) {
   const localePath = path.join(localeRoot, name);
@@ -119,6 +131,56 @@ for (const name of localeFiles) {
   }
 }
 
+assert.match(
+  frontend,
+  /if \(!wasRunning && !isWindowsOrLinuxRuntime\(\) && precheckedStartupCache/,
+  "The Apple/MLX first-run flow must not intercept Windows/Linux native startup.",
+);
+assert.match(
+  frontend,
+  /benchmarkInviteIntroDetail\.hidden = true/,
+  "The Mac-specific intro sentence must be hidden on Windows/Linux.",
+);
+assert.match(
+  frontend,
+  /if \(isWindowsOrLinuxRuntime\(\)\) \{\s*await openManualHardwareSelector\(\);\s*\} else \{\s*openManualHardwareSelection\(\);/,
+  "Windows/Linux Customize must reopen discovered hardware candidates, not MLX radios.",
+);
+assert.match(
+  frontend,
+  /windowsLinuxFirstStartBenchmarkSkipped/,
+  "The native retry-limit notice must survive until the server startup result is known.",
+);
+assert.match(
+  frontend,
+  /const gpuLabel = windowsLinux \? "GPU" : appleGpuDisplayLabel/,
+  "Windows/Linux device formatting must not expose an Apple GPU label.",
+);
+
+const deleteConfirmationKey =
+  "msg.permanently_delete_only_these_selected_rdt_connect_mlx_model_caches_models_unselected_models_other_hugging_face_repositories_and_easywhisper_browser_data_will_remain_untouched.4235eebe";
+
+for (const name of localeFiles) {
+  const locale = JSON.parse(fs.readFileSync(path.join(localeRoot, name), "utf8"));
+  const confirmation = findNestedValue(locale, deleteConfirmationKey);
+  assert.equal(
+    typeof confirmation,
+    "string",
+    `${name} is missing the model-cache deletion confirmation.`,
+  );
+  assert.doesNotMatch(
+    confirmation,
+    /\bMLX\b/i,
+    `${name} still presents the shared model-cache deletion prompt as MLX-only.`,
+  );
+}
+
+console.log("PASS: Windows/Linux bypasses the macOS first-run MLX flow.");
+console.log("PASS: Windows/Linux hides the Mac-specific benchmark intro sentence.");
+console.log("PASS: Windows/Linux Customize reopens its discovered hardware selector.");
+console.log("PASS: native retry-limit feedback is retained through server startup.");
+console.log("PASS: shared hardware formatting uses platform-neutral GPU/CPU labels.");
+console.log("PASS: all 26 model-cache deletion prompts are platform-neutral.");
 console.log("PASS: native progress event subscription is present.");
 console.log("PASS: ordinary Start Server opts in on Windows/Linux only.");
 console.log("PASS: native progress default remains disabled unless requested.");

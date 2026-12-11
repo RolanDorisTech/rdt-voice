@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - "windows-linux-1d47-integration-20261122"
+      - "validation/windows-job-object-1d54-20261208T192500Z"
 
 permissions:
   contents: read

@@ -459,13 +459,19 @@ struct FirstStartControl {
     cancel_requested: bool,
     finished: bool,
     cancel_path: Option<PathBuf>,
+    confirmation_pending: bool,
+    confirmation_accepted: bool,
+    confirmation_model: Option<String>,
 }
 
 struct BackendState {
     inner: Mutex<BackendInner>,
     // Serialize lifecycle operations so concurrent Start/Stop invocations cannot orphan a process.
     lifecycle: Mutex<()>,
+    // Once app exit begins, no queued or racing Start may launch a new backend.
+    shutdown_requested: AtomicBool,
     first_start_control: Mutex<FirstStartControl>,
+    first_start_control_changed: std::sync::Condvar,
     model_download_status: Arc<Mutex<ModelDownloadStatus>>,
     // Exact spawned-process identity, including start time and command. PID alone is
     // not sufficient ownership evidence for signaling a process group.
@@ -796,7 +802,9 @@ impl BackendState {
         Ok(Self {
             inner: Mutex::new(BackendInner::default()),
             lifecycle: Mutex::new(()),
+            shutdown_requested: AtomicBool::new(false),
             first_start_control: Mutex::new(FirstStartControl::default()),
+            first_start_control_changed: std::sync::Condvar::new(),
             model_download_status: Arc::new(Mutex::new(ModelDownloadStatus::default())),
             model_download_pid: Arc::new(Mutex::new(None)),
             model_download_log_path: Arc::new(Mutex::new(None)),
@@ -3808,6 +3816,85 @@ fn stop_owned_and_orphan_backends(state: &BackendState) -> Result<(), String> {
         return Err(format!("Stop did not complete. Remaining verified RDT Connect backend activity: {detail}. The app has not reported the server as stopped."));
     }
     Ok(())
+}
+
+/// Begin app shutdown without relinquishing ownership of a first-start child.
+/// The native monitor remains responsible for terminating and reaping its
+/// exact process group or Windows Job Object before the lifecycle lock is freed.
+fn request_app_shutdown(state: &BackendState) {
+    state.shutdown_requested.store(true, Ordering::SeqCst);
+
+    let mut control = state
+        .first_start_control
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if control.active {
+        control.cancel_requested = true;
+
+        if let Some(path) = control.cancel_path.as_ref() {
+            let marker_result = match fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.file_type().is_file() => {
+                    match OpenOptions::new()
+                        .write(true)
+                        .truncate(true)
+                        .open(path)
+                    {
+                        Ok(mut marker) => marker
+                            .write_all(b"shutdown\n")
+                            .and_then(|()| marker.sync_all())
+                            .map_err(|error| {
+                                format!(
+                                    "Could not replace the first-start shutdown marker: {error}"
+                                )
+                            }),
+                        Err(error) => Err(format!(
+                            "Could not open the first-start shutdown marker for replacement: {error}"
+                        )),
+                    }
+                }
+                Ok(_) => Err(
+                    "The first-start shutdown marker exists but is not a regular file.".to_string(),
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    match OpenOptions::new().write(true).create_new(true).open(path) {
+                        Ok(mut marker) => {
+                            if let Err(error) = marker
+                                .write_all(b"shutdown\n")
+                                .and_then(|()| marker.sync_all())
+                            {
+                                drop(marker);
+                                let _ = fs::remove_file(path);
+                                Err(format!(
+                                    "Could not persist the first-start shutdown marker: {error}"
+                                ))
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        Err(error) => Err(format!(
+                            "Could not create the first-start shutdown marker: {error}"
+                        )),
+                    }
+                }
+                Err(error) => Err(format!(
+                    "Could not inspect the first-start shutdown marker: {error}"
+                )),
+            };
+
+            if let Err(error) = marker_result {
+                // The monitor's atomic shutdown check is the fail-safe if the
+                // cooperative marker cannot be created or verified.
+                eprintln!(
+                    "[RDT Connect] First-start cancellation marker was unavailable; \
+                     native process cleanup remains active: {error}"
+                );
+            }
+        }
+    }
+
+    drop(control);
+    state.first_start_control_changed.notify_all();
 }
 
 fn check_preferred_port(preferred: u16) -> Result<u16, String> {
@@ -9703,10 +9790,37 @@ fn start_now_first_start(state: State<'_, BackendState>) -> Result<bool, String>
     Ok(true)
 }
 
+#[tauri::command]
+fn confirm_first_start(state: State<'_, BackendState>, model: String) -> Result<bool, String> {
+    validate_model(&model)?;
+    let mut control = state
+        .first_start_control
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if !control.active
+        || !control.finished
+        || !control.confirmation_pending
+        || control.confirmation_model.as_deref() != Some(model.as_str())
+    {
+        return Ok(false);
+    }
+
+    if !control.confirmation_accepted {
+        control.confirmation_accepted = true;
+        state.first_start_control_changed.notify_all();
+    }
+    Ok(true)
+}
+
 const NORMAL_BACKEND_STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[cfg(any(windows, target_os = "linux"))]
 const FIRST_START_SESSION_BUDGET: Duration = Duration::from_secs(180);
+
+// Operational cap pending measurement on the slowest supported Windows/Linux CPU.
+#[cfg(any(windows, target_os = "linux"))]
+const FIRST_START_CPU_READINESS_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg(any(windows, target_os = "linux"))]
 const FIRST_START_NATIVE_CLEANUP_RESERVE: Duration = Duration::from_secs(20);
@@ -9821,6 +9935,122 @@ fn first_start_cpu_readiness_passed(progress: &Value) -> bool {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
+fn first_start_confirmation_summary(report_path: &Path, model: &str) -> Option<Value> {
+    let bytes = fs::read(report_path).ok()?;
+    let report = serde_json::from_slice::<Value>(&bytes).ok()?;
+
+    let complete_profile = report
+        .get("engine_profile")
+        .filter(|value| !value.is_null());
+    let partial_profile = report
+        .get("partial_engine_profile")
+        .filter(|value| !value.is_null());
+    let (profile, is_partial) = if let Some(profile) = complete_profile {
+        (profile, false)
+    } else {
+        (partial_profile?, true)
+    };
+
+    if profile.get("model_id").and_then(Value::as_str) != Some(model) {
+        return None;
+    }
+    let runtime = profile.get("selected_runtime")?;
+    let candidate_id = runtime.get("candidate_id")?.as_str()?;
+    let provider = runtime.get("provider")?.as_str()?.to_ascii_lowercase();
+    let identity_kind = runtime.get("identity_kind")?.as_str()?;
+    let identity_value = runtime.get("identity_value")?.as_str()?;
+    let worker_hash = runtime.get("worker_sha256")?.as_str()?;
+
+    if candidate_id.is_empty()
+        || !matches!(provider.as_str(), "cpu" | "cuda" | "vulkan")
+        || identity_kind.is_empty()
+        || identity_value.is_empty()
+        || worker_hash.len() != 64
+        || !worker_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+
+    let device = runtime
+        .get("device")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if provider == "cpu" {
+                "CPU".to_string()
+            } else {
+                "GPU".to_string()
+            }
+        });
+
+    let empty_results = Vec::new();
+    let results = report
+        .get("candidate_results")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty_results);
+    let selected_result = results
+        .iter()
+        .find(|entry| entry.get("candidate_id").and_then(Value::as_str) == Some(candidate_id));
+
+    let qualified_count = results
+        .iter()
+        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("qualified"))
+        .count();
+    let failed_count = results
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.get("status").and_then(Value::as_str),
+                Some("failed" | "disqualified" | "timeout" | "error")
+            )
+        })
+        .count();
+    let pending_count = report
+        .get("pending_candidate_ids")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+
+    let median_inference_ms = selected_result.and_then(|entry| {
+        ["median_inference_ms", "medianInferenceMs", "median_ms"]
+            .iter()
+            .find_map(|key| entry.get(*key).and_then(Value::as_f64))
+    });
+    let measured_run_count = selected_result.and_then(|entry| {
+        entry
+            .get("measured_run_count")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                entry
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .map(|runs| runs.len() as u64)
+            })
+    });
+
+    let comparison_complete = !is_partial
+        && report.get("completed").and_then(Value::as_bool) == Some(true)
+        && qualified_count >= 2
+        && pending_count == 0;
+
+    Some(json!({
+        "phase": "benchmark-awaiting-confirmation",
+        "model": model,
+        "device": device,
+        "provider": provider,
+        "selectionKind": profile.get("selection_kind").and_then(Value::as_str).unwrap_or("provisional"),
+        "comparisonComplete": comparison_complete,
+        "partial": is_partial,
+        "qualifiedCount": qualified_count,
+        "failedCount": failed_count,
+        "pendingCount": pending_count,
+        "medianInferenceMs": median_inference_ms,
+        "measuredRunCount": measured_run_count,
+    }))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 fn ensure_windows_linux_first_start_benchmark(
     app: &AppHandle,
     model: &str,
@@ -9830,6 +10060,9 @@ fn ensure_windows_linux_first_start_benchmark(
 ) -> Result<(), String> {
     let state = app.state::<BackendState>();
     let _lifecycle = state.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+    if state.shutdown_requested.load(Ordering::SeqCst) {
+        return Err("Application shutdown is in progress; first-start setup was cancelled.".into());
+    }
 
     {
         let control = state
@@ -10017,9 +10250,19 @@ fn ensure_windows_linux_first_start_benchmark(
         return Ok(());
     }
     command.env(
+        "RDT_BENCHMARK_CPU_READINESS_TIMEOUT_SECONDS",
+        FIRST_START_CPU_READINESS_TIMEOUT.as_secs().to_string(),
+    );
+    command.env(
         "RDT_BENCHMARK_SESSION_TIMEOUT_SECONDS",
         format!("{:.6}", session_budget.as_secs_f64()),
     );
+
+    if state.shutdown_requested.load(Ordering::SeqCst) {
+        return Err(
+            "Application shutdown is in progress; the first-start worker was not launched.".into(),
+        );
+    }
 
     {
         let mut control = state
@@ -10158,6 +10401,12 @@ fn ensure_windows_linux_first_start_benchmark(
     let mut last_progress: Option<Vec<u8>> = None;
 
     let exit_result: Result<std::process::ExitStatus, String> = loop {
+        if state.shutdown_requested.load(Ordering::SeqCst) {
+            break Err(
+                "Application shutdown was requested; stopping the owned first-start process before app exit."
+                    .to_string(),
+            );
+        }
         if std::time::Instant::now() >= monitor_deadline {
             break Err(
                 "The first-start work window expired; the owned process tree is being stopped before backend handoff."
@@ -10204,11 +10453,19 @@ fn ensure_windows_linux_first_start_benchmark(
 
     // Always verify the complete owned process tree, even if the Python leader
     // already exited. Cleanup cannot run beyond the outer session deadline.
+    let process_cleanup_deadline = if state.shutdown_requested.load(Ordering::SeqCst) {
+        Instant::now() + FIRST_START_NATIVE_CLEANUP_RESERVE
+    } else {
+        cleanup_deadline
+    };
+
     #[cfg(windows)]
     let stopped =
-        terminate_windows_job_until(&windows_job, Some(&mut child), cleanup_deadline).is_ok();
+        terminate_windows_job_until(&windows_job, Some(&mut child), process_cleanup_deadline)
+            .is_ok();
     #[cfg(target_os = "linux")]
-    let stopped = terminate_process_group_until(child_pid, Some(&mut child), cleanup_deadline);
+    let stopped =
+        terminate_process_group_until(child_pid, Some(&mut child), process_cleanup_deadline);
 
     #[cfg(windows)]
     if !stopped || !matches!(child.try_wait(), Ok(Some(_))) {
@@ -10271,6 +10528,19 @@ fn ensure_windows_linux_first_start_benchmark(
     let _ = fs::remove_file(&cancel_path);
     let _ = fs::remove_file(&progress_path);
 
+    if state.shutdown_requested.load(Ordering::SeqCst) {
+        let mut control = state
+            .first_start_control
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *control = FirstStartControl::default();
+        drop(control);
+        state.first_start_control_changed.notify_all();
+        return Err(
+            "Application shutdown cancelled first-start setup. The server was not started.".into(),
+        );
+    }
+
     if Instant::now() >= work_deadline {
         return Err(
             "The Start Server work window expired before backend readiness; no server was started."
@@ -10302,6 +10572,75 @@ fn ensure_windows_linux_first_start_benchmark(
         eprintln!(
             "[RDT Connect] First-start comparison was cancelled. Completed results and pending candidate checkpoints were preserved; the engine will revalidate any provisional or verified CPU profile."
         );
+    }
+
+    if publish_first_start_ui && !cancelled {
+        if let Some(summary) = first_start_confirmation_summary(&report_path, model) {
+            {
+                let mut control = state
+                    .first_start_control
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !control.active || !control.finished {
+                    return Err(
+                        "The first-start lifecycle reservation was lost before confirmation."
+                            .into(),
+                    );
+                }
+                control.confirmation_pending = true;
+                control.confirmation_accepted = false;
+                control.confirmation_model = Some(model.to_string());
+            }
+
+            if let Err(error) = app.emit("rdt-first-start-progress", summary) {
+                let mut control = state
+                    .first_start_control
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *control = FirstStartControl::default();
+                return Err(format!(
+                    "The benchmark result is ready, but the confirmation prompt could not be displayed. No server was started: {error}"
+                ));
+            }
+
+            eprintln!(
+                "[RDT Connect] Waiting for the user's first-start recommendation confirmation before starting the server."
+            );
+            let mut control = state
+                .first_start_control
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            while control.confirmation_pending
+                && !control.confirmation_accepted
+                && !state.shutdown_requested.load(Ordering::SeqCst)
+            {
+                control = state
+                    .first_start_control_changed
+                    .wait(control)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            if state.shutdown_requested.load(Ordering::SeqCst) {
+                *control = FirstStartControl::default();
+                drop(control);
+                state.first_start_control_changed.notify_all();
+                return Err(
+                    "Application shutdown cancelled the first-start confirmation. The server was not started."
+                        .into(),
+                );
+            }
+            if !control.confirmation_accepted {
+                return Err(
+                    "The first-start recommendation was not confirmed. The server was not started."
+                        .into(),
+                );
+            }
+            control.confirmation_pending = false;
+            control.confirmation_accepted = false;
+            control.confirmation_model = None;
+            eprintln!(
+                "[RDT Connect] The user confirmed the recommended first-start setup; continuing with normal server startup."
+            );
+        }
     }
 
     if !first_start_report_is_usable(&report_path, model) {
@@ -10337,25 +10676,22 @@ fn start_backend_blocking(
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = publish_first_start_ui;
 
-    // Model resolution and the real backend warm-up inference happen before /health
-    // is served. Windows/Linux use the original Start Server deadline;
-    // they do not receive a second independent 180-second startup window.
+    // The benchmark's 180-second budget ends before the recommendation is
+    // displayed. The user's confirmation wait must not consume backend startup
+    // time, so normal backend readiness receives its own absolute deadline.
     #[cfg(any(windows, target_os = "linux"))]
-    let result = if Instant::now() >= first_start_work_deadline {
-        Err(
-            "The Start Server work window expired before backend readiness; no server was started."
-                .into(),
-        )
-    } else {
-        start_backend_blocking_with_options_until(
-            app.clone(),
-            model,
-            preferred_port,
-            None,
-            first_start_work_deadline,
-            first_start_session_deadline,
-        )
-    };
+    let backend_session_deadline = Instant::now() + NORMAL_BACKEND_STARTUP_TIMEOUT;
+    #[cfg(any(windows, target_os = "linux"))]
+    let backend_work_deadline = backend_session_deadline - FIRST_START_NATIVE_CLEANUP_RESERVE;
+    #[cfg(any(windows, target_os = "linux"))]
+    let result = start_backend_blocking_with_options_until(
+        app.clone(),
+        model,
+        preferred_port,
+        None,
+        backend_work_deadline,
+        backend_session_deadline,
+    );
     #[cfg(not(any(windows, target_os = "linux")))]
     let result = start_backend_blocking_with_options(
         app.clone(),
@@ -10563,6 +10899,9 @@ fn start_backend_blocking_with_options_once(
     // Keep this lock from the initial running check until the backend is registered or startup fails.
     // A second Start waits, then sees the first server instead of spawning another process.
     let _lifecycle = state.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+    if state.shutdown_requested.load(Ordering::SeqCst) {
+        return Err("Application shutdown is in progress; backend startup was cancelled.".into());
+    }
     if benchmark_restore {
         if !NATIVE_BENCHMARK_STARTING.load(Ordering::SeqCst)
             || !NATIVE_BENCHMARK_RUNNING.load(Ordering::SeqCst)
@@ -10788,6 +11127,12 @@ fn start_backend_blocking_with_options_once(
                 .into(),
         );
     }
+    if state.shutdown_requested.load(Ordering::SeqCst) {
+        return Err(
+            "Application shutdown is in progress; backend startup was cancelled before spawn."
+                .into(),
+        );
+    }
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not launch the packaged Whisper backend: {e}"))?;
@@ -10860,6 +11205,13 @@ fn start_backend_blocking_with_options_once(
     let deadline = startup_deadline;
     let mut is_ready = false;
     while Instant::now() < deadline {
+        if state.shutdown_requested.load(Ordering::SeqCst) {
+            return Err(cleanup_startup_child(
+                &mut child,
+                "Application shutdown interrupted normal backend startup; stopping the owned process before exit."
+                    .into(),
+            ));
+        }
         match child.try_wait() {
             Ok(Some(status)) => {
                 let details = safe_tail_log(&state.log_path, 18);
@@ -10942,6 +11294,13 @@ fn start_backend_blocking_with_options_once(
         return Err(cleanup_startup_child(
             &mut child,
             "The Start Server work deadline expired before backend registration.".into(),
+        ));
+    }
+    if state.shutdown_requested.load(Ordering::SeqCst) {
+        return Err(cleanup_startup_child(
+            &mut child,
+            "Application shutdown interrupted normal backend startup before registration; stopping the owned process before exit."
+                .into(),
         ));
     }
     drop(cleanup_startup_child);
@@ -11032,6 +11391,7 @@ fn stop_backend_blocking(
             .unwrap_or_else(|p| p.into_inner());
         *control = FirstStartControl::default();
     }
+    state.first_start_control_changed.notify_all();
     refresh_tray_menu(&app);
     Ok(state.status())
 }
@@ -18380,7 +18740,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_app_build_info, get_backend_status, get_connect_memory, get_platform_model_catalog, get_backend_connection_status, open_backend_log, get_recent_backend_log, get_app_diagnostics, get_orphaned_backends, stop_orphaned_backend,
             get_tray_location_name,
-            get_keep_in_menu_bar, set_keep_in_menu_bar, set_app_language, set_update_indicator, remember_recent_server_choice, start_backend, start_now_first_start, stop_backend, list_available_browsers, get_preferred_browser, set_preferred_browser, set_offline_only_mode,
+            get_keep_in_menu_bar, set_keep_in_menu_bar, set_app_language, set_update_indicator, remember_recent_server_choice, start_backend, start_now_first_start, confirm_first_start, stop_backend, list_available_browsers, get_preferred_browser, set_preferred_browser, set_offline_only_mode,
             record_fireworks_activation, open_voice_window,
             get_model_storage_status, set_model_storage_locations, reveal_model_storage_folder, pick_model_storage_directory,
             get_model_download_status, start_model_download, cancel_model_download, delete_rdt_model_caches, open_easywhisper_model_manager,
@@ -18408,21 +18768,29 @@ fn main() {
                 api.prevent_close();
                 hide_main_window_to_menu_bar(handle);
             } else {
-                // Run managed-server cleanup before asking Tauri to exit.
                 if let Some(state) = handle.try_state::<BackendState>() {
-                    let _ = stop_owned_and_orphan_backends(&state);
+                    request_app_shutdown(&state);
                 }
                 handle.exit(0);
             }
         }
         tauri::RunEvent::ExitRequested { api, .. } => {
-            // A deliberate Quit must not succeed while a verified managed backend survives.
-            // If cleanup fails, keep the app alive, restore its window, and show the reason.
+            // Cancel first-start and prevent any racing Start before waiting for
+            // the lifecycle owner to finish its bounded process-tree cleanup.
+            // Only after that owner releases the lock may final backend cleanup run.
             if let Some(state) = handle.try_state::<BackendState>() {
+                request_app_shutdown(&state);
+                {
+                    let _lifecycle = state
+                        .lifecycle
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                }
                 if let Err(error) = stop_owned_and_orphan_backends(&state) {
                     eprintln!(
                         "[RDT Connect] Quit cancelled because backend cleanup failed: {error}"
                     );
+                    state.shutdown_requested.store(false, Ordering::SeqCst);
                     api.prevent_exit();
                     show_main_window(handle);
                     let _ = handle.emit("rdt-connect-stop-failed", error);
@@ -18437,8 +18805,15 @@ fn main() {
             restore_dock_icon();
         }
         tauri::RunEvent::Exit => {
-            // Idempotent final safety net.
+            // Idempotent final safety net for unusual exit paths.
             if let Some(state) = handle.try_state::<BackendState>() {
+                request_app_shutdown(&state);
+                {
+                    let _lifecycle = state
+                        .lifecycle
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                }
                 let _ = stop_owned_and_orphan_backends(&state);
             }
         }

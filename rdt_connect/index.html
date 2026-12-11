@@ -114,6 +114,10 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div id="start-progress" class="start-progress hidden" role="status" aria-live="polite" aria-busy="true">
               <div class="start-progress-heading"><span class="start-progress-spinner" aria-hidden="true"></span><span id="start-progress-text">Starting your local server…</span></div>
               <p id="start-progress-description">Starting the backend and checking that the local endpoint responds.</p>
+              <button id="first-start-start-now-button" class="button secondary hidden" data-l10n-key="msg.benchmark_first_start_start_now.1d20" type="button" disabled>Start server now</button>
+              <section id="first-start-confirmation" class="first-start-confirmation hidden" aria-live="polite">
+                <button id="first-start-confirm-button" class="button primary benchmark-run-gold" data-l10n-key="msg.benchmark_first_start_button.1d20" type="button">Use recommended setup and start server</button>
+              </section>
               <div class="start-progress-track" aria-hidden="true"><span></span></div>
             </div>
             <details class="local-server-details">
@@ -148,7 +152,7 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
               </div>
             </div>
                 <article id="inference-benchmark-card" class="card inference-benchmark-card hidden"
-                     aria-label="Inference hardware and transcription benchmark">
+                     aria-label="Hardware options and transcription benchmark">
               <article class="inference-device-card" aria-label="Inference hardware">
               <div class="inference-device-heading">
                 <strong data-l10n-key="msg.inference_hardware.1d22">Inference hardware</strong>
@@ -497,18 +501,18 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div class="settings-group-grid settings-security-grid">
               <article class="card local-https-card settings-security-card" id="settings-security">
             <div class="card-heading"><h2 data-l10n-key="msg.https_for_this_mac.7f82842c">HTTPS for this device</h2><span class="eyebrow">Secure local connection</span></div>
-            <p class="muted" data-l10n-rich="msg.https_encrypts_the_connection_between_this_m.f3c18b38">HTTPS encrypts the connection between this Mac and its local browser. RDT Connect can configure trusted HTTPS for you; the private key stays on this Mac.</p>
+            <p class="muted" data-l10n-rich="msg.https_encrypts_the_connection_between_this_m.f3c18b38">HTTPS encrypts the connection between this device and its local browser. RDT Connect can configure trusted HTTPS for you; the private key stays on this device.</p>
             <div id="local-https-status" class="tls-status tls-needs-setup" role="status" aria-live="polite">Checking local HTTPS configuration…</div>
             <button id="setup-local-https-button" class="button primary full" type="button">Set up trusted HTTPS</button>
             <p id="settings-lock-hint" class="settings-lock-hint muted hidden" role="status">Stop the server to change storage locations or HTTPS settings.</p>
             <details class="https-details"><summary data-l10n-key="msg.manage_existing_certificates_advanced.24d94d56">Manage existing certificates · advanced</summary>
-<p class="muted field-help" data-l10n-key="msg.rdt_connect_creates_a_local_certificate_auth.24273ba1">RDT Connect creates a local certificate authority for localhost and 127.0.0.1, then offers to add that CA to your system trust store. Your CA private key remains on this Mac. Never share it.</p>
+<p class="muted field-help" data-l10n-key="msg.rdt_connect_creates_a_local_certificate_auth.24273ba1">RDT Connect creates a local certificate authority for localhost and 127.0.0.1, then offers to add that CA to your system trust store. Your CA private key remains on this device. Never share it.</p>
             <div class="tls-file-list">
               <div class="tls-file-row"><div><strong data-l10n-key="msg.server_certificate.4293457d">Server certificate</strong><code id="tls-cert-path">Not selected</code></div><button id="choose-tls-cert-button" class="button secondary" type="button" data-l10n-key="msg.choose_certificate.70686068">Choose certificate…</button></div>
               <div class="tls-file-row"><div><strong data-l10n-key="msg.matching_private_key.7d60bb6d">Matching private key</strong><code id="tls-key-path">Not selected</code></div><button id="choose-tls-key-button" class="button secondary" type="button" data-l10n-key="msg.choose_private_key.27bd9227">Choose private key…</button></div>
               <div class="tls-file-row"><div><strong data-l10n-key="msg.root_ca_trust_anchor_optional_for_a_publicly.048cda60">Root CA / trust anchor (optional for a publicly trusted certificate)</strong><code id="tls-ca-path">Not selected</code></div><button id="choose-tls-ca-button" class="button secondary" type="button" data-l10n-key="msg.choose_ca.330396fc">Choose CA…</button></div>
             </div>
-            <div class="button-row tls-action-row" aria-label="Certificate actions"><button id="link-tls-button" class="button secondary" type="button" data-l10n-key="msg.link_certificate.5b3b7d3e" disabled title="Link and validate an existing certificate and matching private key">Link certificate</button><button id="trust-tls-button" class="button secondary" type="button" data-l10n-key="msg.trust_root_ca.3a9885d8" disabled title="Add the selected root CA to this Mac’s login Keychain">Trust root CA</button><button id="remove-tls-trust-button" class="button secondary" type="button" data-l10n-key="msg.remove_added_trust.7913484a" disabled title="Remove only HTTPS trust entries previously added by RDT Connect">Remove added trust</button></div>
+            <div class="button-row tls-action-row" aria-label="Certificate actions"><button id="link-tls-button" class="button secondary" type="button" data-l10n-key="msg.link_certificate.5b3b7d3e" disabled title="Link and validate an existing certificate and matching private key">Link certificate</button><button id="trust-tls-button" class="button secondary" type="button" data-l10n-key="msg.trust_root_ca.3a9885d8" disabled title="Add the selected root CA to the operating system trust store">Trust root CA</button><button id="remove-tls-trust-button" class="button secondary" type="button" data-l10n-key="msg.remove_added_trust.7913484a" disabled title="Remove only HTTPS trust entries previously added by RDT Connect">Remove added trust</button></div>
             <p class="muted field-help" data-l10n-rich="settings.security.existingCertificateHelp">For existing files, select the certificate and matching private key, then click <strong data-l10n-slot="linkCertificate">Link certificate</strong>. If the certificate uses a private CA, select that self-signed root CA and click <strong data-l10n-slot="trustRootCA">Trust root CA</strong>. The certificate must be unexpired, match the key, and include <code data-l10n-slot="loopbackSAN">IP Address:127.0.0.1</code> in its Subject Alternative Name (SAN). RDT Connect uses the selected files in place; it does not copy your private key or certificates. Keep those paths stable, and update or relink the files when the certificate renews.</p>
 <p class="muted field-help" data-l10n-key="msg.for_phone_access_use_remote_access_do_not_in.c7927552">For phone access, use Remote Access. Do not install this device’s local certificate authority on your phone.</p>
             </details>

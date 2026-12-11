@@ -120,6 +120,10 @@ def _git(source: pathlib.Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+def _omit_none_fields(configuration):
+    """Omit absent optional inputs while preserving concrete false/empty values."""
+    return {key: value for key, value in configuration.items() if value is not None}
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=("windows", "linux"), required=True)
@@ -253,6 +257,7 @@ def main() -> int:
         "cuda_runtime_tree": _tree_identity(args.cuda_runtime_dir),
         "prebuilt_cuda_worker": worker_identity,
     }
+    configuration = _omit_none_fields(configuration)
     if configuration["whisper_cpp_pin"] != toolchain["whisper_cpp_commit"]:
         raise SystemExit("configured whisper.cpp pin differs from the captured exact source commit")
     if args.platform == "windows" and args.architecture == "ARM64" and not worker_identity:

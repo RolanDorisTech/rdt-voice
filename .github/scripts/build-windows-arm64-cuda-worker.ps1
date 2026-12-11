@@ -160,7 +160,75 @@ $buildDir = Join-Path $env:RUNNER_TEMP 'rdt-arm64-cuda-worker-build'
 $workerSource = Join-Path $repoRoot 'backend/whisper_cpp/worker'
 $cudaLib = $arm64Lib.Replace('\', '/')
 $cudaRootCmake = $cudaRoot.Replace('\', '/')
-$clPath = $cl.Source.Replace('\', '/')
+if (-not ('RdtCudaPathInterop' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using System.Text;
+public static class RdtCudaPathInterop {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern uint GetShortPathName(
+    string longPath, StringBuilder shortPath, uint bufferLength
+  );
+}
+'@
+}
+
+function Get-RdtShortPath([string]$Path) {
+  $buffer = [System.Text.StringBuilder]::new(32768)
+  $written = [RdtCudaPathInterop]::GetShortPathName(
+    $Path, $buffer, [uint32]$buffer.Capacity
+  )
+  if ($written -eq 0 -or $written -ge $buffer.Capacity) {
+    throw "Could not normalize MSVC compiler path with GetShortPathName: $Path"
+  }
+  return $buffer.ToString()
+}
+
+$clShortPath = Get-RdtShortPath ([System.IO.Path]::GetFullPath($cl.Source))
+$clDirectory = Split-Path -Parent $clShortPath
+
+# Normalize the compiler directory and remove equivalent PATH entries.
+$clDirectory = (Split-Path -Parent $clShortPath).TrimEnd('\')
+$remainingPathEntries = [System.Collections.Generic.List[string]]::new()
+
+foreach ($pathEntry in ($env:PATH -split ';')) {
+  if ([string]::IsNullOrWhiteSpace($pathEntry)) {
+    continue
+  }
+
+  $candidate = $pathEntry.Trim().Trim('"')
+  try {
+    $candidateFullPath = [System.IO.Path]::GetFullPath($candidate)
+    $candidateShortPath = (Get-RdtShortPath $candidateFullPath).TrimEnd('\')
+    if ($candidateShortPath -ieq $clDirectory) {
+      continue
+    }
+  } catch {
+    # Preserve unrelated PATH entries that cannot be safely normalized.
+  }
+
+  $remainingPathEntries.Add($pathEntry)
+}
+
+$env:PATH = "$clDirectory;$($remainingPathEntries -join ';')"
+
+# NVCC must resolve the same textual compiler path CMake receives as -ccbin.
+$pathCompilerOutput = @(& where.exe cl.exe)
+$whereExitCode = $LASTEXITCODE
+if ($whereExitCode -ne 0 -or $pathCompilerOutput.Count -lt 1) {
+  throw 'Could not resolve ARM64 MSVC cl.exe through the normalized PATH.'
+}
+
+$pathCompilerShortPath = (
+  Get-RdtShortPath ([string]$pathCompilerOutput[0]).Trim()
+).TrimEnd('\')
+
+if ($pathCompilerShortPath -ine $clShortPath.TrimEnd('\')) {
+  throw "PATH cl.exe differs from the selected CMake/NVCC host compiler: PATH=$pathCompilerShortPath CMAKE=$clShortPath"
+}
+
+$clPath = $clShortPath.Replace('\', '/')
+Write-Host "Verified identical MSVC PATH and CUDA host compiler: $clShortPath"
 $nvccPath = $nvcc.Replace('\', '/')
 $whisperPath = $whisperRoot.Replace('\', '/')
 $toolchainPath = Join-Path $env:RUNNER_TEMP 'rdt-windows-arm64-toolchain.cmake'

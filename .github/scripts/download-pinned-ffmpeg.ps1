@@ -170,10 +170,35 @@ function Get-PeMachine([string]$Path) {
 $repo = [string]$release.repository
 $tag = [string]$release.tag
 $asset = [string]$archPin.asset
+
 if ($repo -ne "FFmpeg-Builds/FFmpeg-Builds" -or
-    $tag -ne "autobuild-2026-11-23-12-43" -or
-    $asset -notmatch '^ffmpeg-N-129241-g05c674c913-win(64|arm64)-lgpl-shared\.zip$') {
-    throw "FFmpeg release identity is not the reviewed immutable pin."
+    $tag -ne "autobuild-2026-11-30-12-45" -or
+    $release.retention_policy -ne "month-end-two-years" -or
+    $asset -notmatch '^ffmpeg-N-129410-g7deb6639f9-win(64|arm64)-lgpl-shared\.zip$') {
+    throw "FFmpeg release identity is not the reviewed immutable two-year pin."
+}
+
+if ([string]$release.release_commit -notmatch '^[0-9a-f]{40}$' -or
+    [string]$ffmpeg.source_commit -notmatch '^[0-9a-f]{40}$' -or
+    [string]$release.checksum_sha256 -notmatch '^[0-9a-f]{64}$') {
+    throw "FFmpeg immutable commit/checksum identities are malformed."
+}
+
+$tagDateMatch = [regex]::Match(
+    $tag,
+    '^autobuild-(?<date>\d{4}-\d{2}-\d{2})-\d{2}-\d{2}$'
+)
+if (-not $tagDateMatch.Success) {
+    throw "FFmpeg release tag is not an immutable dated autobuild tag: $tag"
+}
+
+$releaseDate = [DateTime]::ParseExact(
+    $tagDateMatch.Groups["date"].Value,
+    "yyyy-MM-dd",
+    [Globalization.CultureInfo]::InvariantCulture
+)
+if ($releaseDate.Day -ne [DateTime]::DaysInMonth($releaseDate.Year, $releaseDate.Month)) {
+    throw "FFmpeg pin must use the upstream last build of a month, retained for two years."
 }
 if ($Architecture -eq "x64" -and $asset -notmatch "win64-") {
     throw "x64 asset name does not match target architecture."
@@ -218,6 +243,11 @@ try {
         throw "Official checksum manifest must contain exactly one entry for $asset."
     }
     $expectedHash = $checksumRows[0]
+    $pinnedArchiveHash = ([string]$archPin.archive_sha256).ToLowerInvariant()
+    if ($pinnedArchiveHash -notmatch '^[0-9a-f]{64}$' -or
+        $pinnedArchiveHash -ne $expectedHash) {
+        throw "Pinned FFmpeg archive hash does not match the independently pinned official checksum manifest."
+    }
 
     $assetUrl = [Uri]("$baseUrl/$asset")
     $download = Invoke-TrustedHttpsDownload `

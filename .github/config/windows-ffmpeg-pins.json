@@ -2,15 +2,16 @@
   "schema": "rdt-windows-ffmpeg-pin-v1",
   "release": {
     "repository": "FFmpeg-Builds/FFmpeg-Builds",
-    "tag": "autobuild-2026-11-23-12-43",
-    "release_commit": "b9ebe81995b58cd4e3177a6c0ad5dc2392f7f7fd",
+    "tag": "autobuild-2026-11-30-12-45",
+    "release_commit": "c749f2e6531ef8ff4b83c5babe7af739d5243aa6",
     "checksum_asset": "checksums.sha256",
-    "checksum_sha256": "d0fb40099e1c98a5683457868da3ac7ddddc4ab155836b3cf8cc8b18cb00a96b"
+    "checksum_sha256": "12562bc1a450a00acd788df0968a0c7178925c2c55f96148fef061206a7a391b",
+    "retention_policy": "month-end-two-years"
   },
   "ffmpeg": {
-    "version": "N-129241-g05c674c913",
+    "version": "N-129410-g7deb6639f9",
     "source_repository": "FFmpeg/FFmpeg",
-    "source_commit": "05c674c9132eb13e65e3fb6e9b4cf1cad1219fd5",
+    "source_commit": "7deb6639f90c4adaa43084c0cd268bb7ab711f19",
     "build_variant": "LGPL shared",
     "spdx_license": "LGPL-2.1-or-later",
     "license_url": "https://ffmpeg.org/legal.html",
@@ -19,12 +20,14 @@
   },
   "architectures": {
     "x64": {
-      "asset": "ffmpeg-N-129241-g05c674c913-win64-lgpl-shared.zip",
-      "pe_machine": 34404
+      "asset": "ffmpeg-N-129410-g7deb6639f9-win64-lgpl-shared.zip",
+      "pe_machine": 34404,
+      "archive_sha256": "dac96d65fe5fd1da67489bf0502ac1cd5507d39898603e54ee51ee5fcbd9be9c"
     },
     "arm64": {
-      "asset": "ffmpeg-N-129241-g05c674c913-winarm64-lgpl-shared.zip",
-      "pe_machine": 43620
+      "asset": "ffmpeg-N-129410-g7deb6639f9-winarm64-lgpl-shared.zip",
+      "pe_machine": 43620,
+      "archive_sha256": "b5881a905761b2804318f0ec5904cb3580c1a794fa1b9358a56590683fd39c18"
     }
   }
 }

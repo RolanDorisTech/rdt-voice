@@ -189,6 +189,9 @@ $configureArgs = @(
   "-DCMAKE_C_COMPILER:FILEPATH=$clPath",
   "-DCMAKE_CXX_COMPILER:FILEPATH=$clPath",
   "-DCMAKE_CUDA_COMPILER:FILEPATH=$nvccPath",
+  # MSVC ARM64 is already initialized by Enter-VsDevShell above.
+  # Prevent NVCC from invoking vcvarsamd64_arm64.bat a second time.
+  '-DCMAKE_CUDA_FLAGS:STRING=--use-local-env',
   "-DCMAKE_CUDA_HOST_COMPILER:FILEPATH=$clPath",
   "-DCUDAToolkit_ROOT=$cudaRootCmake",
   "-DCUDAToolkit_LIBRARY_DIR:PATH=$cudaLib",

@@ -889,5 +889,5 @@ jobs:
             rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe*
             ${{ runner.temp }}/RDT-Connect-Windows-x64-DISTRIBUTION.zip*
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip*
-          if-no-files-found: warn
+          if-no-files-found: ignore
           retention-days: 7

@@ -170,6 +170,7 @@ jobs:
       - name: Run Linux server regression suite
         run: |
           set -euo pipefail
+          export PYTHONPATH="$GITHUB_WORKSPACE/backend/whisper_cpp${PYTHONPATH:+:$PYTHONPATH}"
           mkdir -p "$RUNNER_TEMP/rdt-linux-qualification"
           PYTHONTRACEMALLOC=3 "$RUNNER_TEMP/rdt-python/bin/python" \
             -W always::ResourceWarning backend/linux/tests/test_linux_transcription_regressions.py -v \

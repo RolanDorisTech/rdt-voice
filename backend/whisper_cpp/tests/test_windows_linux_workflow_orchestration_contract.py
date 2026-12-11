@@ -77,6 +77,15 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
             child = (WORKFLOWS / name).read_text(encoding="utf-8")
             assert_permissions(child, ("actions: read", "contents: read"))
 
+    def test_final_gate_excludes_expired_and_zero_byte_artifacts(self):
+        text = (WORKFLOWS / "windows-linux-native-qualification.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "select(.expired == false and .size_in_bytes > 0)",
+            text,
+        )
+
     def test_final_gate_requires_all_three_workflow_results(self):
         text = (WORKFLOWS / "windows-linux-native-qualification.yml").read_text(
             encoding="utf-8"

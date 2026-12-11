@@ -107,8 +107,8 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
             "set(CMAKE_SYSTEM_PROCESSOR ARM64)",
             "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchainPath",
             "-DCMAKE_SYSTEM_PROCESSOR:STRING=ARM64",
-            "CMAKE_SYSTEM_PROCESSOR: ARM64",
-            "GGML_SYSTEM_ARCH: ARM",
+            r"(?m)^--[ \t]*CMAKE_SYSTEM_PROCESSOR:[ \t]*ARM64[ \t]*$",
+            r"(?m)^--[ \t]*GGML_SYSTEM_ARCH:[ \t]*ARM[ \t]*$",
             "ARM64_CMAKE_TARGET_ARCHITECTURE=ARM64",
         ):
             self.assertIn(value, self.cross_script)

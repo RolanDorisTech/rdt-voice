@@ -276,8 +276,11 @@ cmake @configureArgs 2>&1 | Tee-Object -FilePath $configureLog
 if ($LASTEXITCODE -ne 0) { throw "ARM64 CUDA worker CMake configuration failed: $LASTEXITCODE" }
 
 $configureOutput = Get-Content -LiteralPath $configureLog -Raw
-if ($configureOutput -notmatch '(?m)^-- CMAKE_SYSTEM_PROCESSOR: ARM64$' -or
-    $configureOutput -notmatch '(?m)^-- GGML_SYSTEM_ARCH: ARM$') {
+# CMake writes CRLF on Windows; normalize line endings before anchored checks.
+$configureOutput = [regex]::Replace($configureOutput, '\x1B\[[0-?]*[ -/]*[@-~]', '')
+$configureOutput = $configureOutput -replace "`r", ''
+if ($configureOutput -notmatch '(?m)^--[ \t]*CMAKE_SYSTEM_PROCESSOR:[ \t]*ARM64[ \t]*$' -or
+    $configureOutput -notmatch '(?m)^--[ \t]*GGML_SYSTEM_ARCH:[ \t]*ARM[ \t]*$') {
   throw "CMake did not select ARM64 GGML sources. Expected CMAKE_SYSTEM_PROCESSOR=ARM64 and GGML_SYSTEM_ARCH=ARM. Inspect $configureLog"
 }
 Write-Host 'ARM64_CMAKE_TARGET_ARCHITECTURE=ARM64'

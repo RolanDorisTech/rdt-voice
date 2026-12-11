@@ -190,6 +190,33 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
                     "75-real;90-virtual", "nvcc"
                 )
 
+    def test_nvcc_list_gpu_code_rejects_architecture_specific_sass_variant(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"], 0, stdout="sm_90a\n", stderr=""
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(
+                ValueError, r"unexpected output token.*sm_90a"
+            ):
+                validate_cuda_architectures_against_nvcc("90-real;90-virtual", "nvcc")
+
+    def test_nvcc_list_gpu_arch_rejects_architecture_specific_ptx_variant(self):
+        outputs = [
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-code"], 0, stdout="sm_90\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["nvcc", "--list-gpu-arch"], 0, stdout="compute_90a\n", stderr=""
+            ),
+        ]
+        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+            with self.assertRaisesRegex(
+                ValueError, r"unexpected output token.*compute_90a"
+            ):
+                validate_cuda_architectures_against_nvcc("90-real;90-virtual", "nvcc")
+
     def test_nvcc_rejects_unexpected_stdout_tokens(self):
         outputs = [
             subprocess.CompletedProcess(

@@ -48,6 +48,17 @@ def collect_evidence(items, manifest_path):
                 "size_bytes": path.stat().st_size,
                 "sha256": digest(path),
             }
+    if not result:
+        raise ValueError("qualification evidence contains no files")
+    empty_files = [
+        name for name, record in result.items()
+        if record["size_bytes"] <= 0
+    ]
+    if empty_files:
+        raise ValueError(
+            "qualification evidence contains empty file(s): "
+            + ", ".join(sorted(empty_files))
+        )
     return dict(sorted(result.items()))
 
 def build_manifest(args):

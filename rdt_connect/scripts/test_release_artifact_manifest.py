@@ -17,6 +17,11 @@ class ManifestTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.config = self.root / "tauri.conf.json"
         self.write_config("0.2.0-dev.12.5L001")
+        self.evidence = self.root / "qualification-evidence"
+        self.evidence.mkdir()
+        (self.evidence / "qualification-summary.txt").write_text(
+            "qualification fixture evidence\n", encoding="utf-8"
+        )
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -47,7 +52,7 @@ class ManifestTests(unittest.TestCase):
             tauri_config=self.config, asset=[str(p) for p in assets],
             artifact_name=["release-artifact-12345-2"],
             qualification_artifact_name=["qualification-artifact-12345-2"],
-            evidence=[],
+            evidence=[self.evidence],
             output=self.root / "release-manifest.json",
         )
 
@@ -132,6 +137,26 @@ class ManifestTests(unittest.TestCase):
         inventory = collect_evidence([folder], folder / "release-manifest.json")
         self.assertIn("logs/worker.txt", inventory)
         self.assertNotIn(str(folder), " ".join(inventory))
+
+    def test_empty_evidence_directory_rejected(self):
+        from release_artifact_manifest import collect_evidence
+
+        empty = self.root / "empty-evidence"
+        empty.mkdir()
+        with self.assertRaisesRegex(
+            ValueError, "qualification evidence contains no files"
+        ):
+            collect_evidence([empty], self.root / "release-manifest.json")
+
+    def test_zero_byte_evidence_file_rejected(self):
+        from release_artifact_manifest import collect_evidence
+
+        empty_file = self.root / "zero-byte-evidence.txt"
+        empty_file.write_bytes(b"")
+        with self.assertRaisesRegex(
+            ValueError, "qualification evidence contains empty file"
+        ):
+            collect_evidence([empty_file], self.root / "release-manifest.json")
 
     def test_missing_evidence_root_rejected(self):
         from release_artifact_manifest import collect_evidence

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+import re
 import unittest
 
 
@@ -25,7 +26,50 @@ class NativeCiFailureRegressionTests(unittest.TestCase):
             self.assertIn(field, struct_body)
 
         initializer = source.split("*control = FirstStartControl {", 1)[1].split("};", 1)[0]
-        self.assertIn("..FirstStartControl::default(),", initializer)
+        self.assertIn("..FirstStartControl::default()", initializer)
+
+    def test_windows_arm64_cmake_architecture_check_normalizes_windows_log_lines(self):
+        path = ROOT / ".github/scripts/build-windows-arm64-cuda-worker.ps1"
+        source = path.read_text(encoding="utf-8")
+
+        self.assertIn(
+            "$configureOutput = [regex]::Replace($configureOutput, "
+            "'\\x1B\\[[0-?]*[ -/]*[@-~]', '')",
+            source,
+        )
+        self.assertIn(
+            '$configureOutput = $configureOutput -replace "`r", \'\'',
+            source,
+        )
+        self.assertIn(
+            r"(?m)^--[ \t]*CMAKE_SYSTEM_PROCESSOR:[ \t]*ARM64[ \t]*$",
+            source,
+        )
+        self.assertIn(
+            r"(?m)^--[ \t]*GGML_SYSTEM_ARCH:[ \t]*ARM[ \t]*$",
+            source,
+        )
+        self.assertIn("ARM64_CMAKE_TARGET_ARCHITECTURE=ARM64", source)
+
+    def test_windows_arm64_cmake_architecture_patterns_accept_ansi_crlf_log(self):
+        sample = (
+            "\x1b[1m-- CMAKE_SYSTEM_PROCESSOR: ARM64\x1b[0m\r\n"
+            "\x1b[1m-- GGML_SYSTEM_ARCH: ARM\x1b[0m\r\n"
+        )
+        normalized = re.sub(
+            r"\x1B\[[0-?]*[ -/]*[@-~]",
+            "",
+            sample,
+        ).replace("\r", "")
+
+        self.assertRegex(
+            normalized,
+            r"(?m)^--[ \t]*CMAKE_SYSTEM_PROCESSOR:[ \t]*ARM64[ \t]*$",
+        )
+        self.assertRegex(
+            normalized,
+            r"(?m)^--[ \t]*GGML_SYSTEM_ARCH:[ \t]*ARM[ \t]*$",
+        )
 
     def test_backend_configuration_omits_none_and_preserves_false_and_empty(self):
         path = ROOT / "rdt_connect/scripts/native_backend_bundle_environment.py"

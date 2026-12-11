@@ -10278,7 +10278,7 @@ fn ensure_windows_linux_first_start_benchmark(
             cancel_requested: false,
             finished: false,
             cancel_path: Some(cancel_path.clone()),
-            ..FirstStartControl::default(),
+            ..FirstStartControl::default()
         };
     }
 

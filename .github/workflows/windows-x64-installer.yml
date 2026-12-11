@@ -478,9 +478,30 @@ jobs:
           Set-Content -LiteralPath $layoutPath -Value $layoutLines -Encoding utf8
           Write-Host "CUDA_NVCC_LAYOUT_DIAGNOSTICS=$layoutPath"
           $cudaRoot = $null
-          foreach ($candidate in $roots) {
-            $compiler = Get-ChildItem -LiteralPath $candidate -Filter 'nvcc.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($null -ne $compiler) { $cudaRoot = $candidate; $nvcc = $compiler.FullName; break }
+          $nvcc = $null
+          $defaultNvcc = Join-Path $defaultRoot 'bin\nvcc.exe'
+          $defaultNvccExists = Test-Path -LiteralPath $defaultNvcc -PathType Leaf
+          Write-Host "CUDA_NVCC_DEFAULT_PATH=$defaultNvcc"
+          Write-Host "CUDA_NVCC_DEFAULT_PATH_EXISTS=$defaultNvccExists"
+          if ($defaultNvccExists) {
+            $cudaRoot = $defaultRoot
+            $nvcc = $defaultNvcc
+          }
+          if (-not $nvcc) {
+            foreach ($candidate in $roots) {
+              $candidateNvcc = Join-Path $candidate 'bin\nvcc.exe'
+              if (Test-Path -LiteralPath $candidateNvcc -PathType Leaf) {
+                $cudaRoot = $candidate
+                $nvcc = $candidateNvcc
+                break
+              }
+            }
+          }
+          if (-not $nvcc) {
+            foreach ($candidate in $roots) {
+              $compiler = Get-ChildItem -LiteralPath $candidate -Filter 'nvcc.exe' -File -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($null -ne $compiler) { $cudaRoot = $candidate; $nvcc = $compiler.FullName; break }
+            }
           }
           if (-not $nvcc) {
             Write-Host "CUDA_ROOT_CANDIDATES=$($roots -join `"; `")"

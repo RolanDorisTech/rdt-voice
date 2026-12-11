@@ -184,7 +184,7 @@ class WindowsPublicReleaseWorkflowContract(unittest.TestCase):
             '"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100"',
             artifact_step,
         )
-        self.assertIn("select(.expired == false)", artifact_step)
+        self.assertIn("select(.expired == false and .size_in_bytes > 0)", artifact_step)
         self.assertIn("if ! grep -Fqx --", artifact_step)
         self.assertIn("GH_TOKEN: ${{ github.token }}", gate)
         self.assertIn("echo 'PASS: all four target artifact groups are present in this workflow run'", artifact_step)

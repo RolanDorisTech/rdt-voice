@@ -614,7 +614,7 @@ jobs:
         working-directory: rdt_connect
         shell: pwsh
         run: |
-          npm ci 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/rdt-windows-x64-npm-ci.log"
+          npm ci
           if ($LASTEXITCODE -ne 0) { throw 'Windows frontend dependency installation failed.' }
       - name: Stamp isolated Windows build version (3A01 namespace)
         working-directory: rdt_connect
@@ -644,7 +644,7 @@ jobs:
         env:
           VITE_RDT_LAZY_LOCALES: "true"
         run: |
-          npm run build 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/rdt-windows-x64-frontend-build.log"
+          npm run build
           if ($LASTEXITCODE -ne 0) { throw 'Windows frontend build failed.' }
 
       - name: Verify localized model names in compiled frontend
@@ -659,7 +659,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          npm run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/rdt-windows-x64-tauri-build.log"
+          npm run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json
           if ($LASTEXITCODE -ne 0) { throw 'Tauri Windows x64 installer build failed.' }
 
       - name: Verify installer and generate checksum

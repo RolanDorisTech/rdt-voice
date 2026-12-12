@@ -8,8 +8,11 @@ $pinPath = Join-Path $RepoRoot 'backend/whisper_cpp/engine-pins.json'
 $pins = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
 $sourceUrl = [string]$pins.source_repository
 $sourceCommit = [string]$pins.source_commit
-if ($sourceUrl -notmatch '^https://github.com/[^/]+/[^/]+\.git$' -or $sourceCommit -notmatch '^[0-9a-f]{40}$') {
-  throw 'Pinned whisper.cpp repository/commit identity is invalid.'
+if ($sourceUrl -notmatch '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$') {
+  throw "Pinned whisper.cpp repository URL is invalid: '$sourceUrl'."
+}
+if ($sourceCommit -notmatch '^[0-9a-f]{40}$') {
+  throw "Pinned whisper.cpp commit identity is invalid: '$sourceCommit'."
 }
 if (Test-Path -LiteralPath $Destination) {
   if (-not (Test-Path -LiteralPath (Join-Path $Destination '.git') -PathType Container)) {

@@ -69,7 +69,7 @@ def verify_manifest_identity(expected: str = MANIFEST_SHA256) -> None:
         )
 
 def safe_member(info: zipfile.ZipInfo) -> PurePosixPath:
-    raw = info.filename
+    raw = getattr(info, "orig_filename", info.filename)
     if not raw or "\x00" in raw or "\\" in raw:
         raise RuntimeError(f"unsafe ZIP member name: {raw!r}")
     segments = raw.rstrip("/").split("/")

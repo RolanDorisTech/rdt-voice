@@ -121,6 +121,31 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+def parse_cpu_worker_ready(line: str) -> str:
+    """Validate the exact protocol-v2 CPU READY record using the engine parser."""
+    if not line.startswith("READY\t2\t"):
+        raise RuntimeError("worker_handshake_invalid: protocol-v2 required")
+
+    from backend.whisper_cpp.engine import _parse_worker_ready
+
+    try:
+        ready = _parse_worker_ready(line.encode("utf-8", "strict"))
+    except RuntimeError as exc:
+        raise RuntimeError(f"worker_handshake_invalid: {exc}") from exc
+
+    if ready.get("engine_version") != "whisper.cpp/v1.9.5":
+        raise RuntimeError("worker_engine_version_mismatch")
+    if ready.get("provider") != "cpu":
+        raise RuntimeError("cpu_worker_provider_invalid")
+    if (
+        ready.get("identity_kind") != "cpu"
+        or ready.get("identity_value") != "host"
+    ):
+        raise RuntimeError("cpu_worker_identity_invalid")
+
+    return ready["architecture"]
+
+
 def native_transcription(worker: Path, model: Path, fixture: Path, model_id: str) -> None:
     if not worker.is_file() or not fixture.is_file():
         raise RuntimeError("worker_or_fixture_missing")
@@ -192,12 +217,7 @@ def native_transcription(worker: Path, model: Path, fixture: Path, model_id: str
         # on Windows ARM64. Do not misclassify slow but healthy initialization as
         # a failed release candidate; inference still has its own bounded deadline.
         ready_timeout = {"tiny": 120, "base": 180, "small": 240, "large-v3-turbo": 420, "large-v3": 600}[model_id]
-        ready = next_line(timeout=ready_timeout).split("\t")
-        if len(ready) != 5 or ready[0] != "READY" or ready[2] != "whisper.cpp/v1.9.5":
-            raise RuntimeError(f"worker_handshake_invalid: {ready[:5]}")
-        if ready[3] != "CPU" or not ready[4].strip():
-            raise RuntimeError(f"cpu_worker_provider_invalid: {ready[3:5]}")
-        arch = ready[1]
+        arch = parse_cpu_worker_ready(next_line(timeout=ready_timeout))
         machine = (os.environ.get("PROCESSOR_ARCHITECTURE", "") or platform.machine()).lower()
         if machine in {"arm64", "aarch64"}:
             expected = "arm64"

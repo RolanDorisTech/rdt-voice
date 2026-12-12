@@ -8,6 +8,7 @@ from backend.whisper_cpp import engine as engine_module
 
 
 class CudaRuntimeLaunchEnvironmentTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "LD_LIBRARY_PATH semantics require POSIX")
     def test_linux_cuda_worker_gets_sibling_runtime_library_path(self):
         with tempfile.TemporaryDirectory() as temp:
             backend = Path(temp)

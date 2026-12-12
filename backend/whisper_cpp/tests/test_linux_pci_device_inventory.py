@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ from backend.whisper_cpp.device_inventory import discover_linux_pci_gpus
 from backend.whisper_cpp.hardware.discovery import discover_hardware_candidates
 
 
+@unittest.skipUnless(os.name == "posix", "Linux sysfs fixtures require POSIX paths")
 class LinuxPciDeviceInventoryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

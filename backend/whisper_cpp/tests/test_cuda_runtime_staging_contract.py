@@ -1,4 +1,5 @@
 import json
+import os
 import struct
 import tempfile
 import unittest
@@ -34,6 +35,7 @@ class CudaRuntimeStagingTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    @unittest.skipUnless(os.name == "posix", "Linux ELF staging tests require POSIX")
     def test_linux_stages_toolkit_runtime_and_excludes_driver(self):
         lib_dir = self.cuda / "targets" / "x86_64-linux" / "lib"
         lib_dir.mkdir(parents=True)
@@ -58,6 +60,7 @@ class CudaRuntimeStagingTests(unittest.TestCase):
         self.assertTrue(manifest["licenses"])
         self.assertTrue((self.destination / "NOTICE.md").is_file())
 
+    @unittest.skipUnless(os.name == "posix", "Linux ELF staging tests require POSIX")
     def test_linux_rejects_missing_non_driver_runtime(self):
         worker = self.root / "worker"
         worker.write_bytes(b"ELF fixture")
@@ -69,6 +72,7 @@ class CudaRuntimeStagingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unresolved"):
                 stager.stage_linux([worker], self.cuda, self.destination)
 
+    @unittest.skipUnless(os.name == "posix", "Linux ELF staging tests require POSIX")
     def test_linux_rejects_cuda_runtime_resolved_outside_toolkit(self):
         outside = self.root / "outside"
         outside.mkdir()

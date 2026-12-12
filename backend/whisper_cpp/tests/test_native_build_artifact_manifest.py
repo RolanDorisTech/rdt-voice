@@ -48,7 +48,7 @@ class NativeArtifactManifestTests(unittest.TestCase):
         for relative, contents in fixtures.items():
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(contents, encoding="utf-8")
+            destination.write_bytes(contents.encode("utf-8"))
 
         self._git("init")
         self._git("config", "user.name", "RDT CI Test")
@@ -233,7 +233,7 @@ class NativeArtifactManifestTests(unittest.TestCase):
 
     def test_changed_working_tree_source_invalidates_reuse(self):
         source = self.root / "backend/source.py"
-        source.write_text("BACKEND_INPUT = 2\n", encoding="utf-8")
+        source.write_bytes(b"BACKEND_INPUT = 2\n")
         with self.assertRaisesRegex(
             ValueError,
             r"Source fingerprint mismatch; changed tracked paths: "

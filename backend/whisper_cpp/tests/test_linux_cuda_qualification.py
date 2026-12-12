@@ -199,6 +199,8 @@ class LinuxCudaQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "must_not_be_symlink"):
                 _require_unused_evidence_path(destination)
 
+    @unittest.skipUnless(os.name == "posix", "Private mode-bit checks require POSIX")
+    @unittest.skipUnless(os.name == "posix", "Private file mode checks require POSIX")
     def test_failure_evidence_is_written_private_without_user_content(self):
         with tempfile.TemporaryDirectory() as directory:
             work_dir = Path(directory) / "work"
@@ -327,6 +329,7 @@ class LinuxCudaQualificationTests(unittest.TestCase):
                     validate_cuda_candidate_inventory([candidate], runtime)
 
 
+@unittest.skipUnless(os.name == "posix", "Linux worker cache ownership requires POSIX")
 class CudaWorkerBuildCacheTests(unittest.TestCase):
     def test_build_cache_round_trip_and_input_change_miss(self):
         with tempfile.TemporaryDirectory(prefix="rdt-cuda-cache-") as directory:

@@ -25,6 +25,12 @@ class WindowsArm64CudaRedistTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     redist.safe_member(zipfile.ZipInfo(name))
 
+    def test_safe_member_checks_original_name_before_platform_normalization(self):
+        info = zipfile.ZipInfo(r"bin\escape.dll")
+        info.filename = "bin/escape.dll"
+        with self.assertRaises(RuntimeError):
+            redist.safe_member(info)
+
     def test_zip_symlinks_are_rejected(self):
         info = zipfile.ZipInfo("bin/linked.dll")
         info.create_system = 3

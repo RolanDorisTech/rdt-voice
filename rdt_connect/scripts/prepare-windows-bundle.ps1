@@ -144,6 +144,38 @@ function Get-PeMachine([string]$Path) {
   }
 }
 
+function Invoke-NativeVisibleProcess {
+  param(
+    [Parameter(Mandatory)][string]$FilePath,
+    [Parameter(Mandatory)][string[]]$ArgumentList
+  )
+
+  # Inherit the runner console handles: stdout/stderr remain live and visible,
+  # but are not emitted into this PowerShell function's success/output stream.
+  $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+  $startInfo.FileName = $FilePath
+  $startInfo.UseShellExecute = $false
+  $startInfo.CreateNoWindow = $false
+  $startInfo.RedirectStandardOutput = $false
+  $startInfo.RedirectStandardError = $false
+
+  foreach ($argument in $ArgumentList) {
+    [void]$startInfo.ArgumentList.Add([string]$argument)
+  }
+
+  $process = [System.Diagnostics.Process]::new()
+  $process.StartInfo = $startInfo
+  try {
+    if (-not $process.Start()) {
+      throw "Could not start native build process: $FilePath"
+    }
+    $process.WaitForExit()
+    return [int]$process.ExitCode
+  } finally {
+    $process.Dispose()
+  }
+}
+
 function Build-WorkerVariant {
   param(
     [string]$Variant,
@@ -167,9 +199,12 @@ function Build-WorkerVariant {
     if ([string]::IsNullOrWhiteSpace($CudaArch)) { throw 'CUDA worker configuration requires the approved numeric RDT_CUDA_ARCHITECTURES list.' }
     $cmakeArgs += "-DCMAKE_CUDA_ARCHITECTURES:STRING=$CudaArch"
   }
-  cmake @cmakeArgs
-  if ($LASTEXITCODE -ne 0) {
-    $cmakeExitCode = $LASTEXITCODE
+  $cmakeExecutable = (Get-Command cmake -CommandType Application -ErrorAction Stop).Source
+  if ([string]::IsNullOrWhiteSpace($cmakeExecutable)) {
+    throw 'Could not resolve the CMake executable path.'
+  }
+  $cmakeExitCode = Invoke-NativeVisibleProcess -FilePath $cmakeExecutable -ArgumentList $cmakeArgs
+  if ($cmakeExitCode -ne 0) {
     $runnerTemp = if ($env:RUNNER_TEMP) {
       $env:RUNNER_TEMP
     } else {
@@ -243,16 +278,19 @@ function Build-WorkerVariant {
     throw "CMake configuration failed for $Variant worker (exit $cmakeExitCode). See $workerLog."
   }
 
-  cmake --build $dir --config Release --parallel 2 --verbose
-  if ($LASTEXITCODE -ne 0) {
-    throw "Native $Variant worker build failed (exit $LASTEXITCODE)."
+  $buildExitCode = Invoke-NativeVisibleProcess -FilePath $cmakeExecutable -ArgumentList @(
+    '--build', $dir, '--config', 'Release', '--parallel', '2', '--verbose'
+  )
+  if ($buildExitCode -ne 0) {
+    throw "Native $Variant worker build failed (exit $buildExitCode)."
   }
 
   $exe = Join-Path $dir 'bin/rdt_whisper_worker.exe'
-  if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    throw "Expected $Variant worker missing: $exe"
+  if ([string]::IsNullOrWhiteSpace([string]$exe) -or
+      -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    throw "Expected $Variant worker executable missing or invalid: $exe"
   }
-  return $exe
+  return [string]$exe
 }
 
 # The portable CPU worker is mandatory; optimized workers are additive.
@@ -393,7 +431,14 @@ if ($fixtureActualSha256 -ne $fixtureExpectedSha256) { throw "Benchmark fixture 
 Copy-Item -LiteralPath $fixtureSource -Destination (Join-Path $backendStage 'rdt_benchmark_fixture.wav') -Force
 & (Join-Path $RepoRoot 'rdt_connect/scripts/copy-msvc-runtime.ps1') -TargetArch $TargetArch -DestinationDir $backendStage
 foreach ($variant in $workers) {
-  Copy-Item -LiteralPath $variant.Path -Destination (Join-Path $backendStage $variant.Name) -Force
+  $workerSourcePath = [string]$variant.Path
+  if ([string]::IsNullOrWhiteSpace($workerSourcePath)) {
+    throw "Worker path for $($variant.Name) is empty; native build output must not contaminate the worker path."
+  }
+  if (-not (Test-Path -LiteralPath $workerSourcePath -PathType Leaf)) {
+    throw "Worker executable for $($variant.Name) is missing: $workerSourcePath"
+  }
+  Copy-Item -LiteralPath $workerSourcePath -Destination (Join-Path $backendStage $variant.Name) -Force
   Write-Host "Staged worker: $($variant.Name)"
 }
 if ($hasPrebuiltCudaWorker) {

@@ -667,6 +667,7 @@ jobs:
           test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_voice_backend
           test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker
           test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker_vulkan
+          test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker_cuda
           test -s rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_benchmark_fixture.wav
           sha256sum \
             rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_voice_backend \
@@ -806,6 +807,7 @@ jobs:
           find "$BACKEND_DIR" -maxdepth 1 -type f -name 'rdt_whisper_worker*' -printf '%f\n' \
             | LC_ALL=C sort > "$RUNNER_TEMP/rdt-linux-qualification/packaged-worker-inventory.txt"
           printf '%s\n' rdt_whisper_worker > "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt"
+          printf '%s\n' rdt_whisper_worker_cuda >> "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt"
           case "$(uname -m)" in
             aarch64|arm64)
               printf '%s\n' rdt_whisper_worker_dotprod >> "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt"
@@ -891,6 +893,7 @@ jobs:
               test -x "$WORKER" && test -x "$VULKAN_WORKER" && test -s "$FIXTURE"
               find "$BACKEND_DIR" -maxdepth 1 -type f -name "rdt_whisper_worker*" -printf "%f\n" | LC_ALL=C sort > /evidence/installed-worker-inventory.txt
               printf "%s\n" rdt_whisper_worker > /evidence/expected-installed-worker-inventory.txt
+              printf "%s\n" rdt_whisper_worker_cuda >> /evidence/expected-installed-worker-inventory.txt
               if [ "$(uname -m)" = "aarch64" ]; then
                 test -x "$BACKEND_DIR/rdt_whisper_worker_dotprod"
                 printf "%s\n" rdt_whisper_worker_dotprod >> /evidence/expected-installed-worker-inventory.txt

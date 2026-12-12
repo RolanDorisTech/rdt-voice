@@ -95,6 +95,29 @@ class LinuxFfmpegBundleContractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("binutils", workflow)
 
+    def test_linux_cuda_worker_is_required_in_native_package_inventories(self) -> None:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[3]
+        workflow = (
+            root / ".github/workflows/linux-native-qualification.yml"
+        ).read_text(encoding="utf-8")
+        cuda_lines = [
+            line for line in workflow.splitlines()
+            if "rdt_whisper_worker_cuda" in line
+        ]
+
+        self.assertEqual(len(cuda_lines), 3, cuda_lines)
+        self.assertTrue(any("test -x" in line for line in cuda_lines))
+        self.assertTrue(any(
+            "expected-packaged-worker-inventory.txt" in line
+            for line in cuda_lines
+        ))
+        self.assertTrue(any(
+            "expected-installed-worker-inventory.txt" in line
+            for line in cuda_lines
+        ))
+
     def test_missing_tool_returns_none(self) -> None:
         actual = resolve_media_tool(
             "ffprobe",

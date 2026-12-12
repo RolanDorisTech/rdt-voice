@@ -112,6 +112,114 @@ def _copy_opencc(repo_root: Path, destination: Path) -> None:
         copy_checked(source, destination / "opencc-js" / Path(*relative.parts))
 
 
+def _resolve_pinned_ggml_license(
+    repo_root: Path,
+    whisper_source: Path,
+) -> tuple[Path, Path, str]:
+    """Resolve the repository GGML license against the pinned submodule blob."""
+    source = whisper_source.resolve(strict=True)
+    ggml_source = source / "ggml"
+
+    if ggml_source.is_symlink() or not ggml_source.is_dir():
+        raise RuntimeError("GGML submodule is missing or unsafe")
+
+    try:
+        parent_entry = subprocess.run(
+            ["git", "-C", str(source), "ls-tree", "HEAD", "ggml"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        ).stdout.strip()
+
+        match = re.fullmatch(
+            r"160000 commit ([0-9a-f]{40})\tggml",
+            parent_entry,
+        )
+        if match is None:
+            raise RuntimeError(
+                "pinned whisper.cpp does not contain the expected GGML gitlink"
+            )
+        expected_commit = match.group(1)
+
+        actual_commit = subprocess.run(
+            ["git", "-C", str(ggml_source), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        ).stdout.strip()
+        if actual_commit != expected_commit:
+            raise RuntimeError(
+                "GGML submodule HEAD differs from the pinned whisper.cpp gitlink"
+            )
+
+        cmake_path = ggml_source / "CMakeLists.txt"
+        if cmake_path.is_symlink() or not cmake_path.is_file():
+            raise RuntimeError("pinned GGML CMakeLists.txt is missing or unsafe")
+
+        cmake_text = cmake_path.read_text(encoding="utf-8")
+        version_parts = {}
+        for component in ("MAJOR", "MINOR", "PATCH"):
+            values = re.findall(
+                rf"(?im)^\s*set\s*\(\s*GGML_VERSION_{component}\s+([0-9]+)\s*\)",
+                cmake_text,
+            )
+            if len(values) != 1:
+                raise RuntimeError(
+                    f"cannot uniquely verify GGML_VERSION_{component}"
+                )
+            version_parts[component] = values[0]
+
+        version = ".".join(
+            version_parts[component] for component in ("MAJOR", "MINOR", "PATCH")
+        )
+        if version != "0.26.0":
+            raise RuntimeError(
+                f"root GGML license is for v0.26.0 but pinned source reports v{version}"
+            )
+
+        pinned_license = subprocess.run(
+            [
+                "git", "-C", str(ggml_source),
+                "show", f"{expected_commit}:LICENSE",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        ).stdout
+
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            f"cannot verify pinned GGML submodule LICENSE blob: {exc}"
+        ) from exc
+
+    vendored = repo_root / "licenses" / "third-party" / "ggml" / "LICENSE"
+    provenance = (
+        repo_root / "licenses" / "third-party" / "ggml" / "LICENSE-SOURCE.txt"
+    )
+
+    if vendored.is_symlink() or not vendored.is_file() or vendored.stat().st_size == 0:
+        raise RuntimeError("root GGML license copy is missing or unsafe")
+    if provenance.is_symlink() or not provenance.is_file():
+        raise RuntimeError("root GGML provenance record is missing or unsafe")
+
+    if vendored.read_bytes() != pinned_license:
+        raise RuntimeError(
+            "root GGML license differs from the exact pinned submodule LICENSE blob"
+        )
+
+    source_record = provenance.read_text(encoding="utf-8")
+    if (
+        "ggml-org/ggml" not in source_record
+        or "0.26.0" not in source_record
+        or "d7cb574" not in source_record
+    ):
+        raise RuntimeError("GGML provenance does not identify upstream v0.26.0")
+
+    return vendored, provenance, expected_commit
+
+
 def _collect_whisper_notices(
     repo_root: Path,
     whisper_source: Path,
@@ -160,11 +268,19 @@ def _collect_whisper_notices(
             safe_relative(relative.as_posix())
             found.append((path, relative))
 
-    required = {"LICENSE", "ggml/LICENSE"}
     present = {relative.as_posix() for _, relative in found}
-    missing = sorted(required - present)
-    if missing:
-        raise RuntimeError(f"pinned whisper.cpp/GGML license files are missing: {missing}")
+    if "LICENSE" not in present:
+        raise RuntimeError(
+            "pinned whisper.cpp root LICENSE is missing from the verified source checkout"
+        )
+
+    if "ggml/LICENSE" not in present:
+        vendored, provenance, _ggml_commit = _resolve_pinned_ggml_license(
+            repo_root, source
+        )
+        found.append((vendored, PurePosixPath("ggml/LICENSE")))
+        found.append((provenance, PurePosixPath("ggml/LICENSE-SOURCE.txt")))
+        found.sort(key=lambda item: item[1].as_posix())
 
     copied = []
     for path, relative in found:

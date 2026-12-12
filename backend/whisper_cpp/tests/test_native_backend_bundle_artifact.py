@@ -496,6 +496,36 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
 
 
 class WindowsBackendBundleInputContractTests(unittest.TestCase):
+    def test_windows_hardware_regression_steps_export_test_package_path(self):
+        for workflow_name in (
+            "windows-arm64-installer.yml",
+            "windows-x64-installer.yml",
+        ):
+            workflow = (
+                ROOT / ".github/workflows" / workflow_name
+            ).read_text(encoding="utf-8")
+
+            title = (
+                "      - name: Run W/L hardware benchmark and OOM regression tests"
+            )
+            start = workflow.index(title)
+            end = workflow.index("\n      - name:", start + len(title))
+            step = workflow[start:end]
+
+            self.assertIn(
+                "        env:\n"
+                "          PYTHONPATH: "
+                "${{ github.workspace }}/backend/whisper_cpp",
+                step,
+                workflow_name,
+            )
+            self.assertIn(
+                "python -m unittest discover -s backend/whisper_cpp/tests "
+                "-p 'test_*.py' -v",
+                step,
+                workflow_name,
+            )
+
     def test_windows_native_process_diagnostic_formats_before_write_host(self):
         script = (
             ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1"

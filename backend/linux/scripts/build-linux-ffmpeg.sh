@@ -307,7 +307,7 @@ while IFS= read -r -d '' library; do
           ;;
       esac
     fi
-  done <<<"$DEPENDENCIES"
+  done < <(printf '%s\n' "$DEPENDENCIES")
 
   PRIVATE_FFMPEG_SHARED_LIBRARY_COUNT=$((PRIVATE_FFMPEG_SHARED_LIBRARY_COUNT + 1))
 done < <(

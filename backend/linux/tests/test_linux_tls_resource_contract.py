@@ -7,6 +7,22 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class LinuxTlsTauriResourceContractTests(unittest.TestCase):
+    def test_private_ffmpeg_loops_keep_executable_marker_unique(self):
+        builder = (
+            ROOT / "backend/linux/scripts/build-linux-ffmpeg.sh"
+        ).read_text(encoding="utf-8")
+
+        self.assertEqual(
+            builder.count('  done <<<"$DEPENDENCIES"'),
+            1,
+        )
+        self.assertEqual(
+            builder.count("""  done < <(printf '%s\\n' "$DEPENDENCIES")"""),
+            1,
+        )
+        self.assertIn("PRIVATE_FFMPEG_DEPENDENCY_COUNT=0", builder)
+        self.assertIn("PRIVATE_FFMPEG_SHARED_LIBRARY_RPATH_COUNT=", builder)
+
     def test_private_ffmpeg_shared_objects_receive_sibling_origin_rpath(self):
         helper = (
             ROOT / "backend/linux/scripts/set-private-ffmpeg-rpath.sh"

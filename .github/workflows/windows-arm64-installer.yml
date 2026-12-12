@@ -558,6 +558,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
 
       - name: Run W/L hardware benchmark and OOM regression tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
         shell: pwsh
         run: |
           python -m unittest discover -s backend/whisper_cpp/tests -p 'test_*.py' -v

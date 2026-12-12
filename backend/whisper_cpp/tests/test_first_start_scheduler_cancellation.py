@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import sys
 from pathlib import Path as _Path
@@ -217,6 +218,12 @@ class FirstStartSchedulerCancellationTests(unittest.TestCase):
         candidates = self.candidates(count=2)
         context = self.context()
         observed = []
+        clock = [1000.0]
+
+        def fake_monotonic():
+            value = clock[0]
+            clock[0] += 0.01
+            return value
 
         def runner(candidate, candidate_context):
             deadline = candidate_context.get("_candidate_deadline_monotonic")
@@ -226,15 +233,19 @@ class FirstStartSchedulerCancellationTests(unittest.TestCase):
             return self.measurement(candidate, context)
 
         with tempfile.TemporaryDirectory() as directory:
-            report = run_first_start_benchmark(
-                candidates,
-                context,
-                runner,
-                cache_path=Path(directory) / "first-start-profile.json",
-                force=True,
-                candidate_timeout_seconds=60.0,
-                session_deadline_enabled=False,
-            )
+            with patch(
+                "hardware.benchmark.time.monotonic",
+                side_effect=fake_monotonic,
+            ):
+                report = run_first_start_benchmark(
+                    candidates,
+                    context,
+                    runner,
+                    cache_path=Path(directory) / "first-start-profile.json",
+                    force=True,
+                    candidate_timeout_seconds=60.0,
+                    session_deadline_enabled=False,
+                )
 
         self.assertEqual(report["status"], "measured")
         self.assertEqual(len(observed), 2)

@@ -146,9 +146,38 @@ function Get-PeMachine([string]$Path) {
 
 function Invoke-NativeVisibleProcess {
   param(
-    [Parameter(Mandatory)][string]$FilePath,
+    [Parameter(Mandatory)][object]$FilePath,
     [Parameter(Mandatory)][string[]]$ArgumentList
   )
+
+  if ($FilePath -is [System.Array]) {
+    if ($FilePath.Count -ne 1) {
+      throw "Native process FilePath must resolve to exactly one executable path."
+    }
+    $FilePath = $FilePath[0]
+  }
+
+  if ($FilePath -is [System.Management.Automation.CommandInfo]) {
+    $sourceProperty = $FilePath.PSObject.Properties['Source']
+    $pathProperty = $FilePath.PSObject.Properties['Path']
+    if ($sourceProperty -and $sourceProperty.Value -is [string] -and
+        -not [string]::IsNullOrWhiteSpace($sourceProperty.Value)) {
+      $FilePath = $sourceProperty.Value
+    } elseif ($pathProperty -and $pathProperty.Value -is [string]) {
+      $FilePath = $pathProperty.Value
+    }
+  } elseif ($FilePath -is [System.IO.FileInfo]) {
+    $FilePath = $FilePath.FullName
+  } elseif ($FilePath -isnot [string]) {
+    $pathProperty = $FilePath.PSObject.Properties['Path']
+    if ($pathProperty -and $pathProperty.Value -is [string]) {
+      $FilePath = $pathProperty.Value
+    }
+  }
+
+  if ($FilePath -isnot [string] -or [string]::IsNullOrWhiteSpace($FilePath)) {
+    throw "Native process FilePath did not resolve to a non-empty executable path."
+  }
 
   # Inherit the runner console handles: stdout/stderr remain live and visible,
   # but are not emitted into this PowerShell function's success/output stream.

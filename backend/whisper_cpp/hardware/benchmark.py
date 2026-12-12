@@ -5,6 +5,7 @@ runner. This module owns preselection, qualification, winner selection, cache
 identity, and honest provisional fallback reporting.
 """
 from __future__ import annotations
+import time
 
 import hashlib
 import json
@@ -1094,7 +1095,7 @@ def run_first_start_benchmark(
     ):
         raise ValueError("benchmark_session_deadline_policy_invalid")
     session_deadline = (
-        float(context.get("_benchmark_deadline_monotonic", __import__("time").monotonic() + 180.0))
+        float(context.get("_benchmark_deadline_monotonic", time.monotonic() + 180.0))
         if session_deadline_enabled else None
     )
     if provider_first not in {None, "gpu", "cpu"}:
@@ -1313,7 +1314,7 @@ def run_first_start_benchmark(
             )
             return base
 
-        now = __import__("time").monotonic()
+        now = time.monotonic()
         remaining = (
             session_deadline - now if session_deadline is not None else float("inf")
         )

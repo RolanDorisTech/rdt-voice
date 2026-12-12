@@ -495,7 +495,7 @@ def _validate_bundle_inventory(value: Any, bundle_paths: list[str], platform_nam
         if kind == "file":
             size = item.get("size_bytes")
             digest = item.get("sha256")
-            if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
                 raise BundleArtifactError("bundle file size is invalid")
             if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
                 raise BundleArtifactError("bundle file SHA-256 is invalid")

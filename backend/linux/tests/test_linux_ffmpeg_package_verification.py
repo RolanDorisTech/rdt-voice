@@ -4,8 +4,10 @@ import hashlib
 import os
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -104,13 +106,51 @@ class InstalledFfmpegInventoryTests(unittest.TestCase):
                 MODULE.verify_inventory(backend)
 
 
+
+    def test_symlink_metadata_mismatch_reports_expected_and_actual(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            backend = self.make_package(Path(temp))
+            link = backend / "ffmpeg/lib/libavutil.so"
+            alternate = backend / "ffmpeg/lib/libavutil.so.2"
+            alternate.write_bytes(b"alternate-avutil")
+            link.unlink()
+            link.symlink_to(alternate.name)
+            with self.assertRaises(MODULE.VerificationError) as raised:
+                MODULE.verify_inventory(backend)
+            message = str(raised.exception)
+            self.assertIn("ffmpeg/lib/libavutil.so:link_target", message)
+            self.assertIn("expected='libavutil.so.1'", message)
+            self.assertIn("actual='libavutil.so.2'", message)
+
+    def test_inventory_only_cli_skips_runtime_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            backend = self.make_package(Path(temp))
+            argv = [
+                "verify-packaged-linux-ffmpeg.py",
+                "--backend-dir", str(backend),
+                "--phase", "preinstall",
+                "--inventory-only",
+            ]
+            with mock.patch.object(sys, "argv", argv):
+                with mock.patch.object(
+                    MODULE, "verify_runtime",
+                    side_effect=AssertionError("runtime verification must be skipped"),
+                ):
+                    self.assertEqual(MODULE.main(), 0)
+
 class LinuxWorkflowPrivateFfmpegTests(unittest.TestCase):
     def test_clean_container_verifies_private_ffmpeg_without_system_ffmpeg(self) -> None:
         workflow = (REPO / ".github/workflows/linux-native-qualification.yml").read_text(
             encoding="utf-8"
         )
         self.assertIn("verify-packaged-linux-ffmpeg.py", workflow)
-        self.assertIn('procps binutils ca-certificates "$DEB"', workflow)
+        self.assertIn("python3 python3-httpx procps binutils ca-certificates", workflow)
+        self.assertIn('apt-get install -y --no-install-recommends "$DEB"', workflow)
+        self.assertIn("--phase preinstall --inventory-only", workflow)
+        self.assertLess(
+            workflow.index("--phase preinstall --inventory-only"),
+            workflow.index('apt-get install -y --no-install-recommends "$DEB"'),
+        )
         self.assertNotIn('procps ffmpeg ca-certificates "$DEB"', workflow)
         self.assertIn("command -v ffmpeg", workflow)
         self.assertIn("command -v ffprobe", workflow)

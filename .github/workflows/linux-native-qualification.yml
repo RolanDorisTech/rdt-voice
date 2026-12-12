@@ -171,7 +171,7 @@ jobs:
           LIBRARY_DYNAMIC="$(readelf -d "$TEST_ROOT/lib/libprobe-consumer.so")"
           printf '%s\n' "$LIBRARY_DYNAMIC"
           grep -Fq '(RPATH)' <<<"$LIBRARY_DYNAMIC"
-          grep -Fq '[$ORIGIN]' <<<"$LIBRARY_DYNAMIC"
+          grep -Fq "[\$ORIGIN]" <<<"$LIBRARY_DYNAMIC"
           if grep -Fq '(RUNPATH)' <<<"$LIBRARY_DYNAMIC"; then
             echo "STOP: shared object has DT_RUNPATH instead of DT_RPATH." >&2
             exit 1
@@ -186,7 +186,7 @@ jobs:
           grep -Fq \
             "libprobe-dependency.so => $TEST_ROOT/lib/libprobe-dependency.so" \
             <<<"$LIBRARY_DEPENDENCIES"
-          printf 'PASS: shared-library $ORIGIN DT_RPATH resolves its private dependency without LD_LIBRARY_PATH.\n'
+          printf '%s\n' "PASS: shared-library \$ORIGIN DT_RPATH resolves its private dependency without LD_LIBRARY_PATH."
           printf "PASS: literal \$ORIGIN/../lib DT_RPATH resolves the private library without LD_LIBRARY_PATH.\\n"
 
   select_linux_matrix:
@@ -872,7 +872,15 @@ jobs:
               printf "%s\n" "$DEPENDS" | tee /evidence/clean-container-deb-depends.txt
               grep -Eq "(^|[,[:space:]])libvulkan1([,[:space:]()]|$)" <<<"$DEPENDS"
               grep -Eq "(^|[,[:space:]])libayatana-appindicator3-1([,[:space:]\()]|$)" <<<"$DEPENDS"
-              apt-get install -y --no-install-recommends python3 python3-httpx procps binutils ca-certificates "$DEB"
+              apt-get install -y --no-install-recommends python3 python3-httpx procps binutils ca-certificates
+              PRE_INSTALL_ROOT="$(mktemp -d /tmp/rdt-deb-preinstall.XXXXXX)"
+              dpkg-deb -x "$DEB" "$PRE_INSTALL_ROOT"
+              PRE_INSTALL_BACKEND="$(find "$PRE_INSTALL_ROOT" -type f -path "*/rdt_voice_backend/rdt_voice_backend" -print -quit)"
+              test -n "$PRE_INSTALL_BACKEND"
+              python3 /workspace/.github/scripts/verify-packaged-linux-ffmpeg.py \
+                --backend-dir "$(dirname "$PRE_INSTALL_BACKEND")" \
+                --phase preinstall --inventory-only
+              apt-get install -y --no-install-recommends "$DEB"
               dpkg --status "$PACKAGE" | grep -Fx "Status: install ok installed"
               dpkg-query -W -f="\${Version}\\n" libvulkan1 | tee /evidence/clean-container-libvulkan-version.txt
               dpkg-query -W -f="\${Version}\n" libayatana-appindicator3-1 | tee /evidence/clean-container-libayatana-appindicator-version.txt

@@ -148,5 +148,78 @@ class WindowsBackendContractTests(unittest.TestCase):
         self.assertLess(watchdog.index('if os.name == "nt":'), watchdog.index('os.kill(parent_pid, 0)'))
 
 
+    def test_installed_package_qualifier_is_native_and_fail_closed(self):
+        qualifier_path = ROOT / "rdt_connect/scripts/qualify-windows-installed-package.ps1"
+        self.assertTrue(qualifier_path.is_file())
+        script = qualifier_path.read_text(encoding="utf-8")
+        for required in (
+            '[ValidateSet("X64", "ARM64")]',
+            "RuntimeInformation]::OSArchitecture",
+            "RuntimeInformation]::ProcessArchitecture",
+            "$runtimeProcessArch -ne $requestedArch",
+            "$runtimeOSArch -ne $requestedArch",
+            "runner_process_architecture = $runtimeProcessArch",
+            "runner_os_architecture = $runtimeOSArch",
+            "function Get-PeArchitecture",
+            "0x8664",
+            "0xAA64",
+            '"/S"',
+            '"/D=$installRoot"',
+            'rdt_voice_backend.exe',
+            'rdt_whisper_worker.exe',
+            'rdt_whisper_worker_cuda.exe',
+            'rdt_whisper_worker_vulkan.exe',
+            'rdt_whisper_worker_dotprod.exe',
+            'ffmpeg.exe',
+            'ffprobe.exe',
+            'rdt_benchmark_fixture.wav',
+            'RDT_VOICE_HTML = $frontend',
+            'function Invoke-BoundedNativeProcess',
+            'Kill($true)',
+            'installed-qualification.json',
+        ):
+            self.assertIn(required, script, required)
+
+    def test_installed_package_qualifier_uses_pinned_model_and_cpu_inference(self):
+        script = (
+            ROOT / "rdt_connect/scripts/qualify-windows-installed-package.ps1"
+        ).read_text(encoding="utf-8")
+        self.assertIn('RDT_WHISPER_WORKER_EXE = $cpuWorker', script)
+        self.assertIn('RDT_WHISPER_PROVIDER = "auto"', script)
+        self.assertIn('"--download-model", $ModelId', script)
+        self.assertIn("EXPECTEDMODELREVISION", script.replace("$ExpectedModelRevision", "EXPECTEDMODELREVISION"))
+        self.assertIn("PINNED_MODEL_METADATA_OR_HASH_MISMATCH", script)
+        self.assertIn('$base/v1/audio/transcriptions', script)
+        self.assertIn("quick", script)
+        self.assertIn("fox", script)
+        self.assertIn("inference_verified", script)
+        self.assertIn("worker_identity", script)
+        self.assertIn('transcript_text_recorded = $false', script)
+        self.assertIn("PASS_REAL_INSTALLED_CPU_INFERENCE", script)
+        self.assertIn("$transcriptionStatusCode", script)
+        self.assertNotIn("$installerPeArch", script)
+        self.assertIn("cleanup_completed = $cleanupCompleted", script)
+        self.assertIn('FAIL_CLEANUP', script)
+        self.assertIn("candidate = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()", script)
+        self.assertNotIn("candidate.engine_ready -eq $true", script)
+        self.assertIn('"uninstall.exe"', script)
+        self.assertNotIn('"unins000.exe"', script)
+        self.assertIn('-Arguments @("/S")', script)
+        self.assertIn('"NSIS_UNINSTALLER_EXIT_CODE_$uninstallExit"', script)
+
+    def test_both_windows_installers_share_qualifier_and_upload_evidence(self):
+        qualifier = "rdt_connect/scripts/qualify-windows-installed-package.ps1"
+        for workflow_name, architecture in (
+            ("windows-x64-installer.yml", "X64"),
+            ("windows-arm64-installer.yml", "ARM64"),
+        ):
+            workflow = (ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8")
+            self.assertIn(qualifier, workflow)
+            self.assertIn(f"-TargetArch {architecture}", workflow)
+            self.assertIn("installed-qualification", workflow)
+            self.assertIn("actions/upload-artifact@v7.0.2", workflow)
+            self.assertIn("if: always()", workflow)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

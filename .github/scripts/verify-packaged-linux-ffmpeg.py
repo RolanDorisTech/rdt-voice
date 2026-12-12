@@ -25,7 +25,9 @@ def sha256(path: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
-def verify_inventory(backend_dir: pathlib.Path) -> pathlib.Path:
+def verify_inventory(backend_dir: pathlib.Path, *, phase: str = 'installed') -> pathlib.Path:
+    if phase not in {'preinstall', 'installed'}:
+        raise VerificationError('inventory phase invalid')
     if backend_dir.is_symlink() or not backend_dir.is_dir():
         raise VerificationError("backend directory missing or unsafe")
     backend_dir = backend_dir.resolve(strict=True)
@@ -106,9 +108,24 @@ def verify_inventory(backend_dir: pathlib.Path) -> pathlib.Path:
             key for key in set(actual) & set(expected)
             if actual[key] != expected[key]
         )
+        differences = []
+        for key in changed[:4]:
+            expected_entry = expected.get(key)
+            actual_entry = actual.get(key)
+            if not isinstance(expected_entry, dict) or not isinstance(actual_entry, dict):
+                continue
+            for field in sorted(set(expected_entry) | set(actual_entry)):
+                expected_value = expected_entry.get(field)
+                actual_value = actual_entry.get(field)
+                if expected_value != actual_value:
+                    differences.append(
+                        f"{key}:{field}: expected={expected_value!r} actual={actual_value!r}"
+                    )
+        detail = "; ".join(differences[:12])
         raise VerificationError(
             f"inventory mismatch: missing={missing[:4]}, "
-            f"extra={extra[:4]}, changed={changed[:4]}"
+            f"extra={extra[:4]}, changed={changed[:4]}, "
+            f"field_differences=[{detail}]"
         )
 
     for key, value in (
@@ -128,10 +145,11 @@ def verify_inventory(backend_dir: pathlib.Path) -> pathlib.Path:
         if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
             raise VerificationError(f"private {name} executable missing or unsafe")
 
-    print(f"INSTALLED_FFMPEG_FILES={regular_count}")
-    print(f"INSTALLED_FFMPEG_SYMLINKS={symlink_count}")
-    print(f"INSTALLED_FFMPEG_RUNTIME_SIZE_BYTES={runtime_size}")
-    print("INSTALLED_FFMPEG_MANIFEST_MATCH=PASS")
+    phase_prefix = phase.upper()
+    print(f"{phase_prefix}_FFMPEG_FILES={regular_count}")
+    print(f"{phase_prefix}_FFMPEG_SYMLINKS={symlink_count}")
+    print(f"{phase_prefix}_FFMPEG_RUNTIME_SIZE_BYTES={runtime_size}")
+    print(f"{phase_prefix}_FFMPEG_MANIFEST_MATCH=PASS")
     return root
 
 
@@ -204,10 +222,24 @@ def verify_runtime(root: pathlib.Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend-dir", required=True, type=pathlib.Path)
+    parser.add_argument(
+        "--phase",
+        choices=("preinstall", "installed"),
+        default="installed",
+        help="Label the package inventory evidence phase.",
+    )
+    parser.add_argument(
+        "--inventory-only",
+        action="store_true",
+        help="Verify the private inventory without running installed ELF checks.",
+    )
     args = parser.parse_args()
     try:
-        root = verify_inventory(args.backend_dir)
-        verify_runtime(root)
+        root = verify_inventory(args.backend_dir, phase=args.phase)
+        if args.inventory_only:
+            print(f"{args.phase.upper()}_PRIVATE_FFMPEG_INVENTORY=PASS")
+        else:
+            verify_runtime(root)
     except (OSError, VerificationError, subprocess.CalledProcessError) as exc:
         print(f"INSTALLED_PRIVATE_FFMPEG_FAILED: {exc}", file=sys.stderr)
         return 2

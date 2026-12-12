@@ -94,8 +94,20 @@ class NativeQualificationTimeoutContractTests(unittest.TestCase):
         source = (ROOT / workflow_path).read_text(encoding="utf-8")
         body = job_body(source, "linux-native-qualification", workflow_path)
         self.assertIn("      fail-fast: false", body)
-        self.assertIn("          - arch: x64", body)
-        self.assertIn("          - arch: ARM64", body)
+        self.assertIn(
+            "    needs: [signing-preflight, select_linux_matrix]",
+            body,
+        )
+        self.assertIn(
+            "      matrix: ${{ fromJSON(needs.select_linux_matrix.outputs.matrix) }}",
+            body,
+        )
+
+        selector_body = job_body(source, "select_linux_matrix", workflow_path)
+        self.assertTrue(
+            any("outputs.matrix" in line for line in selector_body),
+            "Linux architecture selector must expose its selected matrix as a job output",
+        )
 
 
 if __name__ == "__main__":

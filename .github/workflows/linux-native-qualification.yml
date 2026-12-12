@@ -2,7 +2,23 @@ name: RDT Connect Linux Native Qualification (manual)
 
 on:
   workflow_call:
+    inputs:
+      target_arch:
+        description: Linux architecture to qualify
+        required: false
+        type: string
+        default: both
   workflow_dispatch:
+    inputs:
+      target_arch:
+        description: Linux architecture to qualify
+        type: choice
+        required: false
+        default: both
+        options:
+          - both
+          - x64
+          - ARM64
   # Run qualification when the isolated Dev 11 branch is updated. This only
   # builds/tests and uploads evidence; it does not publish or create releases.
   push:
@@ -73,8 +89,40 @@ jobs:
           }
           echo "PASS: updater signing preflight"
 
+  select_linux_matrix:
+    name: Select Linux qualification architecture(s)
+    needs: updater-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Create the requested architecture matrix
+        id: select
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ inputs.target_arch }}
+        run: |
+          set -euo pipefail
+          case "${TARGET_ARCH:-both}" in
+            both)
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              ;;
+            x64)
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"}]}'
+              ;;
+            ARM64)
+              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              ;;
+            *)
+              echo "Unsupported target_arch: ${TARGET_ARCH}" >&2
+              exit 2
+              ;;
+          esac
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
   linux-native-qualification:
-    needs: signing-preflight
+    needs: [signing-preflight, select_linux_matrix]
     name: Build and qualify Linux ${{ matrix.arch }} (no publish)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
@@ -83,14 +131,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: ubuntu-24.04
-            marker: 5L001
-          - arch: ARM64
-            runner: ubuntu-24.04-arm
-            marker: 4L001
+      matrix: ${{ fromJSON(needs.select_linux_matrix.outputs.matrix) }}
     env:
       BUILD_MARKER: ${{ matrix.marker }}
       BUILD_ARCH: ${{ matrix.arch }}

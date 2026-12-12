@@ -86,6 +86,32 @@ class LinuxWorkerComponentCacheWorkflowTests(unittest.TestCase):
         self.assertIn("isolated Vulkan build requires Vulkan enabled and required", self.variant_script)
         self.assertIn("isolated dot-product build requires Linux ARM64", self.variant_script)
 
+    def test_manual_linux_qualification_can_target_one_architecture(self) -> None:
+        self.assertIn("default: both", self.workflow)
+        self.assertIn("type: choice", self.workflow)
+        self.assertIn(
+            """options:
+          - both
+          - x64
+          - ARM64""",
+            self.workflow,
+        )
+        self.assertIn("TARGET_ARCH: ${{ inputs.target_arch }}", self.workflow)
+        self.assertIn('case "${TARGET_ARCH:-both}" in', self.workflow)
+        self.assertIn(
+            "needs: [signing-preflight, select_linux_matrix]",
+            self.workflow,
+        )
+        self.assertIn(
+            "matrix: ${{ fromJSON(needs.select_linux_matrix.outputs.matrix) }}",
+            self.workflow,
+        )
+        for row in (
+            '"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"',
+            '"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"',
+        ):
+            self.assertIn(row, self.workflow)
+
     def test_worker_component_runner_checks_dependencies_before_persisting(self) -> None:
         self.assertLess(
             self.component_script.index("validate_worker_dependencies \"$WORKER\""),

@@ -332,7 +332,10 @@ const centralValidatorPath = path.resolve(
 const centralWorkflowPath = path.resolve(
   root, "..", ".github", "workflows", "platform-contracts.yml",
 );
-const centralValidator = fs.readFileSync(centralValidatorPath, "utf8");
+const normalizeTextNewlines = (text) => text.replace(/\r\n?/g, "\n");
+const centralValidator = normalizeTextNewlines(
+  fs.readFileSync(centralValidatorPath, "utf8"),
+);
 const centralWorkflow = fs.readFileSync(centralWorkflowPath, "utf8");
 
 const expectedCentralRun = [

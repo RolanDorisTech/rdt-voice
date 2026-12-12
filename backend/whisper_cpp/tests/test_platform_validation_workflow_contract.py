@@ -133,5 +133,32 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
         self.assertIn('          test "$CONTRACTS_RESULT" = success', gate)
 
 
+    def test_linux_port_check_exposes_backend_hardware_modules(self):
+        workflow = (
+            ROOT / ".github/workflows/linux-port-check.yml"
+        ).read_text(encoding="utf-8")
+        lines = workflow.splitlines()
+        step = next(
+            (
+                i for i, line in enumerate(lines)
+                if line.strip() == "- name: Test shared GGML and backend contracts"
+            ),
+            None,
+        )
+        self.assertIsNotNone(step, "Shared backend contract step must exist.")
+        if step is None:
+            return
+        self.assertEqual(
+            [line.strip() for line in lines[step:step + 4]],
+            [
+                "- name: Test shared GGML and backend contracts",
+                "env:",
+                "PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp",
+                "run: |",
+            ],
+            "Linux port check must expose backend hardware modules to Python.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

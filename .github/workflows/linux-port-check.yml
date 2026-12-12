@@ -104,6 +104,8 @@ jobs:
         run: python3 scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
 
       - name: Test shared GGML and backend contracts
+        env:
+          PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
         run: |
           python3 -m unittest discover -s backend/whisper_cpp/tests -v
           python3 -m unittest discover -s backend/windows/tests -v

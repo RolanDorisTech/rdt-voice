@@ -190,10 +190,11 @@ function Invoke-NativeVisibleProcess {
     # executable precedence. Select the first existing path deterministically.
     $FilePath = [string]$uniqueCandidatePaths[0]
     if ($uniqueCandidatePaths.Count -gt 1) {
-      Write-Host (
+      $candidateMessage = (
         "Native process resolved {0} executable candidates; selected first " +
         "valid candidate in caller order: {1}"
       ) -f $uniqueCandidatePaths.Count, $FilePath
+      Write-Host $candidateMessage
     }
   }
 

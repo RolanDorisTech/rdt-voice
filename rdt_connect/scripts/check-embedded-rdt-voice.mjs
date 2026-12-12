@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
-const base = process.cwd();
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const base = path.resolve(scriptDir, "..");
 const root = path.resolve(process.env.RDT_EMBEDDED_WEB_ROOT || path.join(base, "src-tauri/resources/rdt_voice_web"));
 const manifestPath = path.resolve(process.env.RDT_EMBEDDED_WEB_MANIFEST || path.join(base, "src-tauri/resources/rdt_voice_web_manifest.json"));
 const config = JSON.parse(fs.readFileSync(path.join(base, "src-tauri/tauri.conf.json"), "utf8"));

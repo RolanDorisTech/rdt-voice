@@ -496,6 +496,42 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
 
 
 class WindowsBackendBundleInputContractTests(unittest.TestCase):
+    def test_windows_native_process_diagnostic_formats_before_write_host(self):
+        script = (
+            ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("$candidateMessage = (", script)
+        self.assertIn(
+            ") -f $uniqueCandidatePaths.Count, $FilePath",
+            script,
+        )
+        self.assertIn("Write-Host $candidateMessage", script)
+        self.assertNotIn(
+            '      Write-Host (\n'
+            '        "Native process resolved {0} executable candidates; selected first " +\n',
+            script,
+        )
+
+    def test_embedded_checker_resolves_tauri_root_from_its_script_location(self):
+        checker = (
+            ROOT / "rdt_connect/scripts/check-embedded-rdt-voice.mjs"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            'import { fileURLToPath } from "node:url";',
+            checker,
+        )
+        self.assertIn(
+            "const scriptDir = path.dirname(fileURLToPath(import.meta.url));",
+            checker,
+        )
+        self.assertIn(
+            'const base = path.resolve(scriptDir, "..");',
+            checker,
+        )
+        self.assertNotIn("const base = process.cwd();", checker)
+
     def test_linux_pci_inventory_is_fingerprinted_for_all_four_targets(self):
         expected_path = "backend/whisper_cpp/device_inventory.py"
         for platform_name, architecture in (

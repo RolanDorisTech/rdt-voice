@@ -89,6 +89,60 @@ jobs:
           }
           echo "PASS: updater signing preflight"
 
+  verify-private-ffmpeg-rpath:
+    name: Verify private FFmpeg ELF RPATH patching
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout current branch
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Install ELF RPATH test tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential binutils patchelf
+
+      - name: Prove literal ORIGIN DT_RPATH resolves without environment overrides
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_ROOT="$(mktemp -d "${RUNNER_TEMP}/rdt-ffmpeg-rpath.XXXXXX")"
+          trap 'rm -rf -- "$TEST_ROOT"' EXIT
+          mkdir -p "$TEST_ROOT/bin" "$TEST_ROOT/lib"
+
+          cat > "$TEST_ROOT/probe.c" <<'C_SOURCE'
+          int rdt_private_probe(void) { return 42; }
+          C_SOURCE
+
+          cat > "$TEST_ROOT/main.c" <<'C_SOURCE'
+          extern int rdt_private_probe(void);
+          int main(void) {
+            return rdt_private_probe() == 42 ? 0 : 1;
+          }
+          C_SOURCE
+
+          cc -fPIC -shared "$TEST_ROOT/probe.c" \
+            -Wl,-soname,libprobe.so \
+            -o "$TEST_ROOT/lib/libprobe.so"
+          cc "$TEST_ROOT/main.c" \
+            -L"$TEST_ROOT/lib" -lprobe \
+            -o "$TEST_ROOT/bin/probe"
+
+          INITIAL_DYNAMIC="$(readelf -d "$TEST_ROOT/bin/probe")"
+          if grep -E '\((RPATH|RUNPATH)\)' <<<"$INITIAL_DYNAMIC"; then
+            echo "STOP: test executable unexpectedly has a pre-existing RPATH/RUNPATH." >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/backend/linux/scripts/set-private-ffmpeg-rpath.sh" \
+            "$TEST_ROOT/bin/probe"
+
+          env -u LD_LIBRARY_PATH PATH=/usr/bin:/bin "$TEST_ROOT/bin/probe"
+          printf "PASS: literal \$ORIGIN/../lib DT_RPATH resolves the private library without LD_LIBRARY_PATH.\\n"
+
   select_linux_matrix:
     name: Select Linux qualification architecture(s)
     needs: updater-contract
@@ -122,7 +176,7 @@ jobs:
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   linux-native-qualification:
-    needs: [signing-preflight, select_linux_matrix]
+    needs: [signing-preflight, select_linux_matrix, verify-private-ffmpeg-rpath]
     name: Build and qualify Linux ${{ matrix.arch }} (no publish)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360

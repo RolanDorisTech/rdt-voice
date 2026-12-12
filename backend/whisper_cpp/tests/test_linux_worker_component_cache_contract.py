@@ -99,7 +99,7 @@ class LinuxWorkerComponentCacheWorkflowTests(unittest.TestCase):
         self.assertIn("TARGET_ARCH: ${{ inputs.target_arch }}", self.workflow)
         self.assertIn('case "${TARGET_ARCH:-both}" in', self.workflow)
         self.assertIn(
-            "needs: [signing-preflight, select_linux_matrix]",
+            "needs: [signing-preflight, select_linux_matrix, verify-private-ffmpeg-rpath]",
             self.workflow,
         )
         self.assertIn(

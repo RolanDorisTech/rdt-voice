@@ -95,7 +95,7 @@ class NativeQualificationTimeoutContractTests(unittest.TestCase):
         body = job_body(source, "linux-native-qualification", workflow_path)
         self.assertIn("      fail-fast: false", body)
         self.assertIn(
-            "    needs: [signing-preflight, select_linux_matrix]",
+            "    needs: [signing-preflight, select_linux_matrix, verify-private-ffmpeg-rpath]",
             body,
         )
         self.assertIn(

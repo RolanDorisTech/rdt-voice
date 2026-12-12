@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
 PREFIX=""
 NOTICE_ROOT=""
 
@@ -31,7 +33,7 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   exit 2
 fi
 
-for tool in curl gpg xz tar make cc nasm sha256sum ldd readelf readlink python3; do
+for tool in curl gpg xz tar make cc nasm sha256sum ldd readelf readlink patchelf python3; do
   command -v "$tool" >/dev/null 2>&1 || {
     echo "STOP: required Linux FFmpeg build tool is missing: $tool" >&2
     exit 2
@@ -176,7 +178,6 @@ CONFIGURE_ARGS=(
   "--disable-ffplay"
   "--disable-doc"
   "--disable-debug"
-  "--extra-ldflags=-Wl,--disable-new-dtags -Wl,-rpath,\$ORIGIN/../lib"
 )
 
 printf '%s\n' "${CONFIGURE_ARGS[@]}" \
@@ -230,6 +231,7 @@ FFMPEG_DEP_PATTERN='^[[:space:]]*(lib(av|sw|postproc)[^[:space:]]*)[[:space:]]+=
 for binary in "$PREFIX/bin/ffmpeg" "$PREFIX/bin/ffprobe"; do
   echo "--- $binary"
 
+  "${SCRIPT_DIR}/set-private-ffmpeg-rpath.sh" "$binary"
   DYNAMIC="$(readelf -d "$binary")"
   printf '%s\n' "$DYNAMIC" | grep -E '\((RPATH|RUNPATH)\)' || true
 

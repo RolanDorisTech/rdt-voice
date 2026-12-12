@@ -110,8 +110,9 @@ run_suite "Windows/Linux all-locale localization contract" \
   node rdt_connect/scripts/test-windows-linux-localization-contract.cjs
 
 if command -v actionlint >/dev/null 2>&1; then
+  # These two SC2016 notices are intentional literal quoting in Linux updater signing preflight.
   run_suite "GitHub workflow lint" \
-    actionlint -ignore 'unexpected key "queue" for "concurrency" section' .github/workflows/*.yml
+    actionlint -ignore 'SC2016:info:(64:10|79:8): Expressions don' -ignore 'unexpected key "queue" for "concurrency" section' .github/workflows/*.yml
 elif [[ "${RDT_REQUIRE_ACTIONLINT:-0}" == "1" ]]; then
   echo "FAIL: CI requires actionlint, but it is not installed" >&2
   failures=$((failures + 1))

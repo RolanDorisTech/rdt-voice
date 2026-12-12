@@ -1,4 +1,4 @@
-name: RDT Connect Windows ARM64 Test Installer
+name: RDT Connect Windows ARM64 Installer
 
 on:
   workflow_call:

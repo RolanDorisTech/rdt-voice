@@ -181,3 +181,20 @@ def test_native_release_orchestrator_targets_1d54_and_seven_day_retention():
         assert all(value == "7" for value in retention_values), (
             f"Artifact retention must remain seven days in {filename}: {retention_values}"
         )
+
+
+def test_windows_installer_workflow_names_use_product_installer_name():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    expected = {
+        ".github/workflows/windows-x64-installer.yml":
+            "name: RDT Connect Windows x64 Installer",
+        ".github/workflows/windows-arm64-installer.yml":
+            "name: RDT Connect Windows ARM64 Installer",
+    }
+
+    for relative_path, expected_name in expected.items():
+        workflow = (root / relative_path).read_text(encoding="utf-8")
+        assert workflow.splitlines()[0] == expected_name
+        assert "Test Installer" not in workflow.splitlines()[0]

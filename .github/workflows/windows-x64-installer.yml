@@ -1,4 +1,4 @@
-name: RDT Connect Windows x64 Test Installer
+name: RDT Connect Windows x64 Installer
 
 on:
   workflow_call:

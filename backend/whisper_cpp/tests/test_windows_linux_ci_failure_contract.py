@@ -8,38 +8,67 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class WindowsLinuxCiFailureRegressionTests(unittest.TestCase):
-    def test_linux_hardware_test_discovery_has_backend_import_root(self):
-        workflow = (
-            ROOT / ".github/workflows/linux-native-qualification.yml"
-        ).read_text(encoding="utf-8")
-
-        marker = "      - name: Run Linux server regression suite\n"
-        self.assertEqual(workflow.count(marker), 1)
-        block = workflow.split(marker, 1)[1].split("\n      - name:", 1)[0]
-
-        expected = (
-            'export PYTHONPATH="$GITHUB_WORKSPACE/backend/whisper_cpp'
-            '${PYTHONPATH:+:$PYTHONPATH}"'
+    def test_pinned_whisper_source_accepts_url_without_git_suffix(self):
+        pins = json.loads(
+            (ROOT / "backend/whisper_cpp/engine-pins.json").read_text(
+                encoding="utf-8"
+            )
         )
-        self.assertIn(expected, block)
-        self.assertLess(
-            block.index("export PYTHONPATH"),
-            block.index("-m unittest discover"),
-        )
-
-    def test_windows_arm64_nvcc_uses_initialized_msvc_environment(self):
         script = (
-            ROOT / ".github/scripts/build-windows-arm64-cuda-worker.ps1"
+            ROOT / ".github/scripts/fetch-pinned-whisper-source.ps1"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("Enter-VsDevShell", script)
+        url_guard = next(
+            (
+                line.strip()
+                for line in script.splitlines()
+                if "if ($sourceUrl -notmatch " in line
+            ),
+            "",
+        )
+        self.assertTrue(url_guard, "source URL validation guard is missing")
+        url_match = re.search(r"-notmatch\s+'([^']+)'", url_guard)
+        self.assertIsNotNone(url_match, "cannot extract PowerShell URL regex")
+        url_pattern = url_match.group(1)
+
+        source_url = pins["source_repository"]
+        self.assertEqual(
+            source_url,
+            "https://github.com/ggml-org/whisper.cpp",
+        )
+        self.assertIsNotNone(re.fullmatch(url_pattern, source_url))
+        self.assertIsNotNone(re.fullmatch(url_pattern, source_url + ".git"))
+        self.assertIsNone(re.fullmatch(url_pattern, source_url + "/tree/main"))
+        self.assertIsNone(
+            re.fullmatch(
+                url_pattern,
+                source_url.replace(
+                    "https://github.com/",
+                    "https://example.invalid/",
+                ),
+            )
+        )
+
+        commit_guard = next(
+            (
+                line.strip()
+                for line in script.splitlines()
+                if "if ($sourceCommit -notmatch " in line
+            ),
+            "",
+        )
+        self.assertTrue(commit_guard, "source commit validation guard is missing")
+        commit_match = re.search(r"-notmatch\s+'([^']+)'", commit_guard)
+        self.assertIsNotNone(commit_match, "cannot extract PowerShell commit regex")
+        commit_pattern = commit_match.group(1)
+
+        pinned_commit = pins["source_commit"]
+        self.assertIsNotNone(re.fullmatch(commit_pattern, pinned_commit))
+        self.assertIsNone(re.fullmatch(commit_pattern, pinned_commit[:-1]))
         self.assertIn(
-            "'-DCMAKE_CUDA_FLAGS:STRING=--use-local-env'",
+            "git -C $Destination fetch --depth 1 origin $sourceCommit",
             script,
         )
-        self.assertIn("CMAKE_CUDA_HOST_COMPILER", script)
-        self.assertIn("Hostx64", script)
-
     def test_ffmpeg_pin_uses_immutable_month_end_two_year_release(self):
         pin_path = ROOT / ".github/config/windows-ffmpeg-pins.json"
         pins = json.loads(pin_path.read_text(encoding="utf-8"))

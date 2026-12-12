@@ -180,18 +180,34 @@ def _extract_checked(archive: Path, destination: Path, package: dict[str, Any]) 
                 raise RuntimeError(
                     f"compiler/driver binary is forbidden in runtime redist: {relative}"
                 )
-            target = destination.joinpath(*relative.parts)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            for parent in (target.parent, *target.parent.parents):
-                if parent == destination.parent:
-                    continue
+            if destination.is_symlink():
+                raise RuntimeError(
+                    f"extraction root must not be a symlink: {destination}"
+                )
+            destination_root = destination.resolve(strict=True)
+            if not destination_root.is_dir():
+                raise RuntimeError(
+                    f"extraction root is not a directory: {destination_root}"
+                )
+            target = destination_root.joinpath(*relative.parts)
+            parent = target.parent
+            while parent != destination_root:
                 if parent.is_symlink():
-                    raise RuntimeError(f"symlink found in extraction path: {parent}")
+                    raise RuntimeError(
+                        f"symlink found in extraction path: {parent}"
+                    )
+                parent = parent.parent
+            if target.is_symlink():
+                raise RuntimeError(f"unsafe existing runtime collision: {target}")
             if info.is_dir():
+                if target.exists() and not target.is_dir():
+                    raise RuntimeError(
+                        f"unsafe existing runtime collision: {target}"
+                    )
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             if target.exists():
-                if target.is_symlink() or not target.is_file():
+                if not target.is_file():
                     raise RuntimeError(f"unsafe existing runtime collision: {target}")
                 incoming = hashlib.sha256()
                 with zipped.open(info) as source:
@@ -200,6 +216,16 @@ def _extract_checked(archive: Path, destination: Path, package: dict[str, Any]) 
                 if incoming.hexdigest() != sha256_file(target):
                     raise RuntimeError(f"conflicting component archive file: {target}")
                 continue
+            # Create missing parents only after the in-root symlink check.
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Recheck every created/resolved component before writing bytes.
+            parent = target.parent
+            while parent != destination_root:
+                if parent.is_symlink():
+                    raise RuntimeError(
+                        f"symlink found in extraction path: {parent}"
+                    )
+                parent = parent.parent
             with zipped.open(info) as source, target.open("xb") as output:
                 shutil.copyfileobj(source, output, 1024 * 1024)
             if info.file_size != target.stat().st_size:

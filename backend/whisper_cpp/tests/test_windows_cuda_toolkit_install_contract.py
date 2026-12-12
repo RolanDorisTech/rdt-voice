@@ -52,11 +52,18 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
         self.assertIn("CUDA_PATH=$cudaRoot", step)
 
     def test_arm64_package_requires_runtime_not_compiler(self):
-        s = (ROOT / ".github/workflows/windows-arm64-installer.yml").read_text()
-        step = s.split(
-            "- name: Install and verify native ARM64 CUDA runtime (no compiler or driver)",
+        workflow = (
+            ROOT / ".github/workflows/windows-arm64-installer.yml"
+        ).read_text(encoding="utf-8")
+        step = workflow.split(
+            "- name: Stage pinned native ARM64 CUDA runtime (no compiler or driver)",
             1
         )[1].split("\n      - name:", 1)[0]
+        self.assertIn("stage_windows_arm64_cuda_redist.py", step)
+        self.assertIn(
+            "if: ${{ steps.backend-bundle-stage.outcome != 'success' }}",
+            step,
+        )
         self.assertNotIn("nvcc.exe", step.lower())
         self.assertNotIn("nvcc_13.5", step)
 

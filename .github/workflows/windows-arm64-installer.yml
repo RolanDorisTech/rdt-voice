@@ -48,7 +48,7 @@ jobs:
       actions: read
       contents: read
     runs-on: windows-2022
-    timeout-minutes: 240
+    timeout-minutes: 360
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1
@@ -114,7 +114,10 @@ jobs:
             --expected-attempt '${{ steps.find-cuda-worker.outputs.run_attempt }}' `
             --expected-ref $env:GITHUB_REF `
             --expected-repository $env:GITHUB_REPOSITORY `
-            --expected-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}'
+            --expected-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}' `
+            --expected-artifact-id '${{ steps.find-cuda-worker.outputs.artifact_id }}' `
+            --expected-artifact-digest '${{ steps.find-cuda-worker.outputs.artifact_digest }}' `
+            --expected-workflow-path '${{ steps.find-cuda-worker.outputs.workflow_path }}'
           if ($LASTEXITCODE -ne 0) { throw 'Candidate ARM64 CUDA worker failed verification; a fresh build will run.' }
 
       - name: Stage verified ARM64 CUDA worker and record reuse lineage
@@ -136,11 +139,14 @@ jobs:
             --source-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}' `
             --source-artifact-id '${{ steps.find-cuda-worker.outputs.artifact_id }}' `
             --source-artifact-name '${{ steps.find-cuda-worker.outputs.artifact_name }}' `
+            --source-artifact-digest '${{ steps.find-cuda-worker.outputs.artifact_digest }}' `
+            --source-workflow-path '${{ steps.find-cuda-worker.outputs.workflow_path }}' `
             --current-run-id $env:GITHUB_RUN_ID `
             --current-attempt $env:GITHUB_RUN_ATTEMPT `
             --current-commit-sha $env:GITHUB_SHA `
             --ref $env:GITHUB_REF `
-            --repository $env:GITHUB_REPOSITORY
+            --repository $env:GITHUB_REPOSITORY `
+            --current-workflow-ref $env:GITHUB_WORKFLOW_REF
           if ($LASTEXITCODE -ne 0) { throw 'Could not stage verified cached ARM64 CUDA worker; a fresh build will run.' }
 
       - name: Build ARM64 CUDA worker on x64 host when no compatible artifact is reusable
@@ -225,7 +231,7 @@ jobs:
     permissions:
       contents: read
     runs-on: windows-11-arm
-    timeout-minutes: 120
+    timeout-minutes: 360
 
     steps:
       - name: Check out source
@@ -297,24 +303,17 @@ jobs:
           if ($vulkan.version -ne $version -or $vulkan.platform -ne 'warm' -or $vulkan.file -ne $expectedFile -or $vulkanSha -notmatch '^[0-9a-f]{64}$') {
             throw 'LunarG ARM64 Vulkan SDK metadata failed version/platform/file/SHA-256 validation.'
           }
-          $cudaFile = 'cuda_13.5.0_windows_arm64.exe'
-          $cudaBase = 'https://developer.download.nvidia.com/compute/cuda/13.5.0'
-          $checksums = Join-Path $env:RUNNER_TEMP 'rdt-cuda-13.5-metadata.md5sum.txt'
-          curl.exe --fail --location --retry 5 --retry-all-errors --retry-delay 5 --output $checksums "$cudaBase/docs/sidebar/md5sum.txt"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve official NVIDIA CUDA runtime checksum metadata.' }
-          $rows = @(Select-String -LiteralPath $checksums -SimpleMatch $cudaFile)
-          if ($rows.Count -ne 1) { throw "Expected exactly one NVIDIA checksum entry for $cudaFile; found $($rows.Count)." }
-          $match = [regex]::Match($rows[0].Line, '(?i)\b[0-9a-f]{32}\b')
-          if (-not $match.Success) { throw "Could not parse official CUDA MD5 for $cudaFile." }
-          $cudaMd5 = $match.Value.ToLowerInvariant()
+          $cudaRedistManifestSha256 = '7c397f0ad38368ee3b97f1d9627bd7fc9da2c36d9c0a715b42d53316028bd5d9'
+          if ($cudaRedistManifestSha256 -cne '7c397f0ad38368ee3b97f1d9627bd7fc9da2c36d9c0a715b42d53316028bd5d9') {
+            throw 'Pinned NVIDIA ARM64 CUDA redist manifest identity is invalid.'
+          }
           $pins = Get-Content -LiteralPath 'backend/whisper_cpp/engine-pins.json' -Raw | ConvertFrom-Json
           if ([string]$pins.source_commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned whisper.cpp commit is invalid.' }
           "RDT_VULKAN_SDK_VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "RDT_VULKAN_SDK_SHA256=$vulkanSha" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-          "RDT_CUDA_INSTALLER_MD5=$cudaMd5" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256=$cudaRedistManifestSha256" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "WHISPER_CPP_PIN=$($pins.source_commit)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Pinned backend dependency identities resolved: Vulkan $version; CUDA $cudaFile; whisper.cpp $($pins.source_commit)."
-
+          Write-Host "Pinned backend dependency identities resolved: Vulkan $version; CUDA ARM64 redist manifest $cudaRedistManifestSha256; whisper.cpp $($pins.source_commit)."
       - name: Capture Windows ARM64 backend bundle inputs before installation/build
         id: backend-bundle-inputs
         shell: pwsh
@@ -330,7 +329,7 @@ jobs:
             --whisper-commit $env:WHISPER_CPP_PIN `
             --vulkan-sdk-version $env:RDT_VULKAN_SDK_VERSION `
             --vulkan-sdk-sha256 $env:RDT_VULKAN_SDK_SHA256 `
-            --cuda-installer-md5 $env:RDT_CUDA_INSTALLER_MD5 `
+            --cuda-runtime-redist-manifest-sha256 $env:RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256 `
             --ffmpeg-dir $env:RDT_FFMPEG_DIR `
             --requirements-lock backend/windows/requirements-windows-arm64.txt `
             --cuda-worker $env:RDT_PREBUILT_CUDA_WORKER `
@@ -440,60 +439,19 @@ jobs:
           & $glslc --version
           if ($LASTEXITCODE -ne 0) { throw 'Vulkan shader compiler verification failed.' }
 
-      - name: Install and verify native ARM64 CUDA runtime (no compiler or driver)
+      - name: Stage pinned native ARM64 CUDA runtime (no compiler or driver)
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $file = 'cuda_13.5.0_windows_arm64.exe'
-          $base = 'https://developer.download.nvidia.com/compute/cuda/13.5.0'
-          $installer = Join-Path $env:RUNNER_TEMP $file
-          $checksums = Join-Path $env:RUNNER_TEMP 'cuda-13.5-md5sum.txt'
-          curl.exe --fail --location --retry 5 --retry-all-errors --retry-delay 10 --output $installer "$base/local_installers/$file"
-          if ($LASTEXITCODE -ne 0) { throw "CUDA ARM64 runtime download failed: $LASTEXITCODE" }
-          curl.exe --fail --location --retry 5 --retry-all-errors --output $checksums "$base/docs/sidebar/md5sum.txt"
-          if ($LASTEXITCODE -ne 0) { throw "CUDA checksum download failed: $LASTEXITCODE" }
-          $rows = @(Select-String -LiteralPath $checksums -SimpleMatch $file)
-          if ($rows.Count -ne 1) { throw "Expected one official NVIDIA checksum entry for $file." }
-          $checksumMatch = [regex]::Match($rows[0].Line, '(?i)\b[0-9a-f]{32}\b')
-          if (-not $checksumMatch.Success) { throw "Could not parse NVIDIA MD5 entry for $file." }
-          $expected = $checksumMatch.Value.ToLowerInvariant()
-          if ($expected -ne $env:RDT_CUDA_INSTALLER_MD5) { throw 'NVIDIA ARM64 CUDA runtime MD5 changed after cache fingerprint capture.' }
-          $actual = (Get-FileHash -LiteralPath $installer -Algorithm MD5).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) { throw "CUDA ARM64 installer checksum mismatch. Expected $expected; got $actual." }
-          & $installer -s cudart_13.5 cublas_13.5
-          if ($LASTEXITCODE -notin @(0, 3010)) { throw "CUDA ARM64 runtime installation failed: $LASTEXITCODE" }
-          $cudaRoot = Join-Path $env:ProgramFiles 'NVIDIA GPU Computing Toolkit\CUDA\v13.5'
-          $cudaBin = Join-Path $cudaRoot 'bin'
-          if (-not (Test-Path -LiteralPath $cudaBin -PathType Container)) { throw "CUDA runtime bin directory missing: $cudaBin" }
-          function Get-PeMachine([string]$Path) {
-            $stream = [IO.File]::OpenRead($Path)
-            $reader = [IO.BinaryReader]::new($stream)
-            try {
-              if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid PE/DOS header: $Path" }
-              $stream.Position = 0x3C
-              $offset = $reader.ReadInt32()
-              $stream.Position = $offset
-              if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE signature: $Path" }
-              return [int]$reader.ReadUInt16()
-            } finally {
-              $reader.Dispose()
-              $stream.Dispose()
-            }
-          }
-          foreach ($pattern in @('cudart64_*.dll', 'cublas64_*.dll', 'cublasLt64_*.dll')) {
-            $dlls = @(Get-ChildItem -LiteralPath $cudaBin -Filter $pattern -File -Recurse)
-            if ($dlls.Count -eq 0) { throw "Required ARM64 CUDA runtime DLL missing: $pattern" }
-            foreach ($dll in $dlls) {
-              if ((Get-PeMachine $dll.FullName) -ne 0xAA64) {
-                throw "CUDA runtime DLL is not ARM64: $($dll.FullName)"
-              }
-            }
-          }
+          $cudaRoot = Join-Path $env:RUNNER_TEMP 'rdt-cuda-arm64-redist'
+          python rdt_connect/scripts/stage_windows_arm64_cuda_redist.py `
+            --destination $cudaRoot `
+            --expected-manifest-sha256 $env:RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned NVIDIA ARM64 CUDA runtime redist staging/PE verification failed.' }
           "CUDA_PATH=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "CUDAToolkit_ROOT=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Verified native ARM64 CUDA runtime at $cudaRoot"
-
+          Write-Host "Verified pinned ARM64 CUDA runtime component tree: $cudaRoot"
       - name: Generate and verify embedded Dev13/R99 Voice resources (Windows ARM64)
         shell: pwsh
         run: |

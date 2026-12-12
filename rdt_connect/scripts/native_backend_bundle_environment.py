@@ -134,6 +134,7 @@ def main() -> int:
     parser.add_argument("--vulkan-sdk-version")
     parser.add_argument("--vulkan-sdk-sha256")
     parser.add_argument("--cuda-installer-md5")
+    parser.add_argument("--cuda-runtime-redist-manifest-sha256")
     parser.add_argument("--ffmpeg-dir")
     parser.add_argument("--requirements-lock")
     parser.add_argument("--cuda-worker")
@@ -194,11 +195,29 @@ def main() -> int:
         toolchain["msvc_installation_version"] = msvc_version
         toolchain["msvc_installation_path"] = msvc_installation
         toolchain["msvc_cl"] = msvc_compiler
-        toolchain["cuda_installer_md5"] = args.cuda_installer_md5 or os.environ.get("RDT_CUDA_INSTALLER_MD5", "")
         toolchain["vulkan_sdk_version"] = args.vulkan_sdk_version or os.environ.get("RDT_VULKAN_SDK_VERSION", "")
         toolchain["vulkan_sdk_sha256"] = args.vulkan_sdk_sha256 or os.environ.get("RDT_VULKAN_SDK_SHA256", "")
-        if not toolchain["cuda_installer_md5"]:
-            raise SystemExit("verified pinned CUDA installer MD5 is required for Windows backend bundle identity")
+        if args.architecture == "ARM64":
+            redist_sha256 = (
+                args.cuda_runtime_redist_manifest_sha256
+                or os.environ.get("RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256", "")
+            ).lower()
+            expected_redist_sha256 = (
+                "7c397f0ad38368ee3b97f1d9627bd7fc9da2c36d9c0a715b42d53316028bd5d9"
+            )
+            if redist_sha256 != expected_redist_sha256:
+                raise SystemExit(
+                    "verified pinned NVIDIA ARM64 CUDA runtime redist manifest SHA-256 is required"
+                )
+            toolchain["cuda_runtime_redist_manifest_sha256"] = redist_sha256
+        else:
+            toolchain["cuda_installer_md5"] = (
+                args.cuda_installer_md5 or os.environ.get("RDT_CUDA_INSTALLER_MD5", "")
+            )
+            if not toolchain["cuda_installer_md5"]:
+                raise SystemExit(
+                    "verified pinned CUDA installer MD5 is required for Windows x64 backend bundle identity"
+                )
         if not toolchain["vulkan_sdk_version"] or not toolchain["vulkan_sdk_sha256"]:
             raise SystemExit("verified pinned Vulkan SDK version and SHA-256 are required for Windows backend bundle identity")
         if len(toolchain["vulkan_sdk_sha256"]) != 64 or any(c not in "0123456789abcdef" for c in toolchain["vulkan_sdk_sha256"].lower()):

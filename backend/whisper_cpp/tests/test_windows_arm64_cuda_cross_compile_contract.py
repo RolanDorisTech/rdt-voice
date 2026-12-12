@@ -13,6 +13,7 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         cls.bundle = (ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1").read_text(encoding="utf-8")
         cls.artifact_helper = (ROOT / "rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py").read_text(encoding="utf-8")
         cls.stager = (ROOT / "backend/whisper_cpp/stage_cuda_runtime.py").read_text(encoding="utf-8")
+        cls.redist_stager = (ROOT / "rdt_connect/scripts/stage_windows_arm64_cuda_redist.py").read_text(encoding="utf-8")
         cls.worker_cmake = (ROOT / "backend/whisper_cpp/worker/CMakeLists.txt").read_text(encoding="utf-8")
 
     def test_cross_worker_is_built_as_a_separate_x64_host_job(self):
@@ -32,7 +33,7 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("if: steps.stage-cuda-worker.outcome != 'success'", self.workflow)
         self.assertIn("retention-days: 7", self.workflow)
 
-    def test_arm64_cuda_cross_build_has_four_hour_job_budget(self):
+    def test_arm64_cuda_cross_build_has_six_hour_job_budget(self):
         lines = self.workflow.splitlines()
         job_header = "  build-cuda-arm64-worker:"
         self.assertIn(job_header, lines, "ARM64 CUDA worker job is missing.")
@@ -53,8 +54,8 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
                 for line in job_body
                 if line.strip().startswith("timeout-minutes:")
             ],
-            ["timeout-minutes: 240"],
-            "ARM64 CUDA worker must retain exactly one four-hour build budget.",
+            ["timeout-minutes: 360"],
+            "ARM64 CUDA worker must retain exactly one six-hour build budget.",
         )
 
     def test_nvidia_cross_toolchain_is_pinned_and_arm64_outputs_are_verified(self):
@@ -75,16 +76,21 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
 
     def test_native_arm64_job_keeps_runtime_staging_and_uses_prebuilt_worker(self):
         runtime_start = self.workflow.index(
-            "- name: Install and verify native ARM64 CUDA runtime"
+            "- name: Stage pinned native ARM64 CUDA runtime"
         )
         runtime_end = self.workflow.index(
             "- name: Prepare native Windows backend resources; preserve generated Dev13/R99 web tree", runtime_start
         )
         runtime_step = self.workflow[runtime_start:runtime_end]
-        self.assertIn("cudart_13.5", runtime_step)
-        self.assertIn("cublas_13.5", runtime_step)
-        self.assertIn("0xAA64", runtime_step)
-        self.assertNotIn("nvcc_13.5", runtime_step)
+        self.assertIn("stage_windows_arm64_cuda_redist.py", runtime_step)
+        self.assertIn("RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256", runtime_step)
+        self.assertNotIn("cuda_13.5.0_windows_arm64.exe", runtime_step)
+        self.assertIn("cudart64_*.dll", self.redist_stager)
+        self.assertIn("cublas64_*.dll", self.redist_stager)
+        self.assertIn("cublasLt64_*.dll", self.redist_stager)
+        self.assertIn("0xAA64", self.redist_stager)
+        self.assertIn("nvcc.exe", self.redist_stager)
+        self.assertIn("nvcuda.dll", self.redist_stager)
         self.assertIn("-PrebuiltCudaWorker", self.workflow)
         self.assertIn("-PrebuiltCudaWorkerManifest", self.workflow)
         self.assertIn("-RequireGpuWorker", self.workflow)

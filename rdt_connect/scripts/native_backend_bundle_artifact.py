@@ -131,6 +131,7 @@ TARGET_EXTRA_SOURCE_PATHS = {
         ".github/scripts/prepare-windows-arm64-cuda-worker-inputs.ps1",
         "backend/windows/requirements-windows-arm64.txt",
         "rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py",
+        "rdt_connect/scripts/stage_windows_arm64_cuda_redist.py",
     ],
 }
 

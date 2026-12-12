@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -29,6 +31,12 @@ INSTALLER_MD5 = {
     "cuda_13.5.0_windows_x86_64.exe": "a" * 32,
     "cuda_cross_arm64_13.5.0_windows.exe": "b" * 32,
 }
+
+
+WORKFLOW_REF = (
+    "RolanDorisTech/rdt-voice/.github/workflows/windows-arm64-installer.yml"
+    "@refs/heads/validation/windows-linux-release"
+)
 
 
 def make_environment(**overrides):
@@ -89,7 +97,8 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
             ref="refs/heads/validation/windows-linux-release",
             commit_sha="1" * 40,
             nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
-        )
+                    workflow_ref=WORKFLOW_REF,
+)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -181,7 +190,8 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
                 repository="RolanDorisTech/rdt-voice", run_id="100", attempt="1",
                 ref="refs/heads/validation/windows-linux-release", commit_sha="1" * 40,
                 nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
-            )
+                            workflow_ref=WORKFLOW_REF,
+)
 
     def test_binary_tampering_is_rejected(self):
         self.worker.write_bytes(self.worker.read_bytes() + b"tampered")
@@ -223,6 +233,121 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
                 expected_ref="refs/heads/validation/windows-linux-release",
             )
 
+    def test_exact_legacy_v2_worker_migrates_only_as_a_verified_copy(self):
+        old_inputs = copy.deepcopy(self.inputs["inputs"])
+        old_sources = list(old_inputs["source_files"])
+        old_sources.extend(copy.deepcopy(list(artifact.LEGACY_REMOVED_SOURCE_RECORDS.values())))
+        old_inputs["source_files"] = sorted(old_sources, key=lambda item: item["path"])
+        old_fingerprint = artifact._sha256_bytes(artifact._canonical_json(old_inputs))
+
+        legacy = copy.deepcopy(self.manifest)
+        legacy["schema_version"] = 2
+        legacy["inputs"] = old_inputs
+        legacy["input_fingerprint_sha256"] = old_fingerprint
+        legacy["origin"]["workflow_path"] = artifact.LEGACY_V2_IDENTITY["legacy_workflow_path"]
+        legacy["artifact_produced_in"].pop("workflow_path")
+        raw = (json.dumps(legacy, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        source_manifest = Path(self.temp.name) / "legacy-v2.manifest.json"
+        source_manifest.write_bytes(raw)
+
+        identity = dict(artifact.LEGACY_V2_IDENTITY)
+        identity.update({
+            "artifact_id": "9001",
+            "artifact_digest": "sha256:" + "b" * 64,
+            "run_id": "100",
+            "attempt": "1",
+            "commit_sha": "1" * 40,
+            "ref": "refs/heads/validation/windows-linux-release",
+            "repository": "RolanDorisTech/rdt-voice",
+            "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+            "input_fingerprint_sha256": old_fingerprint,
+            "worker_sha256": artifact._artifact_record(self.worker)["sha256"],
+            "worker_size_bytes": artifact._artifact_record(self.worker)["size_bytes"],
+        })
+
+        with patch.object(artifact, "LEGACY_V2_IDENTITY", identity):
+            migrated, raw_sha, was_migrated = artifact._load_candidate_manifest(
+                self.inputs,
+                source_manifest,
+                self.worker,
+                artifact_id="9001",
+                artifact_digest="sha256:" + "b" * 64,
+                workflow_path=artifact.WORKFLOW_PATHS[0],
+                expected_run_id="100",
+                expected_attempt="1",
+                expected_ref=identity["ref"],
+                expected_repository=identity["repository"],
+                expected_commit_sha=identity["commit_sha"],
+            )
+            self.assertTrue(was_migrated)
+            self.assertEqual(raw_sha, hashlib.sha256(raw).hexdigest())
+            self.assertEqual(migrated["schema_version"], 3)
+            self.assertEqual(migrated["origin"]["workflow_path"], artifact.WORKFLOW_PATHS[0])
+            self.assertEqual(
+                migrated["artifact_produced_in"]["workflow_path"],
+                artifact.WORKFLOW_PATHS[0],
+            )
+            artifact.verify_artifact(
+                self.inputs,
+                migrated,
+                self.worker,
+                expected_run_id="100",
+                expected_attempt="1",
+                expected_ref=identity["ref"],
+                expected_repository=identity["repository"],
+                expected_commit_sha=identity["commit_sha"],
+                expected_artifact_id="9001",
+                expected_workflow_path=artifact.WORKFLOW_PATHS[0],
+            )
+            with self.assertRaisesRegex(artifact.ArtifactError, "exact pinned artifact ID"):
+                artifact._migrate_legacy_manifest(
+                    self.inputs, legacy, self.worker, raw,
+                    artifact_id="9002",
+                    artifact_digest="sha256:" + "b" * 64,
+                    source_workflow_path=artifact.WORKFLOW_PATHS[0],
+                )
+            with self.assertRaisesRegex(artifact.ArtifactError, "exact GitHub archive digest"):
+                artifact._migrate_legacy_manifest(
+                    self.inputs, legacy, self.worker, raw,
+                    artifact_id="9001",
+                    artifact_digest="sha256:" + "c" * 64,
+                    source_workflow_path=artifact.WORKFLOW_PATHS[0],
+                )
+            with self.assertRaisesRegex(artifact.ArtifactError, "exact standalone ARM64 workflow"):
+                artifact._migrate_legacy_manifest(
+                    self.inputs, legacy, self.worker, raw,
+                    artifact_id="9001",
+                    artifact_digest="sha256:" + "b" * 64,
+                    source_workflow_path=artifact.WORKFLOW_PATHS[1],
+                )
+        self.assertEqual(source_manifest.read_bytes(), raw)
+
+
+    def test_create_manifest_rejects_missing_or_unapproved_workflow_ref(self):
+        with self.assertRaisesRegex(artifact.ArtifactError, "GITHUB_WORKFLOW_REF"):
+            artifact.create_manifest(
+                self.inputs, self.worker,
+                repository="RolanDorisTech/rdt-voice",
+                run_id="100", attempt="1",
+                ref="refs/heads/validation/windows-linux-release",
+                commit_sha="1" * 40,
+                nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
+                workflow_ref="",
+            )
+        with self.assertRaisesRegex(artifact.ArtifactError, "allowlist"):
+            artifact.create_manifest(
+                self.inputs, self.worker,
+                repository="RolanDorisTech/rdt-voice",
+                run_id="100", attempt="1",
+                ref="refs/heads/validation/windows-linux-release",
+                commit_sha="1" * 40,
+                nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
+                workflow_ref=(
+                    "RolanDorisTech/rdt-voice/.github/workflows/unapproved.yml"
+                    "@refs/heads/validation/windows-linux-release"
+                ),
+            )
+
     def test_cli_create_passes_nvcc_version_into_manifest(self):
         from argparse import Namespace
 
@@ -234,7 +359,8 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
             ref="refs/heads/validation/windows-linux-release",
             commit_sha="1" * 40,
             nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
-        )
+                    workflow_ref=WORKFLOW_REF,
+)
 
         self.assertEqual(artifact.cmd_create(args), 0)
         created = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -256,10 +382,16 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
             current_attempt="1", current_commit_sha="2" * 40,
             ref="refs/heads/validation/windows-linux-release",
             repository="RolanDorisTech/rdt-voice",
-        )
+                    source_artifact_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            source_workflow_path=artifact.WORKFLOW_PATHS[0],
+            current_workflow_ref=WORKFLOW_REF,
+)
         self.assertEqual(artifact.cmd_record_reuse(args), 0)
         manifest = json.loads((output / "rdt_whisper_worker_cuda.manifest.json").read_text())
         self.assertEqual(manifest["artifact_produced_in"]["run_id"], "200")
+        self.assertEqual(manifest["artifact_produced_in"]["workflow_path"], artifact.WORKFLOW_PATHS[0])
+        self.assertEqual(manifest["reuse_history"][0]["source_workflow_path"], artifact.WORKFLOW_PATHS[0])
+        self.assertEqual(manifest["reuse_history"][0]["consumed_by_workflow_path"], artifact.WORKFLOW_PATHS[0])
         self.assertEqual(manifest["artifact_name"], "rdt-windows-arm64-cuda-worker-200-1")
         self.assertEqual(manifest["reuse_history"][0]["source_run_id"], "100")
         self.assertEqual(manifest["reuse_history"][0]["source_artifact_id"], "9001")
@@ -293,13 +425,15 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
                 self.inputs, self.worker, repository="RolanDorisTech/rdt-voice",
                 run_id="100", attempt="0", ref="refs/heads/release-branch",
                 commit_sha="1" * 40, nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
-            )
+                            workflow_ref=WORKFLOW_REF,
+)
         with self.assertRaisesRegex(artifact.ArtifactError, "commit SHA is invalid"):
             artifact.create_manifest(
                 self.inputs, self.worker, repository="RolanDorisTech/rdt-voice",
                 run_id="100", attempt="1", ref="refs/heads/release-branch",
                 commit_sha="z" * 40, nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
-            )
+                            workflow_ref=WORKFLOW_REF,
+)
 
     def test_invalid_repository_identity_cannot_create_a_worker_manifest(self):
         with self.assertRaisesRegex(artifact.ArtifactError, "owner/repository"):
@@ -307,7 +441,8 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
                 self.inputs, self.worker, repository="RolanDorisTech",
                 run_id="100", attempt="1", ref="refs/heads/release-branch",
                 commit_sha="1" * 40, nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
-            )
+                            workflow_ref=WORKFLOW_REF,
+)
 
 class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
     def test_selects_latest_nonexpired_artifact_from_same_branch_workflow(self):
@@ -324,11 +459,11 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         jobs = {
             "300": {"jobs": [{
                 "name": artifact.WORKER_JOB_NAME, "status": "completed", "conclusion": "success", "run_attempt": 2,
-                "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success"}],
+                "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success", "status": "completed"}],
             }]},
             "299": {"jobs": [{
                 "name": artifact.WORKER_JOB_NAME, "status": "completed", "conclusion": "success", "run_attempt": 1,
-                "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success"}],
+                "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success", "status": "completed"}],
             }]},
         }
 
@@ -348,12 +483,15 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
                 current_run_id="301",
-            )
+                            workflow_path=artifact.WORKFLOW_PATH,
+)
         self.assertEqual(result, {
             "found": "true", "run_id": "299", "run_attempt": "1",
             "commit_sha": "2" * 40,
             "artifact_id": "9299", "artifact_name": "rdt-windows-arm64-cuda-worker-299-1",
-        })
+                    "workflow_path": artifact.WORKFLOW_PATH,
+            "artifact_digest": "",
+})
 
     def test_reuses_successful_worker_job_even_when_overall_workflow_failed_later(self):
         run = {
@@ -367,7 +505,7 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         }
         jobs = {"jobs": [{
             "name": artifact.WORKER_JOB_NAME, "status": "completed", "conclusion": "success", "run_attempt": 3,
-            "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success"}],
+            "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success", "status": "completed"}],
         }]}
         artifacts = {"artifacts": [{
             "id": 9410, "name": "rdt-windows-arm64-cuda-worker-410-3",
@@ -389,12 +527,138 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
                 current_run_id="411",
-            )
+                            workflow_path=artifact.WORKFLOW_PATH,
+)
         self.assertEqual(result, {
             "found": "true", "run_id": "410", "run_attempt": "3",
             "commit_sha": "4" * 40, "artifact_id": "9410",
             "artifact_name": "rdt-windows-arm64-cuda-worker-410-3",
-        })
+                    "workflow_path": artifact.WORKFLOW_PATH,
+            "artifact_digest": "",
+})
+
+    def test_selector_searches_both_producer_workflows_and_returns_exact_path(self):
+        run = {
+            "id": 510,
+            "path": artifact.WORKFLOW_PATHS[0],
+            "status": "completed",
+            "conclusion": "failure",
+            "head_branch": "release-branch",
+            "head_sha": "6" * 40,
+            "head_repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "created_at": "2026-12-11T12:00:00Z",
+            "run_attempt": 2,
+        }
+        jobs = {"jobs": [{
+            "name": artifact.WORKER_JOB_NAME,
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 2,
+            "steps": [{
+                "name": artifact.WORKER_UPLOAD_STEP_NAME,
+                "status": "completed",
+                "conclusion": "success",
+            }],
+        }]}
+        digest = "sha256:" + "d" * 64
+        artifacts = {"artifacts": [{
+            "id": 9510,
+            "name": "rdt-windows-arm64-cuda-worker-510-2",
+            "expired": False,
+            "size_in_bytes": 1000,
+            "digest": digest,
+            "workflow_run": {
+                "id": 510,
+                "head_branch": "release-branch",
+                "head_sha": "6" * 40,
+                "run_attempt": 2,
+                "path": artifact.WORKFLOW_PATHS[0],
+            },
+        }]}
+        queried = []
+
+        def fake_api(_api_url, _token, path):
+            if "/workflows/" in path:
+                queried.append(path)
+                if artifact.WORKFLOW_PATHS[0] in path:
+                    return {"workflow_runs": [run]}
+                if artifact.WORKFLOW_PATHS[1] in path:
+                    return {"workflow_runs": []}
+            if "/attempts/" in path:
+                return jobs
+            if "/runs/510/artifacts" in path:
+                return artifacts
+            raise AssertionError(path)
+
+        with patch.object(artifact, "_api_json", side_effect=fake_api):
+            result = artifact.find_candidate(
+                api_url="https://api.github.com",
+                token="token",
+                repository="RolanDorisTech/rdt-voice",
+                branch="release-branch",
+                current_run_id="511",
+                workflow_paths=artifact.WORKFLOW_PATHS,
+            )
+        self.assertEqual(len(queried), 2)
+        self.assertEqual(result["artifact_id"], "9510")
+        self.assertEqual(result["artifact_digest"], digest)
+        self.assertEqual(result["workflow_path"], artifact.WORKFLOW_PATHS[0])
+
+
+    def test_selector_rejects_upload_step_that_is_not_completed(self):
+        run = {"workflow_runs": [{
+            "id": 520,
+            "path": artifact.WORKFLOW_PATHS[0],
+            "status": "completed",
+            "head_branch": "release-branch",
+            "head_sha": "7" * 40,
+            "head_repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "created_at": "2026-12-11T12:00:00Z",
+            "run_attempt": 1,
+        }]}
+        jobs = {"jobs": [{
+            "name": artifact.WORKER_JOB_NAME,
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+            "steps": [{
+                "name": artifact.WORKER_UPLOAD_STEP_NAME,
+                "status": "in_progress",
+                "conclusion": "success",
+            }],
+        }]}
+
+        def fake_api(_api_url, _token, path):
+            if "/workflows/" in path:
+                return run
+            if "/attempts/" in path:
+                return jobs
+            raise AssertionError(path)
+
+        with patch.object(artifact, "_api_json", side_effect=fake_api):
+            result = artifact.find_candidate(
+                api_url="https://api.github.com",
+                token="token",
+                repository="RolanDorisTech/rdt-voice",
+                branch="release-branch",
+                current_run_id="521",
+                workflow_paths=(artifact.WORKFLOW_PATHS[0],),
+            )
+        self.assertIsNone(result)
+
+
+    def test_selector_rejects_unapproved_workflow_path(self):
+        with self.assertRaisesRegex(artifact.ArtifactError, "allowlist"):
+            artifact.find_candidate(
+                api_url="https://api.github.com",
+                token="token",
+                repository="RolanDorisTech/rdt-voice",
+                branch="release-branch",
+                current_run_id="522",
+                workflow_path=".github/workflows/unapproved.yml",
+            )
 
     def test_matches_worker_job_name_prefixed_by_reusable_workflow_caller(self):
         self.assertTrue(
@@ -416,9 +680,9 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         }]}
         bad_jobs = [
             {"jobs": [{"name": artifact.WORKER_JOB_NAME, "status": "completed", "conclusion": "failure", "run_attempt": 1,
-                       "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success"}]}]},
+                       "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success", "status": "completed"}]}]},
             {"jobs": [{"name": artifact.WORKER_JOB_NAME, "status": "completed", "conclusion": "success", "run_attempt": 1,
-                       "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "failure"}]}]},
+                       "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "failure", "status": "completed"}]}]},
         ]
         for jobs in bad_jobs:
             with self.subTest(jobs=jobs):
@@ -427,7 +691,8 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                         api_url="https://api.github.com", token="token",
                         repository="RolanDorisTech/rdt-voice", branch="release-branch",
                         current_run_id="421",
-                    )
+                                            workflow_path=artifact.WORKFLOW_PATH,
+)
                 self.assertIsNone(result)
 
     def test_does_not_select_an_artifact_from_another_branch(self):
@@ -439,7 +704,8 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
                 current_run_id="301",
-            )
+                            workflow_path=artifact.WORKFLOW_PATH,
+)
         self.assertIsNone(result)
 
 
@@ -456,7 +722,8 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
                 current_run_id="301",
-            )
+                            workflow_path=artifact.WORKFLOW_PATH,
+)
         self.assertIsNone(result)
 
     def test_candidate_with_missing_repository_identity_is_rejected(self):
@@ -471,7 +738,8 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
                 current_run_id="301",
-            )
+                            workflow_path=artifact.WORKFLOW_PATH,
+)
         self.assertIsNone(result)
 
     def test_candidate_from_unsuccessful_workflow_run_is_rejected_when_worker_job_is_not_successful(self):
@@ -484,14 +752,15 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         }]}
         jobs = {"jobs": [{
             "name": artifact.WORKER_JOB_NAME, "status": "completed", "conclusion": "failure", "run_attempt": 1,
-            "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success"}],
+            "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success", "status": "completed"}],
         }]}
         with patch.object(artifact, "_api_json", side_effect=[runs, jobs]):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
                 current_run_id="301",
-            )
+                            workflow_path=artifact.WORKFLOW_PATH,
+)
         self.assertIsNone(result)
 
     def test_does_not_select_current_run(self):
@@ -503,7 +772,8 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
                 current_run_id="301",
-            )
+                            workflow_path=artifact.WORKFLOW_PATH,
+)
         self.assertIsNone(result)
 
 

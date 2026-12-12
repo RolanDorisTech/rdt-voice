@@ -209,5 +209,52 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         )
 
 
+
+    def test_hash_pinned_offline_runtime_javascript_uses_lf_checkout(self):
+        runtime_manifest_path = (
+            ROOT / "rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/runtime-manifest.json"
+        )
+        runtime_manifest = json.loads(
+            runtime_manifest_path.read_text(encoding="utf-8")
+        )
+        vendor = ROOT / "rdt_connect/vendor/rdt-offline-runtime"
+        targets = [
+            (
+                vendor / "rdt-easywhisper-compat-sequential-r71.min.js",
+                runtime_manifest["compatibility_module_sha256"],
+            )
+        ]
+        for entry in runtime_manifest["runtime_files"]:
+            relative = Path(entry["path"])
+            if relative.suffix.lower() in (".js", ".mjs"):
+                targets.append((
+                    vendor / "runtime-assets-v1" / relative,
+                    entry["sha256"],
+                ))
+
+        self.assertEqual(len(targets), 6)
+        for path, expected_sha256 in targets:
+            relative = path.relative_to(ROOT).as_posix()
+            result = subprocess.run(
+                ["git", "check-attr", "text", "eol", "--", relative],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            attributes = {}
+            for line in result.stdout.splitlines():
+                fields = line.split(": ", 2)
+                if len(fields) == 3:
+                    attributes[fields[1]] = fields[2]
+            self.assertEqual(attributes.get("text"), "set", relative)
+            self.assertEqual(attributes.get("eol"), "lf", relative)
+            self.assertEqual(
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+                expected_sha256,
+                relative,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

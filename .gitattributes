@@ -5,3 +5,11 @@
 /site/locales/*.json text eol=lf
 /site/models.manifest.json text eol=lf
 /site/*.js text eol=lf
+
+# Hash-pinned offline runtime JavaScript must retain canonical LF bytes on Windows.
+/rdt_connect/vendor/rdt-offline-runtime/rdt-easywhisper-compat-sequential-r71.min.js text eol=lf
+/rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/modern/transformers.min.js text eol=lf
+/rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/modern/ort.bundle.min.mjs text eol=lf
+/rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/modern/ort-wasm-simd-threaded.jsep.mjs text eol=lf
+/rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/modern/ort-wasm-simd-threaded.mjs text eol=lf
+/rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/legacy/ort.wasm.min.js text eol=lf

@@ -77,7 +77,7 @@ jobs:
     needs: signing-preflight
     name: Build and qualify Linux ${{ matrix.arch }} (no publish)
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 100
+    timeout-minutes: 360
     permissions:
       actions: read
       contents: read

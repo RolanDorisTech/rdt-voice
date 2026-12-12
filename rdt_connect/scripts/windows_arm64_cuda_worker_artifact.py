@@ -8,10 +8,12 @@ and compiler/toolchain versions. Application-only source changes do not invalida
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import struct
 import sys
@@ -26,12 +28,280 @@ except ImportError:  # direct script execution from GitHub Actions
     from cuda_architecture_policy import parse_cuda_architectures
 
 SCHEMA = "rdt-windows-arm64-cuda-worker"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 ARTIFACT_NAME = "rdt-windows-arm64-cuda-worker"
-WORKFLOW_PATH = ".github/workflows/windows-linux-native-qualification.yml"
+WORKFLOW_PATHS = (
+    ".github/workflows/windows-arm64-installer.yml",
+    ".github/workflows/windows-linux-native-qualification.yml",
+)
+# Compatibility alias for tests and explicit reusable-workflow lookups.
+# Production selection searches both approved workflow paths.
+WORKFLOW_PATH = WORKFLOW_PATHS[1]
 WORKER_JOB_NAME = "Cross-build or safely reuse Windows ARM64 CUDA worker"
 WORKER_UPLOAD_STEP_NAME = "Upload verified ARM64 CUDA worker"
 
+
+LEGACY_REMOVED_SOURCE_RECORDS = {
+    ".github/workflows/windows-arm64-installer.yml": {
+        "path": ".github/workflows/windows-arm64-installer.yml",
+        "size_bytes": 46461,
+        "sha256": "ed36e256bfcff87ee78d9a6dbbd725f66a61347a2cc1a4bfed585bd653eb52a3",
+    },
+    ".github/workflows/windows-linux-native-qualification.yml": {
+        "path": ".github/workflows/windows-linux-native-qualification.yml",
+        "size_bytes": 4339,
+        "sha256": "53e35d792aec75f0a2f202e1d94ec72e3dd5a59363b281754d326e0434a1a816",
+    },
+    "rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py": {
+        "path": "rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py",
+        "size_bytes": 38973,
+        "sha256": "41c4d263f8b5216359748af0204b8e18ec399901189cd73e048e74a785aa2b73",
+    },
+}
+
+LEGACY_V2_IDENTITY = {
+    "artifact_id": "16513322435",
+    "artifact_digest": "sha256:6d377f54316271ab4148f809d7ee013328022e86fffbf0172f007ecdbbf61186",
+    "run_id": "48742255371",
+    "attempt": "1",
+    "commit_sha": "01b59e422dc87d41eae7216a2ee9e75ea49963cb",
+    "ref": "refs/heads/codex/r99-lf-linux-component-cache-20261211",
+    "repository": "RolanDorisTech/rdt-voice",
+    "source_workflow_path": ".github/workflows/windows-arm64-installer.yml",
+    "legacy_workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
+    "manifest_sha256": "ffa3b4b4db2ea79fc66592db0cc19817a4bdebe838008a955a4922354ee5742e",
+    "input_fingerprint_sha256": "3944eae9b233842c2dab53821c408afd59972b4dd7887e68b2fa69411421eb4d",
+    "worker_sha256": "ac60ffff1df3995b3d52be30cb162509a73cbec4d10ff6d95f88421f73e1ba10",
+    "worker_size_bytes": 219906048,
+}
+
+
+def _validate_workflow_path(value: Any, label: str = "workflow") -> str:
+    if not isinstance(value, str) or value not in WORKFLOW_PATHS:
+        raise ArtifactError(
+            f"{label} path is not in the approved ARM64 worker workflow allowlist"
+        )
+    return value
+
+
+def _workflow_path_from_ref(
+    workflow_ref: str, repository: str, *, expected_ref: str | None = None
+) -> str:
+    if not isinstance(workflow_ref, str) or not workflow_ref.strip():
+        raise ArtifactError("actual GITHUB_WORKFLOW_REF is required for worker provenance")
+    workflow_part, separator, ref_part = workflow_ref.partition("@")
+    if not separator or not ref_part.startswith("refs/"):
+        raise ArtifactError("GITHUB_WORKFLOW_REF is malformed")
+    prefix = repository + "/"
+    if not workflow_part.startswith(prefix):
+        raise ArtifactError("GITHUB_WORKFLOW_REF repository does not match this run")
+    if expected_ref is not None and ref_part != expected_ref:
+        raise ArtifactError("GITHUB_WORKFLOW_REF branch does not match this run")
+    return _validate_workflow_path(workflow_part[len(prefix):], "actual producer")
+
+
+def _validate_legacy_migration(manifest: dict[str, Any]) -> None:
+    migration = manifest.get("legacy_migration")
+    if migration is None:
+        return
+    if not isinstance(migration, dict):
+        raise ArtifactError("legacy provenance migration record is malformed")
+    identity = LEGACY_V2_IDENTITY
+    expected = {
+        "schema": "rdt-windows-arm64-cuda-worker-legacy-migration-v1",
+        "source_manifest_sha256": identity["manifest_sha256"],
+        "source_artifact_id": identity["artifact_id"],
+        "source_artifact_digest": identity["artifact_digest"],
+        "source_run_id": identity["run_id"],
+        "source_attempt": identity["attempt"],
+        "source_commit_sha": identity["commit_sha"],
+        "legacy_workflow_path": identity["legacy_workflow_path"],
+        "corrected_workflow_path": identity["source_workflow_path"],
+    }
+    for key, value in expected.items():
+        if migration.get(key) != value:
+            raise ArtifactError(f"legacy provenance migration has an invalid {key}")
+    if not isinstance(migration.get("explanation"), str) or not migration["explanation"].strip():
+        raise ArtifactError("legacy provenance migration explanation is missing")
+
+
+def _migrate_legacy_manifest(
+    expected_inputs: dict[str, Any],
+    legacy: Any,
+    worker: pathlib.Path,
+    manifest_bytes: bytes,
+    *,
+    artifact_id: str,
+    artifact_digest: str,
+    source_workflow_path: str,
+) -> dict[str, Any]:
+    identity = LEGACY_V2_IDENTITY
+    if _sha256_bytes(manifest_bytes) != identity["manifest_sha256"]:
+        raise ArtifactError("legacy-v2 manifest SHA-256 does not match the one approved artifact")
+    if artifact_id != identity["artifact_id"]:
+        raise ArtifactError("legacy-v2 migration is restricted to the exact pinned artifact ID")
+    if artifact_digest != identity["artifact_digest"]:
+        raise ArtifactError("legacy-v2 migration is restricted to the exact GitHub archive digest")
+    if _validate_workflow_path(source_workflow_path, "selected source") != identity["source_workflow_path"]:
+        raise ArtifactError("legacy-v2 migration requires GitHub's exact standalone ARM64 workflow path")
+    if (
+        not isinstance(legacy, dict)
+        or legacy.get("schema") != SCHEMA
+        or legacy.get("schema_version") != 2
+    ):
+        raise ArtifactError("legacy migration accepts only the known schema-v2 worker manifest")
+
+    old_inputs = legacy.get("inputs")
+    old_fingerprint = legacy.get("input_fingerprint_sha256")
+    if not isinstance(old_inputs, dict) or old_fingerprint != identity["input_fingerprint_sha256"]:
+        raise ArtifactError("legacy-v2 worker input identity does not match the pinned artifact")
+    if _sha256_bytes(_canonical_json(old_inputs)) != old_fingerprint:
+        raise ArtifactError("legacy-v2 worker input fingerprint is invalid")
+
+    current_doc = _validate_inputs_manifest(expected_inputs)
+    current_inputs = current_doc["inputs"]
+    old_core = dict(old_inputs)
+    current_core = dict(current_inputs)
+    old_sources = old_core.pop("source_files", None)
+    current_sources = current_core.pop("source_files", None)
+    if old_core != current_core:
+        raise ArtifactError("legacy-v2 CUDA, runner or toolchain inputs differ from current inputs")
+    if not isinstance(old_sources, list) or not isinstance(current_sources, list):
+        raise ArtifactError("legacy-v2 source inventory is malformed")
+
+    def index_sources(entries: list[Any], label: str) -> dict[str, dict[str, Any]]:
+        indexed: dict[str, dict[str, Any]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                raise ArtifactError(f"{label} source inventory contains an invalid entry")
+            path = entry["path"]
+            if path in indexed:
+                raise ArtifactError(f"{label} source inventory duplicates {path}")
+            indexed[path] = entry
+        return indexed
+
+    old_by_path = index_sources(old_sources, "legacy")
+    current_by_path = index_sources(current_sources, "current")
+    removed_paths = set(LEGACY_REMOVED_SOURCE_RECORDS)
+    if set(old_by_path) != set(current_by_path) | removed_paths:
+        raise ArtifactError("legacy source inventory is not the exact pinned 11-file inventory")
+    for path, entry in current_by_path.items():
+        if old_by_path[path] != entry:
+            raise ArtifactError(f"legacy retained worker build input changed: {path}")
+    for path, entry in LEGACY_REMOVED_SOURCE_RECORDS.items():
+        if old_by_path.get(path) != entry:
+            raise ArtifactError(f"legacy removed source record differs from the pinned manifest: {path}")
+
+    origin = legacy.get("origin")
+    produced = legacy.get("artifact_produced_in")
+    if not isinstance(origin, dict) or not isinstance(produced, dict):
+        raise ArtifactError("legacy-v2 origin or artifact-producing run record is missing")
+    if origin.get("workflow_path") != identity["legacy_workflow_path"]:
+        raise ArtifactError("legacy-v2 manifest does not contain the exact known workflow-path defect")
+    if produced.get("workflow_path") is not None:
+        raise ArtifactError("legacy-v2 produced-in record unexpectedly contains a workflow path")
+    if origin.get("repository") != identity["repository"]:
+        raise ArtifactError("legacy-v2 repository does not match the pinned producer")
+    for label, record in (("origin", origin), ("artifact producer", produced)):
+        checked = _validate_run_identity(record, "legacy-v2 " + label, expected_ref=identity["ref"])
+        if (
+            checked["run_id"] != identity["run_id"]
+            or checked["run_attempt"] != identity["attempt"]
+            or checked["commit_sha"] != identity["commit_sha"]
+        ):
+            raise ArtifactError(f"legacy-v2 {label} does not match the exact source run")
+
+    if legacy.get("artifact_name") != _attempt_artifact_name(identity["run_id"], identity["attempt"]):
+        raise ArtifactError("legacy-v2 artifact name does not match the pinned run")
+    expected_artifact = {
+        "filename": "rdt_whisper_worker_cuda.exe",
+        "size_bytes": identity["worker_size_bytes"],
+        "sha256": identity["worker_sha256"],
+        "pe_machine": "0xAA64",
+    }
+    if legacy.get("artifact") != expected_artifact or _artifact_record(worker) != expected_artifact:
+        raise ArtifactError("legacy-v2 worker hash, size, filename or ARM64 PE identity is invalid")
+    if not isinstance(legacy.get("nvcc_version"), str) or "release 13.5" not in legacy["nvcc_version"]:
+        raise ArtifactError("legacy-v2 worker does not prove CUDA 13.5 compiler provenance")
+    if legacy.get("reuse_history") != []:
+        raise ArtifactError("legacy-v2 migration is restricted to the original unreused worker")
+
+    migrated = copy.deepcopy(legacy)
+    migrated["schema_version"] = SCHEMA_VERSION
+    migrated["inputs"] = current_inputs
+    migrated["input_fingerprint_sha256"] = current_doc["input_fingerprint_sha256"]
+    migrated["origin"]["workflow_path"] = identity["source_workflow_path"]
+    migrated["artifact_produced_in"]["workflow_path"] = identity["source_workflow_path"]
+    migrated["legacy_migration"] = {
+        "schema": "rdt-windows-arm64-cuda-worker-legacy-migration-v1",
+        "source_manifest_sha256": identity["manifest_sha256"],
+        "source_artifact_id": identity["artifact_id"],
+        "source_artifact_digest": identity["artifact_digest"],
+        "source_run_id": identity["run_id"],
+        "source_attempt": identity["attempt"],
+        "source_commit_sha": identity["commit_sha"],
+        "legacy_workflow_path": identity["legacy_workflow_path"],
+        "corrected_workflow_path": identity["source_workflow_path"],
+        "explanation": (
+            "The original schema-v2 helper hard-coded the orchestrator workflow. "
+            "GitHub run metadata proves that this exact worker was built by the "
+            "standalone ARM64 workflow. Only this copied manifest is corrected; "
+            "the downloaded source manifest and remote artifact remain unchanged."
+        ),
+    }
+    _validate_legacy_migration(migrated)
+    print("LEGACY_MIGRATION_VALIDATED_COPY_ONLY: exact artifact, archive, manifest, input and worker pins matched")
+    return migrated
+
+
+def _load_candidate_manifest(
+    expected_inputs: dict[str, Any],
+    manifest_path: pathlib.Path,
+    worker: pathlib.Path,
+    *,
+    artifact_id: str,
+    artifact_digest: str,
+    workflow_path: str,
+    expected_run_id: str,
+    expected_attempt: str,
+    expected_ref: str,
+    expected_repository: str,
+    expected_commit_sha: str,
+) -> tuple[dict[str, Any], str, bool]:
+    raw = manifest_path.read_bytes()
+    try:
+        manifest = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ArtifactError(f"candidate worker manifest is not valid JSON: {exc}") from exc
+    if artifact_digest and not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact_digest):
+        raise ArtifactError("selected GitHub artifact archive digest is malformed")
+    migrated = isinstance(manifest, dict) and manifest.get("schema_version") == 2
+    if migrated:
+        manifest = _migrate_legacy_manifest(
+            expected_inputs,
+            manifest,
+            worker,
+            raw,
+            artifact_id=artifact_id,
+            artifact_digest=artifact_digest,
+            source_workflow_path=workflow_path,
+        )
+    elif not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION:
+        raise ArtifactError("candidate worker manifest has an unsupported schema version")
+
+    verify_artifact(
+        expected_inputs,
+        manifest,
+        worker,
+        expected_run_id=expected_run_id,
+        expected_attempt=expected_attempt,
+        expected_ref=expected_ref,
+        expected_repository=expected_repository,
+        expected_commit_sha=expected_commit_sha,
+        expected_artifact_id=artifact_id,
+        expected_workflow_path=workflow_path,
+    )
+    return manifest, _sha256_bytes(raw), migrated
 
 def _attempt_artifact_name(run_id: str, attempt: str) -> str:
     if not run_id.isdigit() or int(run_id) <= 0 or not attempt.isdigit() or int(attempt) <= 0:
@@ -56,9 +326,6 @@ SOURCE_FILES = (
     ".github/scripts/prepare-windows-arm64-cuda-worker-inputs.ps1",
     "rdt_connect/scripts/cuda_architecture_policy.py",
     ".github/workflows/actions.lock",
-    ".github/workflows/windows-arm64-installer.yml",
-    ".github/workflows/windows-linux-native-qualification.yml",
-    "rdt_connect/scripts/windows_arm64_cuda_worker_artifact.py",
     "backend/whisper_cpp/engine-pins.json",
     "backend/whisper_cpp/scripts/verify_engine_checkout.py",
 )
@@ -276,12 +543,16 @@ def _validate_repository_full_name(value: Any, label: str) -> str:
 def create_manifest(
     inputs_manifest: dict[str, Any], worker: pathlib.Path, *, repository: str,
     run_id: str, attempt: str, ref: str, commit_sha: str, nvcc_version: str,
+    workflow_ref: str,
 ) -> dict[str, Any]:
     input_doc = _validate_inputs_manifest(inputs_manifest)
     _validate_repository_full_name(repository, "producer")
     _validate_run_identity(
         {"run_id": run_id, "run_attempt": attempt, "ref": ref, "commit_sha": commit_sha},
         "producer",
+    )
+    workflow_path = _workflow_path_from_ref(
+        workflow_ref, repository, expected_ref=ref
     )
     artifact = _artifact_record(worker)
     if not isinstance(nvcc_version, str) or "release 13.5" not in nvcc_version:
@@ -295,7 +566,7 @@ def create_manifest(
         "artifact": artifact,
         "origin": {
             "repository": repository,
-            "workflow_path": WORKFLOW_PATH,
+            "workflow_path": workflow_path,
             "run_id": run_id,
             "run_attempt": attempt,
             "ref": ref,
@@ -306,10 +577,12 @@ def create_manifest(
             "run_attempt": attempt,
             "ref": ref,
             "commit_sha": commit_sha,
+            "workflow_path": workflow_path,
         },
         "reuse_history": [],
         "nvcc_version": nvcc_version,
     }
+
 
 
 def _validate_run_identity(value: Any, label: str, *, expected_ref: str | None = None) -> dict[str, str]:
@@ -333,72 +606,100 @@ def _validate_run_identity(value: Any, label: str, *, expected_ref: str | None =
 def _validate_reuse_history(history: Any) -> list[dict[str, Any]]:
     if not isinstance(history, list):
         raise ArtifactError("candidate worker reuse lineage is malformed")
+    for index, item in enumerate(history):
+        if not isinstance(item, dict):
+            raise ArtifactError(f"reuse history entry {index} is malformed")
+        for key in (
+            "source_run_id", "source_attempt", "source_artifact_id",
+            "consumed_by_run_id", "consumed_by_attempt",
+        ):
+            if not str(item.get(key, "")).isdigit():
+                raise ArtifactError(f"reuse history entry {index} has invalid {key}")
+        if item.get("source_artifact_name") != _attempt_artifact_name(
+            str(item["source_run_id"]), str(item["source_attempt"])
+        ):
+            raise ArtifactError(f"reuse history entry {index} has an invalid artifact name")
+        digest = item.get("source_manifest_sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ArtifactError(f"reuse history entry {index} has an invalid manifest digest")
+        archive_digest = item.get("source_artifact_digest", "")
+        if archive_digest and not re.fullmatch(r"sha256:[0-9a-f]{64}", archive_digest):
+            raise ArtifactError(f"reuse history entry {index} has an invalid archive digest")
+        _validate_workflow_path(item.get("source_workflow_path"), "reuse source")
+        _validate_workflow_path(item.get("consumed_by_workflow_path"), "reuse consumer")
     return history
+
 
 
 def verify_artifact(
     expected_inputs: dict[str, Any], manifest: Any, worker: pathlib.Path, *,
     expected_run_id: str | None = None, expected_attempt: str | None = None,
     expected_ref: str | None = None, expected_repository: str | None = None,
-    expected_commit_sha: str | None = None,
+    expected_commit_sha: str | None = None, expected_artifact_id: str | None = None,
+    expected_workflow_path: str | None = None,
 ) -> None:
     expected_doc = _validate_inputs_manifest(expected_inputs)
-    if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA or manifest.get("schema_version") != SCHEMA_VERSION:
-        raise ArtifactError("candidate is not a schema-v2 Windows ARM64 CUDA worker artifact")
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema") != SCHEMA
+        or manifest.get("schema_version") != SCHEMA_VERSION
+    ):
+        raise ArtifactError("candidate is not a schema-v3 Windows ARM64 CUDA worker artifact")
     candidate_inputs = manifest.get("inputs")
-    candidate_fingerprint = manifest.get("input_fingerprint_sha256")
-    if not isinstance(candidate_inputs, dict) or not isinstance(candidate_fingerprint, str):
+    fingerprint = manifest.get("input_fingerprint_sha256")
+    if not isinstance(candidate_inputs, dict) or not isinstance(fingerprint, str):
         raise ArtifactError("candidate ARM64 CUDA worker input inventory is malformed")
-    if _sha256_bytes(_canonical_json(candidate_inputs)) != candidate_fingerprint:
+    if _sha256_bytes(_canonical_json(candidate_inputs)) != fingerprint:
         raise ArtifactError("candidate ARM64 CUDA worker manifest fingerprint is invalid")
-    if candidate_fingerprint != expected_doc["input_fingerprint_sha256"]:
+    if fingerprint != expected_doc["input_fingerprint_sha256"]:
         raise ArtifactError("candidate ARM64 CUDA worker input fingerprint mismatch")
     if candidate_inputs != expected_doc["inputs"]:
         raise ArtifactError("candidate ARM64 CUDA worker input inventory mismatch")
+
+    produced_doc = manifest.get("artifact_produced_in")
     produced = _validate_run_identity(
-        manifest.get("artifact_produced_in"), "candidate artifact producer", expected_ref=expected_ref
+        produced_doc, "candidate artifact producer", expected_ref=expected_ref
     )
+    produced_path = _validate_workflow_path(
+        produced_doc.get("workflow_path") if isinstance(produced_doc, dict) else None,
+        "artifact-producing",
+    )
+    if expected_workflow_path is not None and produced_path != _validate_workflow_path(
+        expected_workflow_path, "selected source"
+    ):
+        raise ArtifactError("candidate manifest workflow path does not match the selected GitHub run")
+    if expected_artifact_id is not None and (
+        not str(expected_artifact_id).isdigit() or int(expected_artifact_id) <= 0
+    ):
+        raise ArtifactError("selected GitHub artifact ID is invalid")
     if expected_run_id is not None and produced["run_id"] != expected_run_id:
         raise ArtifactError("candidate manifest run identity does not match the selected artifact run")
     if expected_attempt is not None and produced["run_attempt"] != expected_attempt:
         raise ArtifactError("candidate manifest attempt does not match the selected artifact attempt")
     if expected_commit_sha is not None and produced["commit_sha"] != expected_commit_sha:
         raise ArtifactError("candidate manifest commit SHA does not match the selected workflow run")
-    expected_artifact_name = _attempt_artifact_name(produced["run_id"], produced["run_attempt"])
-    if manifest.get("artifact_name") != expected_artifact_name:
-        raise ArtifactError("candidate worker artifact name does not match its run and attempt identity")
-    record = manifest.get("artifact")
-    if not isinstance(record, dict):
-        raise ArtifactError("candidate worker artifact record is missing")
-    actual = _artifact_record(worker)
-    if record != actual:
+    if manifest.get("artifact_name") != _attempt_artifact_name(
+        produced["run_id"], produced["run_attempt"]
+    ):
+        raise ArtifactError("candidate worker artifact name does not match its run and attempt")
+    if manifest.get("artifact") != _artifact_record(worker):
         raise ArtifactError("candidate worker hash, size, filename or PE architecture does not match its manifest")
-    history = _validate_reuse_history(manifest.get("reuse_history"))
+
     origin = manifest.get("origin")
-    if not isinstance(origin, dict) or origin.get("workflow_path") != WORKFLOW_PATH:
-        raise ArtifactError("candidate worker was not produced by the native qualification workflow")
+    if not isinstance(origin, dict):
+        raise ArtifactError("candidate worker origin is missing")
+    _validate_workflow_path(origin.get("workflow_path"), "original producer")
     repository = origin.get("repository")
     if not isinstance(repository, str) or not repository:
         raise ArtifactError("candidate worker origin repository is malformed")
     if expected_repository is not None and repository.casefold() != expected_repository.casefold():
         raise ArtifactError("candidate worker origin repository does not match this repository")
     _validate_run_identity(origin, "candidate artifact origin", expected_ref=expected_ref)
-    for index, item in enumerate(history):
-        if not isinstance(item, dict):
-            raise ArtifactError(f"candidate worker reuse history entry {index} is malformed")
-        for key in ("source_run_id", "source_attempt", "source_artifact_id", "consumed_by_run_id", "consumed_by_attempt"):
-            if not str(item.get(key, "")).isdigit():
-                raise ArtifactError(f"candidate worker reuse history entry {index} has invalid {key}")
-        expected_source_name = _attempt_artifact_name(
-            str(item.get("source_run_id", "")), str(item.get("source_attempt", ""))
-        )
-        if item.get("source_artifact_name") != expected_source_name:
-            raise ArtifactError(f"candidate worker reuse history entry {index} has an unexpected artifact name")
-        digest = item.get("source_manifest_sha256")
-        if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-            raise ArtifactError(f"candidate worker reuse history entry {index} has an invalid manifest digest")
+    _validate_reuse_history(manifest.get("reuse_history"))
+    _validate_legacy_migration(manifest)
     if not isinstance(manifest.get("nvcc_version"), str) or "release 13.5" not in manifest["nvcc_version"]:
-        raise ArtifactError("candidate worker manifest does not prove the pinned CUDA compiler version")
+        raise ArtifactError("candidate worker manifest does not prove CUDA 13.5 compiler provenance")
+
 
 
 def verify_package(
@@ -409,40 +710,52 @@ def verify_package(
     inputs = input_doc["inputs"]
     expected_architectures = _parse_cuda_architectures(cuda_architectures)
     if inputs.get("cuda_architectures") != expected_architectures:
-        raise ArtifactError("packaged CUDA worker architectures do not match the current release configuration")
+        raise ArtifactError("packaged CUDA worker architectures do not match the current configuration")
     current_entries = _source_inventory(repo_root.resolve(strict=True))
     if inputs.get("source_files") != current_entries:
         raise ArtifactError("packaged CUDA worker was built from different source files")
-    pins = _read_json(_regular_file(repo_root.resolve(strict=True), "backend/whisper_cpp/engine-pins.json"))
+    pins = _read_json(_regular_file(
+        repo_root.resolve(strict=True), "backend/whisper_cpp/engine-pins.json"
+    ))
     if inputs.get("whisper_cpp_commit") != pins.get("source_commit"):
         raise ArtifactError("packaged CUDA worker uses a different whisper.cpp source pin")
     if inputs.get("cuda_version") != CUDA_VERSION or inputs.get("architecture") != "ARM64":
         raise ArtifactError("packaged CUDA worker target or toolkit version is incompatible")
-    runner = inputs.get("runner")
-    toolchain = inputs.get("toolchain")
-    installer_md5 = inputs.get("cuda_installer_md5")
-    if not isinstance(runner, dict) or not isinstance(toolchain, dict) or not isinstance(installer_md5, dict):
-        raise ArtifactError("packaged CUDA worker runner, toolchain or installer provenance is missing")
+    if not isinstance(inputs.get("runner"), dict) or not isinstance(inputs.get("toolchain"), dict):
+        raise ArtifactError("packaged CUDA worker runner or toolchain provenance is missing")
+    if not isinstance(inputs.get("cuda_installer_md5"), dict):
+        raise ArtifactError("packaged CUDA worker installer provenance is missing")
     if not isinstance(manifest.get("nvcc_version"), str) or "release 13.5" not in manifest["nvcc_version"]:
-        raise ArtifactError("packaged CUDA worker does not identify the CUDA 13.5 compiler")
+        raise ArtifactError("packaged CUDA worker does not prove CUDA 13.5 compiler provenance")
+
     origin = manifest.get("origin")
-    if not isinstance(origin, dict) or origin.get("workflow_path") != WORKFLOW_PATH:
-        raise ArtifactError("packaged CUDA worker origin workflow is invalid")
+    if not isinstance(origin, dict):
+        raise ArtifactError("packaged CUDA worker origin is missing")
+    _validate_workflow_path(origin.get("workflow_path"), "original producer")
     repository = origin.get("repository")
     if not isinstance(repository, str) or not repository:
-        raise ArtifactError("packaged CUDA worker origin repository is invalid")
+        raise ArtifactError("packaged CUDA worker origin repository is malformed")
     if expected_repository is not None and repository.casefold() != expected_repository.casefold():
         raise ArtifactError("packaged CUDA worker origin repository does not match this repository")
     _validate_run_identity(origin, "packaged CUDA worker origin", expected_ref=expected_ref)
+
+    produced_doc = manifest.get("artifact_produced_in")
     produced = _validate_run_identity(
-        manifest.get("artifact_produced_in"), "packaged CUDA worker producer", expected_ref=expected_ref
+        produced_doc, "packaged CUDA worker producer", expected_ref=expected_ref
     )
-    if manifest.get("artifact_name") != _attempt_artifact_name(produced["run_id"], produced["run_attempt"]):
+    _validate_workflow_path(
+        produced_doc.get("workflow_path") if isinstance(produced_doc, dict) else None,
+        "packaged artifact producer",
+    )
+    if manifest.get("artifact_name") != _attempt_artifact_name(
+        produced["run_id"], produced["run_attempt"]
+    ):
         raise ArtifactError("packaged CUDA worker artifact name does not match its run and attempt")
     _validate_reuse_history(manifest.get("reuse_history"))
-    record = manifest.get("artifact")
-    if record != _artifact_record(worker):
+    _validate_legacy_migration(manifest)
+    if manifest.get("artifact") != _artifact_record(worker):
         raise ArtifactError("packaged CUDA worker hash, size or PE architecture is invalid")
+
 
 
 def _api_json(api_url: str, token: str, path: str) -> Any:
@@ -461,33 +774,67 @@ def _api_json(api_url: str, token: str, path: str) -> Any:
 
 def find_candidate(
     *, api_url: str, token: str, repository: str, branch: str,
-    current_run_id: str, workflow_path: str = WORKFLOW_PATH,
+    current_run_id: str, workflow_path: str | None = None,
+    workflow_paths: tuple[str, ...] | None = None,
 ) -> dict[str, str] | None:
     _validate_repository_full_name(repository, "candidate selection")
     if not token or not branch or not current_run_id.isdigit() or int(current_run_id) <= 0:
         raise ArtifactError("GitHub artifact selection context is incomplete")
     if branch.startswith("refs/") or not branch.strip():
         raise ArtifactError("artifact reuse is restricted to a named branch")
+    if workflow_path is not None and workflow_paths is not None:
+        raise ArtifactError("specify workflow_path or workflow_paths, not both")
+    if workflow_paths is not None:
+        paths = tuple(workflow_paths)
+    elif workflow_path is not None:
+        paths = (workflow_path,)
+    else:
+        paths = WORKFLOW_PATHS
+    if not paths or len(set(paths)) != len(paths):
+        raise ArtifactError("candidate workflow path selection is empty or duplicated")
+    for path in paths:
+        _validate_workflow_path(path, "candidate search")
+
     query = urllib.parse.urlencode({"branch": branch, "per_page": 100})
-    workflow = urllib.parse.quote(workflow_path, safe="/")
-    runs_doc = _api_json(api_url, token, f"/repos/{repository}/actions/workflows/{workflow}/runs?{query}")
-    runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
-    if not isinstance(runs, list):
-        raise ArtifactError("GitHub returned a malformed workflow run listing")
-    runs = [item for item in runs if isinstance(item, dict)]
-    runs.sort(key=lambda item: (str(item.get("created_at", "")), int(item.get("id") or 0)), reverse=True)
-    for run in runs[:30]:
+    run_rows: list[tuple[dict[str, Any], str]] = []
+    seen_runs: set[tuple[str, str]] = set()
+    for path in paths:
+        encoded = urllib.parse.quote(path, safe="/")
+        runs_doc = _api_json(
+            api_url, token,
+            f"/repos/{repository}/actions/workflows/{encoded}/runs?{query}",
+        )
+        runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
+        if not isinstance(runs, list):
+            raise ArtifactError(f"GitHub returned a malformed run listing for {path}")
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            actual_path = run.get("path") or path
+            if actual_path != path:
+                continue
+            identity = (str(run.get("id") or ""), str(run.get("run_attempt") or ""))
+            if identity not in seen_runs:
+                seen_runs.add(identity)
+                run_rows.append((run, path))
+
+    run_rows.sort(
+        key=lambda item: (str(item[0].get("created_at", "")), int(item[0].get("id") or 0)),
+        reverse=True,
+    )
+    for run, producer_path in run_rows[:60]:
         run_id = str(run.get("id", ""))
-        if run_id == current_run_id or not run_id.isdigit():
+        if not run_id.isdigit() or run_id == current_run_id:
             continue
         if run.get("status") != "completed" or run.get("head_branch") != branch:
             continue
-        ref = run.get("head_branch")
-        head_sha = run.get("head_sha")
-        run_attempt = str(run.get("run_attempt") or "")
-        if not isinstance(ref, str) or not ref or not run_attempt.isdigit() or int(run_attempt) <= 0:
+        if run.get("path") is not None and run.get("path") != producer_path:
             continue
-        if not isinstance(head_sha, str) or len(head_sha) != 40 or any(ch not in "0123456789abcdef" for ch in head_sha):
+        run_attempt = str(run.get("run_attempt") or "")
+        head_sha = run.get("head_sha")
+        if not run_attempt.isdigit() or int(run_attempt) <= 0:
+            continue
+        if not isinstance(head_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", head_sha):
             continue
         head_repository = run.get("head_repository")
         base_repository = run.get("repository")
@@ -498,9 +845,6 @@ def find_candidate(
         if str(base_repository.get("full_name") or "").casefold() != repository.casefold():
             continue
 
-        # Component reuse is intentionally independent of the overall run conclusion.
-        # A later installer/signing/other-architecture failure must not discard a
-        # successfully built worker. Require this exact component job and its upload step.
         jobs_doc = _api_json(
             api_url, token,
             f"/repos/{repository}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100",
@@ -508,25 +852,25 @@ def find_candidate(
         jobs = jobs_doc.get("jobs", []) if isinstance(jobs_doc, dict) else []
         if not isinstance(jobs, list):
             continue
-        eligible_job = None
+        eligible = False
         for job in jobs:
             if not isinstance(job, dict) or not _matches_worker_job_name(job.get("name")):
                 continue
             if job.get("status") != "completed" or job.get("conclusion") != "success":
                 continue
-            job_attempt = job.get("run_attempt")
-            if job_attempt is not None and str(job_attempt) != run_attempt:
+            if job.get("run_attempt") is not None and str(job.get("run_attempt")) != run_attempt:
                 continue
             steps = job.get("steps", [])
             if any(
                 isinstance(step, dict)
                 and step.get("name") == WORKER_UPLOAD_STEP_NAME
+                and step.get("status") == "completed"
                 and step.get("conclusion") == "success"
                 for step in steps
             ):
-                eligible_job = job
+                eligible = True
                 break
-        if eligible_job is None:
+        if not eligible:
             continue
 
         artifact_doc = _api_json(
@@ -540,18 +884,27 @@ def find_candidate(
             if not isinstance(artifact, dict) or artifact.get("name") != expected_name:
                 continue
             size = artifact.get("size_in_bytes")
-            if artifact.get("expired") is not False or isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            if (
+                artifact.get("expired") is not False
+                or isinstance(size, bool)
+                or not isinstance(size, int)
+                or size <= 0
+            ):
                 continue
             artifact_id = str(artifact.get("id") or "")
             if not artifact_id.isdigit() or int(artifact_id) <= 0:
                 continue
-            workflow_run = artifact.get("workflow_run")
-            if not isinstance(workflow_run, dict) or str(workflow_run.get("id")) != run_id:
+            artifact_run = artifact.get("workflow_run")
+            if not isinstance(artifact_run, dict) or str(artifact_run.get("id")) != run_id:
                 continue
-            if workflow_run.get("head_branch") != branch or workflow_run.get("head_sha") != head_sha:
+            if artifact_run.get("head_branch") != branch or artifact_run.get("head_sha") != head_sha:
                 continue
-            artifact_attempt = workflow_run.get("run_attempt")
-            if artifact_attempt is not None and str(artifact_attempt) != run_attempt:
+            if artifact_run.get("run_attempt") is not None and str(artifact_run["run_attempt"]) != run_attempt:
+                continue
+            if artifact_run.get("path") is not None and artifact_run.get("path") != producer_path:
+                continue
+            digest = artifact.get("digest") or ""
+            if digest and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 continue
             return {
                 "found": "true",
@@ -559,9 +912,12 @@ def find_candidate(
                 "run_attempt": run_attempt,
                 "commit_sha": head_sha,
                 "artifact_id": artifact_id,
+                "artifact_digest": digest,
                 "artifact_name": expected_name,
+                "workflow_path": producer_path,
             }
     return None
+
 
 
 def append_github_output(values: dict[str, str]) -> None:
@@ -584,27 +940,37 @@ def cmd_prepare(args: argparse.Namespace) -> int:
 def cmd_create(args: argparse.Namespace) -> int:
     inputs = _read_json(args.inputs)
     manifest = create_manifest(
-        inputs, args.worker, repository=args.repository, run_id=args.run_id,
-        attempt=args.attempt, ref=args.ref, commit_sha=args.commit_sha,
-        nvcc_version=args.nvcc_version,
+        inputs, args.worker, repository=args.repository,
+        run_id=args.run_id, attempt=args.attempt, ref=args.ref,
+        commit_sha=args.commit_sha, nvcc_version=args.nvcc_version,
+        workflow_ref=args.workflow_ref,
     )
     _write_json(args.manifest, manifest)
     print(f"ARM64_CUDA_WORKER_SHA256={manifest['artifact']['sha256']}")
     print(f"ARM64_CUDA_WORKER_INPUT_FINGERPRINT={manifest['input_fingerprint_sha256']}")
+    print(f"ARM64_CUDA_WORKFLOW_PATH={manifest['origin']['workflow_path']}")
     return 0
+
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
     expected = _read_json(args.inputs)
-    manifest = _read_json(args.manifest)
-    verify_artifact(
-        expected, manifest, args.worker,
-        expected_run_id=args.expected_run_id, expected_attempt=args.expected_attempt,
-        expected_ref=args.expected_ref, expected_repository=args.expected_repository,
+    manifest, _, migrated = _load_candidate_manifest(
+        expected, args.manifest, args.worker,
+        artifact_id=args.expected_artifact_id,
+        artifact_digest=args.expected_artifact_digest,
+        workflow_path=args.expected_workflow_path,
+        expected_run_id=args.expected_run_id,
+        expected_attempt=args.expected_attempt,
+        expected_ref=args.expected_ref,
+        expected_repository=args.expected_repository,
         expected_commit_sha=args.expected_commit_sha,
     )
+    if migrated:
+        print("LEGACY_MIGRATION_ACCEPTED_COPY_ONLY: original downloaded manifest was not modified")
     print("REUSE_ACCEPTED: verified Windows ARM64 CUDA worker component artifact")
     return 0
+
 
 
 def cmd_verify_package(args: argparse.Namespace) -> int:
@@ -619,19 +985,28 @@ def cmd_verify_package(args: argparse.Namespace) -> int:
 
 def cmd_record_reuse(args: argparse.Namespace) -> int:
     expected = _read_json(args.inputs)
-    manifest = _read_json(args.source_manifest)
-    expected_source_name = _attempt_artifact_name(args.source_run_id, args.source_attempt)
-    if args.source_artifact_name != expected_source_name:
+    expected_name = _attempt_artifact_name(args.source_run_id, args.source_attempt)
+    if args.source_artifact_name != expected_name:
         raise ArtifactError("selected source artifact name does not match its run and attempt")
     if not args.source_artifact_id.isdigit() or int(args.source_artifact_id) <= 0:
         raise ArtifactError("selected source artifact ID is invalid")
-    verify_artifact(
-        expected, manifest, args.source_worker,
-        expected_run_id=args.source_run_id, expected_attempt=args.source_attempt,
-        expected_ref=args.ref, expected_repository=args.repository,
+
+    source_path = _validate_workflow_path(args.source_workflow_path, "selected source")
+    current_path = _workflow_path_from_ref(
+        args.current_workflow_ref, args.repository, expected_ref=args.ref
+    )
+    manifest, source_manifest_sha, migrated = _load_candidate_manifest(
+        expected, args.source_manifest, args.source_worker,
+        artifact_id=args.source_artifact_id,
+        artifact_digest=args.source_artifact_digest,
+        workflow_path=source_path,
+        expected_run_id=args.source_run_id,
+        expected_attempt=args.source_attempt,
+        expected_ref=args.ref,
+        expected_repository=args.repository,
         expected_commit_sha=args.source_commit_sha,
     )
-    source_manifest_sha = hashlib.sha256(args.source_manifest.read_bytes()).hexdigest()
+
     destination = args.output_directory
     temporary = destination.with_name(destination.name + ".reuse-tmp-" + args.current_run_id)
     if destination.exists() or temporary.exists():
@@ -640,60 +1015,83 @@ def cmd_record_reuse(args: argparse.Namespace) -> int:
     try:
         worker_target = temporary / "rdt_whisper_worker_cuda.exe"
         shutil.copyfile(args.source_worker, worker_target)
+        manifest = copy.deepcopy(manifest)
         manifest.setdefault("reuse_history", []).append({
             "source_run_id": args.source_run_id,
             "source_attempt": args.source_attempt,
             "source_artifact_id": args.source_artifact_id,
+            "source_artifact_digest": args.source_artifact_digest,
             "source_artifact_name": args.source_artifact_name,
             "source_manifest_sha256": source_manifest_sha,
+            "source_workflow_path": source_path,
             "consumed_by_run_id": args.current_run_id,
             "consumed_by_attempt": args.current_attempt,
+            "consumed_by_workflow_path": current_path,
         })
         manifest["artifact_produced_in"] = {
             "run_id": args.current_run_id,
             "run_attempt": args.current_attempt,
             "ref": args.ref,
             "commit_sha": args.current_commit_sha,
+            "workflow_path": current_path,
         }
-        manifest["artifact_name"] = _attempt_artifact_name(args.current_run_id, args.current_attempt)
+        manifest["artifact_name"] = _attempt_artifact_name(
+            args.current_run_id, args.current_attempt
+        )
         _write_json(temporary / "rdt_whisper_worker_cuda.manifest.json", manifest)
         verify_artifact(
-            expected, manifest, worker_target, expected_run_id=args.current_run_id,
-            expected_attempt=args.current_attempt, expected_ref=args.ref,
-            expected_repository=args.repository, expected_commit_sha=args.current_commit_sha,
+            expected, manifest, worker_target,
+            expected_run_id=args.current_run_id,
+            expected_attempt=args.current_attempt,
+            expected_ref=args.ref,
+            expected_repository=args.repository,
+            expected_commit_sha=args.current_commit_sha,
+            expected_workflow_path=current_path,
         )
         temporary.replace(destination)
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
+
+    if migrated:
+        print("LEGACY_MIGRATION_WRITTEN_TO_NEW_COPY: source artifact remains unchanged")
     print(
-        "REUSE_ACCEPTED: reused source run " + args.source_run_id
+        "REUSE_ACCEPTED: source run " + args.source_run_id
         + " attempt " + args.source_attempt
         + " artifact " + args.source_artifact_id
+        + " from " + source_path
     )
     return 0
 
 
+
 def cmd_select(args: argparse.Namespace) -> int:
-    values = {"found": "false", "run_id": "", "run_attempt": "", "commit_sha": "", "artifact_id": "", "artifact_name": ""}
+    values = {
+        "found": "false", "run_id": "", "run_attempt": "",
+        "commit_sha": "", "artifact_id": "", "artifact_digest": "",
+        "artifact_name": "", "workflow_path": "",
+    }
     try:
+        paths = tuple(args.workflow_path) if args.workflow_path else WORKFLOW_PATHS
         candidate = find_candidate(
-            api_url=args.api_url, token=args.token, repository=args.repository,
-            branch=args.branch, current_run_id=args.current_run_id,
-            workflow_path=args.workflow_path,
+            api_url=args.api_url, token=args.token,
+            repository=args.repository, branch=args.branch,
+            current_run_id=args.current_run_id, workflow_paths=paths,
         )
         if candidate:
             values.update(candidate)
             print(
                 "REUSE_CANDIDATE: run=" + values["run_id"]
                 + " artifact=" + values["artifact_id"]
+                + " workflow=" + values["workflow_path"]
             )
         else:
-            print("REUSE_UNAVAILABLE: no previous ARM64 CUDA worker artifact; a native build will run.")
+            print("REUSE_UNAVAILABLE: no prior verified ARM64 CUDA worker; a native build will run.")
     except (ArtifactError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError) as exc:
         print(f"REUSE_UNAVAILABLE: candidate discovery failed safely ({type(exc).__name__}): {exc}")
     append_github_output(values)
     return 0
+
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -716,6 +1114,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--ref", required=True)
     create.add_argument("--commit-sha", required=True)
     create.add_argument("--nvcc-version", required=True)
+    create.add_argument("--workflow-ref", default=os.environ.get("GITHUB_WORKFLOW_REF", ""))
     create.set_defaults(func=cmd_create)
 
     verify = sub.add_parser("verify")
@@ -727,16 +1126,19 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--expected-ref", required=True)
     verify.add_argument("--expected-repository", required=True)
     verify.add_argument("--expected-commit-sha", required=True)
+    verify.add_argument("--expected-artifact-id", required=True)
+    verify.add_argument("--expected-artifact-digest", required=True)
+    verify.add_argument("--expected-workflow-path", choices=WORKFLOW_PATHS, required=True)
     verify.set_defaults(func=cmd_verify)
 
-    verify_package_parser = sub.add_parser("verify-package")
-    verify_package_parser.add_argument("--repo-root", type=pathlib.Path, required=True)
-    verify_package_parser.add_argument("--manifest", type=pathlib.Path, required=True)
-    verify_package_parser.add_argument("--worker", type=pathlib.Path, required=True)
-    verify_package_parser.add_argument("--cuda-architectures", required=True)
-    verify_package_parser.add_argument("--expected-repository", required=True)
-    verify_package_parser.add_argument("--expected-ref", required=True)
-    verify_package_parser.set_defaults(func=cmd_verify_package)
+    package = sub.add_parser("verify-package")
+    package.add_argument("--repo-root", type=pathlib.Path, required=True)
+    package.add_argument("--manifest", type=pathlib.Path, required=True)
+    package.add_argument("--worker", type=pathlib.Path, required=True)
+    package.add_argument("--cuda-architectures", required=True)
+    package.add_argument("--expected-repository", required=True)
+    package.add_argument("--expected-ref", required=True)
+    package.set_defaults(func=cmd_verify_package)
 
     record = sub.add_parser("record-reuse")
     record.add_argument("--inputs", type=pathlib.Path, required=True)
@@ -747,12 +1149,15 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--source-attempt", required=True)
     record.add_argument("--source-commit-sha", required=True)
     record.add_argument("--source-artifact-id", required=True)
+    record.add_argument("--source-artifact-digest", required=True)
     record.add_argument("--source-artifact-name", required=True)
+    record.add_argument("--source-workflow-path", choices=WORKFLOW_PATHS, required=True)
     record.add_argument("--current-run-id", required=True)
     record.add_argument("--current-attempt", required=True)
     record.add_argument("--current-commit-sha", required=True)
     record.add_argument("--ref", required=True)
     record.add_argument("--repository", required=True)
+    record.add_argument("--current-workflow-ref", default=os.environ.get("GITHUB_WORKFLOW_REF", ""))
     record.set_defaults(func=cmd_record_reuse)
 
     select = sub.add_parser("select")
@@ -761,9 +1166,10 @@ def build_parser() -> argparse.ArgumentParser:
     select.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
     select.add_argument("--branch", default=os.environ.get("GITHUB_REF_NAME", ""))
     select.add_argument("--current-run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
-    select.add_argument("--workflow-path", default=WORKFLOW_PATH)
+    select.add_argument("--workflow-path", action="append", choices=WORKFLOW_PATHS)
     select.set_defaults(func=cmd_select)
     return parser
+
 
 
 def main() -> int:

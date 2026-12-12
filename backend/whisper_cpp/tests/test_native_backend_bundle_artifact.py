@@ -522,7 +522,7 @@ class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
             self.assertIn("steps.backend-bundle-build.outcome == 'success'", workflow)
 
     def test_windows_toolkit_installs_are_skipped_only_after_verified_backend_bundle_stage(self):
-        for workflow, install_name in ((self.windows_x64, "Install CUDA 13.5 toolkit (no NVIDIA driver)"), (self.windows_arm64, "Install and verify native ARM64 CUDA runtime (no compiler or driver)")):
+        for workflow, install_name in ((self.windows_x64, "Install CUDA 13.5 toolkit (no NVIDIA driver)"), (self.windows_arm64, "Stage pinned native ARM64 CUDA runtime (no compiler or driver)")):
             step = workflow.split(f"      - name: {install_name}\n", 1)[1].split("      - name:", 1)[0]
             self.assertIn("if: ${{ steps.backend-bundle-stage.outcome != 'success' }}", step)
 

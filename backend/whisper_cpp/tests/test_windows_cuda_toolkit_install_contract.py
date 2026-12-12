@@ -26,7 +26,7 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
         self.assertIn("Start-Process -FilePath $installer", step)
         self.assertIn("-Wait -PassThru", step)
         args_line = next(line for line in step.splitlines() if "$installerArgs =" in line)
-        for component in ("nvcc_13.5", "visual_studio_integration_13.5", "cudart_13.5", "cccl_13.5", "crt_13.5", "cublas_13.5", "cublas_dev_13.5"):
+        for component in ("nvcc_13.5", "nvvm_13.5", "nvptxcompiler_13.5", "visual_studio_integration_13.5", "cudart_13.5", "cccl_13.5", "crt_13.5", "cublas_13.5", "cublas_dev_13.5"):
             self.assertIn(component, args_line)
         self.assertIn("$installerStartedAt", step)
         self.assertIn("rdt-cuda-installer-logs", step)
@@ -84,12 +84,14 @@ class WindowsCudaInstallerDiagnosticsContractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         expected_components = (
-            "$installerArgs = @('-s', 'nvcc_13.5', 'visual_studio_integration_13.5', 'cudart_13.5', "
+            "$installerArgs = @('-s', 'nvcc_13.5', 'nvvm_13.5', 'nvptxcompiler_13.5', 'visual_studio_integration_13.5', 'cudart_13.5', "
             "'cccl_13.5', 'crt_13.5', 'cublas_13.5', 'cublas_dev_13.5')"
         )
         self.assertIn(expected_components, workflow)
         for component in (
             "nvcc_13.5",
+            "nvvm_13.5",
+            "nvptxcompiler_13.5",
             "visual_studio_integration_13.5",
             "cudart_13.5",
             "cccl_13.5",
@@ -186,3 +188,80 @@ def test_cuda_installer_component_set_is_part_of_bundle_identity():
         'toolchain["cuda_installer_components"] = '
         '";".join(WINDOWS_X64_CUDA_INSTALLER_COMPONENTS)'
     ) in environment_source
+
+
+def test_windows_cuda_cmake_compiler_id_failure_preserves_diagnostics():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    script = (
+        root / "rdt_connect/scripts/prepare-windows-bundle.ps1"
+    ).read_text(encoding="utf-8")
+    workflow = (
+        root / ".github/workflows/windows-x64-installer.yml"
+    ).read_text(encoding="utf-8")
+
+    assert "CMakeConfigureLog.yaml" in script
+    assert "CMakeError.log" in script
+    assert "CMakeOutput.log" in script
+    assert "CompilerIdCUDA" in script
+    assert "$workerLogPrefix = if ($TargetArch -ieq 'ARM64')" in script
+    assert "'rdt-x64-worker'" in script
+    assert "'rdt-ARM64-worker'" in script
+    assert 'Join-Path $runnerTemp "$workerLogPrefix-$Variant-cmake.log"' in script
+    assert 'Join-Path $runnerTemp "$workerLogPrefix-$Variant-cmake-diagnostics"' in script
+    assert "Get-Content -LiteralPath $sourcePath -Raw" in script
+    assert "rdt-x64-worker-*.log" in workflow
+
+
+def test_cuda_nvvm_component_installs_cicc_before_native_build():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    workflow = (
+        root / ".github/workflows/windows-x64-installer.yml"
+    ).read_text(encoding="utf-8")
+    environment = (
+        root / "rdt_connect/scripts/native_backend_bundle_environment.py"
+    ).read_text(encoding="utf-8")
+
+    assert "'nvvm_13.5'" in workflow
+    assert "'nvptxcompiler_13.5'" in workflow
+    assert r'Installer2\nvptxcompiler_13.5.*' in workflow
+    assert '"nvptxcompiler_13.5"' in environment
+    assert r'Installer2\nvvm_13.5.*' in workflow
+    assert r"Join-Path $cudaRoot 'nvvm\bin\cicc.exe'" in workflow
+    assert "CUDA_NVVM_COMPILER=" in workflow
+    assert '"nvvm_13.5"' in environment
+
+
+def test_windows_cmake_diagnostic_folders_are_uploaded_for_both_architectures():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    configurations = (
+        (
+            ".github/workflows/windows-x64-installer.yml",
+            "rdt-x64-worker",
+        ),
+        (
+            ".github/workflows/windows-arm64-installer.yml",
+            "rdt-ARM64-worker",
+        ),
+    )
+
+    for relative_path, prefix in configurations:
+        workflow_text = (
+            root / relative_path
+        ).read_text(encoding="utf-8")
+
+        log_path = f"${{{{ runner.temp }}}}/{prefix}-*.log"
+        diagnostics_path = (
+            f"${{{{ runner.temp }}}}/{prefix}-*-cmake-diagnostics/**"
+        )
+
+        log_count = workflow_text.count(log_path)
+        diagnostics_count = workflow_text.count(diagnostics_path)
+
+        assert log_count >= 2
+        assert diagnostics_count == log_count

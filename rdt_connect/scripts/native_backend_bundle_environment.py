@@ -21,6 +21,8 @@ except ImportError:  # direct script execution from GitHub Actions
 
 WINDOWS_X64_CUDA_INSTALLER_COMPONENTS = (
     "nvcc_13.5",
+    "nvvm_13.5",
+    "nvptxcompiler_13.5",
     "visual_studio_integration_13.5",
     "cudart_13.5",
     "cccl_13.5",

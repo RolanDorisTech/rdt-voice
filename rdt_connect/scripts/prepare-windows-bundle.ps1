@@ -168,7 +168,80 @@ function Build-WorkerVariant {
     $cmakeArgs += "-DCMAKE_CUDA_ARCHITECTURES:STRING=$CudaArch"
   }
   cmake @cmakeArgs
-  if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed for $Variant worker." }
+  if ($LASTEXITCODE -ne 0) {
+    $cmakeExitCode = $LASTEXITCODE
+    $runnerTemp = if ($env:RUNNER_TEMP) {
+      $env:RUNNER_TEMP
+    } else {
+      [System.IO.Path]::GetTempPath()
+    }
+    $workerLogPrefix = if ($TargetArch -ieq 'ARM64') {
+      'rdt-ARM64-worker'
+    } else {
+      'rdt-x64-worker'
+    }
+    $workerLog = Join-Path $runnerTemp "$workerLogPrefix-$Variant-cmake.log"
+    $diagnosticRoot = Join-Path $runnerTemp "$workerLogPrefix-$Variant-cmake-diagnostics"
+    try {
+      $null = New-Item -ItemType Directory -Path $diagnosticRoot -Force
+      Set-Content -LiteralPath $workerLog -Value @(
+        "variant=$Variant"
+        "cmake_exit_code=$cmakeExitCode"
+        "cmake_build_directory=$dir"
+        "diagnostics_directory=$diagnosticRoot"
+      ) -Encoding utf8
+
+      $cmakeFiles = Join-Path $dir 'CMakeFiles'
+      foreach ($relativePath in @(
+        'CMakeConfigureLog.yaml',
+        'CMakeError.log',
+        'CMakeOutput.log'
+      )) {
+        $sourcePath = Join-Path $cmakeFiles $relativePath
+        if (Test-Path -LiteralPath $sourcePath -PathType Leaf) {
+          $destinationPath = Join-Path $diagnosticRoot $relativePath
+          Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Force
+          Add-Content -LiteralPath $workerLog -Value "`n===== BEGIN $relativePath ====="
+          Add-Content -LiteralPath $workerLog -Value (
+            Get-Content -LiteralPath $sourcePath -Raw
+          )
+          Add-Content -LiteralPath $workerLog -Value "`n===== END $relativePath ====="
+        }
+      }
+
+      $cachePath = Join-Path $dir 'CMakeCache.txt'
+      if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
+        Copy-Item -LiteralPath $cachePath -Destination $diagnosticRoot -Force
+      }
+
+      if (Test-Path -LiteralPath $cmakeFiles -PathType Container) {
+        $versionDirectories = @(
+          Get-ChildItem -LiteralPath $cmakeFiles -Directory -ErrorAction SilentlyContinue
+        )
+        foreach ($versionDirectory in $versionDirectories) {
+          $compilerIdDirectory = Join-Path $versionDirectory.FullName 'CompilerIdCUDA'
+          if (Test-Path -LiteralPath $compilerIdDirectory -PathType Container) {
+            $destinationDirectory = Join-Path (
+              Join-Path $diagnosticRoot "CMakeFiles\$($versionDirectory.Name)"
+            ) 'CompilerIdCUDA'
+            $null = New-Item -ItemType Directory -Path $destinationDirectory -Force
+            $compilerIdItems = @(
+              Get-ChildItem -LiteralPath $compilerIdDirectory -Force
+            )
+            foreach ($item in $compilerIdItems) {
+              Copy-Item -LiteralPath $item.FullName -Destination $destinationDirectory -Recurse -Force
+            }
+          }
+        }
+      }
+
+      Write-Host "WINDOWS_CMAKE_DIAGNOSTICS_LOG=$workerLog"
+      Write-Host "WINDOWS_CMAKE_DIAGNOSTICS_DIRECTORY=$diagnosticRoot"
+    } catch {
+      Write-Warning "Could not preserve all CMake diagnostics: $($_.Exception.Message)"
+    }
+    throw "CMake configuration failed for $Variant worker (exit $cmakeExitCode). See $workerLog."
+  }
 
   cmake --build $dir --config Release --parallel 2 --verbose
   if ($LASTEXITCODE -ne 0) {

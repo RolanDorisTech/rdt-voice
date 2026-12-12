@@ -536,7 +536,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-arm64-native-worker-diagnostics
-          path: ${{ runner.temp }}/rdt-ARM64-worker-*.log
+          path: |
+            ${{ runner.temp }}/rdt-ARM64-worker-*.log
+            ${{ runner.temp }}/rdt-ARM64-worker-*-cmake-diagnostics/**
           if-no-files-found: warn
           retention-days: 7
 
@@ -835,6 +837,7 @@ jobs:
           name: windows-arm64-failure-diagnostics-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/rdt-ARM64-worker-*.log
+            ${{ runner.temp }}/rdt-ARM64-worker-*-cmake-diagnostics/**
             ${{ runner.temp }}/rdt-windows-arm64-*.log
             ${{ runner.temp }}/rdt-windows-arm64-installed/**
             rdt_connect/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*-setup.exe*

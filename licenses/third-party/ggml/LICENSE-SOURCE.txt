@@ -2,4 +2,5 @@ Upstream project: ggml-org/ggml
 Upstream version: 0.26.0
 Upstream commit: d7cb574
 Upstream license: https://raw.githubusercontent.com/ggml-org/ggml/d7cb574/LICENSE
-Build-time acceptance requires this file to match byte-for-byte the LICENSE blob in the initialized GGML submodule at the exact whisper.cpp gitlink, with GGML_VERSION verified as 0.26.0.
+Upstream license SHA-256: 94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d
+Build-time acceptance verifies this exact upstream license digest and GGML_VERSION 0.26.0 from the pinned whisper.cpp source. When GGML is a gitlink, its exact LICENSE blob is additionally compared.

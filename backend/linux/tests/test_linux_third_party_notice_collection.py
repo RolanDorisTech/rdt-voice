@@ -76,6 +76,12 @@ class LinuxThirdPartyNoticeCollectionTests(unittest.TestCase):
         source.mkdir()
         (source / "LICENSE").write_text("whisper.cpp MIT fixture\n", encoding="utf-8")
         (source / "ggml").mkdir()
+        (source / "ggml/CMakeLists.txt").write_text(
+            "set(GGML_VERSION_MAJOR 0)\n"
+            "set(GGML_VERSION_MINOR 26)\n"
+            "set(GGML_VERSION_PATCH 0)\n",
+            encoding="utf-8",
+        )
         if include_ggml_license:
             (source / "ggml/LICENSE").write_text(
                 "GGML MIT fixture\n", encoding="utf-8"
@@ -310,7 +316,7 @@ class LinuxThirdPartyNoticeCollectionTests(unittest.TestCase):
                     whisper_source=source,
                 )
 
-    def test_missing_ggml_license_without_pinned_gitlink_fails_closed(self) -> None:
+    def test_missing_root_ggml_license_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             repo = self.make_repo(root)
@@ -320,7 +326,7 @@ class LinuxThirdPartyNoticeCollectionTests(unittest.TestCase):
             self.write_whisper_pin(repo, commit)
             with self.assertRaisesRegex(
                 RuntimeError,
-                "pinned whisper.cpp does not contain the expected GGML gitlink",
+                "root GGML license copy is missing or unsafe",
             ):
                 COLLECTOR.collect(
                     repo,

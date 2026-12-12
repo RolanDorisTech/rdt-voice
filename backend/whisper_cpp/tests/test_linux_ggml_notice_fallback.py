@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -15,26 +16,9 @@ from collect_third_party_notices import (
 )
 
 
-LICENSE_BYTES = (
-    "MIT License\n\n"
-    "Copyright (c) 2023-2026 The ggml authors\n\n"
-    "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
-    "of this software and associated documentation files (the Software), to deal\n"
-    "in the Software without restriction, including without limitation the rights\n"
-    "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n"
-    "copies of the Software, and to permit persons to whom the Software is\n"
-    "furnished to do so, subject to the following conditions:\n\n"
-    "The above copyright notice and this permission notice will be included in all\n"
-    "copies or substantial portions of the Software.\n\n"
-    'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n'
-    "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n"
-    "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n"
-    "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n"
-    "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n"
-    "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n"
-    "SOFTWARE.\n"
-).encode("utf-8")
-
+LICENSE_BYTES = (ROOT / "licenses/third-party/ggml/LICENSE").read_bytes()
+if hashlib.sha256(LICENSE_BYTES).hexdigest() != "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d":
+    raise RuntimeError("vendored GGML license fixture has an unexpected digest")
 
 class LinuxGgmlNoticeFallbackTests(unittest.TestCase):
     def setUp(self):
@@ -69,10 +53,11 @@ class LinuxGgmlNoticeFallbackTests(unittest.TestCase):
             "Upstream project: ggml-org/ggml\n"
             "Upstream version: 0.26.0\n"
             "Upstream commit: d7cb574\n"
-            "Upstream license: https://raw.githubusercontent.com/ggml-org/ggml/d7cb574/LICENSE\n",
+            "Upstream license: https://raw.githubusercontent.com/ggml-org/ggml/d7cb574/LICENSE\n"
+            "Upstream license SHA-256: 94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d\n"
+            "Build-time acceptance verifies this exact upstream license digest and GGML_VERSION 0.26.0 from the pinned whisper.cpp source. When GGML is a gitlink, its exact LICENSE blob is additionally compared.\n",
             encoding="utf-8",
         )
-
         pin_file = self.repo / "backend/whisper_cpp/engine-pins.json"
         pin_file.parent.mkdir(parents=True)
         pin_file.write_text(
@@ -91,32 +76,162 @@ class LinuxGgmlNoticeFallbackTests(unittest.TestCase):
         parent = parent or self.ggml_commit
         submodule = submodule or self.ggml_commit
 
+        tab = chr(9)
+        nl = chr(10)
+
         def run(args, **kwargs):
+            repository = Path(args[args.index("-C") + 1]).resolve()
+
             if "ls-tree" in args:
+                position = args.index("ls-tree")
+                treeish, filename = args[position + 1:position + 3]
+
+                if (
+                    repository == self.source.resolve()
+                    and treeish == "HEAD"
+                    and filename == "ggml"
+                ):
+                    output = f"160000 commit {parent}{tab}ggml{nl}"
+                elif (
+                    repository == self.ggml.resolve()
+                    and filename == "CMakeLists.txt"
+                ):
+                    output = f"100644 blob {'f' * 40}{tab}CMakeLists.txt{nl}"
+                elif (
+                    repository == self.ggml.resolve()
+                    and filename == "LICENSE"
+                ):
+                    output = f"100644 blob {'e' * 40}{tab}LICENSE{nl}"
+                else:
+                    raise AssertionError(f"Unexpected git ls-tree: {args}")
+
                 return subprocess.CompletedProcess(
-                    args,
-                    0,
-                    stdout=f"160000 commit {parent}\tggml\n",
-                    stderr="",
+                    args, 0, stdout=output, stderr=""
                 )
 
             if "rev-parse" in args:
-                repo_path = Path(args[args.index("-C") + 1]).resolve()
+                if args[-1] != "HEAD":
+                    raise AssertionError(f"Unexpected git rev-parse: {args}")
                 commit = (
                     self.whisper_commit
-                    if repo_path == self.source.resolve()
+                    if repository == self.source.resolve()
                     else submodule
                 )
                 return subprocess.CompletedProcess(
-                    args, 0, stdout=commit + "\n", stderr=""
+                    args, 0, stdout=commit + nl, stderr=""
                 )
 
             if "show" in args:
+                object_path = args[-1]
+                if object_path.endswith(":CMakeLists.txt"):
+                    output = (self.ggml / "CMakeLists.txt").read_bytes()
+                elif object_path.endswith(":LICENSE"):
+                    output = license_blob
+                else:
+                    raise AssertionError(f"Unexpected git show: {args}")
+
                 return subprocess.CompletedProcess(
-                    args, 0, stdout=license_blob, stderr=b""
+                    args, 0, stdout=output, stderr=b""
                 )
 
             raise AssertionError(f"Unexpected git command: {args}")
+
+        return run
+
+    def mock_git_tracked_tree(
+        self,
+        *,
+        tree=None,
+        actual_tree=None,
+        include_license=False,
+        license_blob=LICENSE_BYTES,
+    ):
+        tree = tree or ("c" * 40)
+        actual_tree = actual_tree or tree
+
+        tab = chr(9)
+        nl = chr(10)
+
+        def run(args, **kwargs):
+            repository = Path(args[args.index("-C") + 1]).resolve()
+
+            if "ls-tree" in args:
+                position = args.index("ls-tree")
+                treeish, filename = args[position + 1:position + 3]
+
+                if (
+                    repository == self.source.resolve()
+                    and treeish == "HEAD"
+                    and filename == "ggml"
+                ):
+                    output = f"040000 tree {tree}{tab}ggml{nl}"
+                elif (
+                    repository == self.source.resolve()
+                    and treeish == "HEAD"
+                    and filename == "ggml/CMakeLists.txt"
+                ):
+                    output = (
+                        f"100644 blob {'f' * 40}{tab}"
+                        f"ggml/CMakeLists.txt{nl}"
+                    )
+                elif (
+                    repository == self.source.resolve()
+                    and treeish == "HEAD"
+                    and filename == "ggml/LICENSE"
+                    and include_license
+                ):
+                    output = (
+                        f"100644 blob {'e' * 40}{tab}"
+                        f"ggml/LICENSE{nl}"
+                    )
+                elif (
+                    repository == self.source.resolve()
+                    and treeish == "HEAD"
+                    and filename == "ggml/LICENSE"
+                ):
+                    output = ""
+                else:
+                    raise AssertionError(
+                        f"Unexpected tracked-tree git ls-tree: {args}"
+                    )
+
+                return subprocess.CompletedProcess(
+                    args, 0, stdout=output, stderr=""
+                )
+
+            if "rev-parse" in args:
+                target = args[-1]
+                if target == "HEAD":
+                    value = self.whisper_commit
+                elif target == "HEAD:ggml":
+                    value = actual_tree
+                else:
+                    raise AssertionError(
+                        f"Unexpected tracked-tree git rev-parse: {args}"
+                    )
+
+                return subprocess.CompletedProcess(
+                    args, 0, stdout=value + nl, stderr=""
+                )
+
+            if "show" in args:
+                object_path = args[-1]
+                if object_path == "HEAD:ggml/CMakeLists.txt":
+                    output = (self.ggml / "CMakeLists.txt").read_bytes()
+                elif object_path == "HEAD:ggml/LICENSE" and include_license:
+                    output = license_blob
+                else:
+                    raise AssertionError(
+                        f"Unexpected tracked-tree git show: {args}"
+                    )
+
+                return subprocess.CompletedProcess(
+                    args, 0, stdout=output, stderr=b""
+                )
+
+            raise AssertionError(
+                f"Unexpected tracked-tree Git command: {args}"
+            )
 
         return run
 
@@ -140,6 +255,57 @@ class LinuxGgmlNoticeFallbackTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "differs from the pinned"):
                 _resolve_pinned_ggml_license(self.repo, self.source)
+
+    def test_accepts_license_fallback_for_pinned_tracked_tree(self):
+        tree = "c" * 40
+        with patch(
+            "collect_third_party_notices.subprocess.run",
+            side_effect=self.mock_git_tracked_tree(tree=tree),
+        ):
+            license_path, provenance_path, object_id = _resolve_pinned_ggml_license(
+                self.repo, self.source
+            )
+        self.assertEqual(license_path, self.license_path)
+        self.assertEqual(provenance_path, self.provenance_path)
+        self.assertEqual(object_id, tree)
+
+    def test_rejects_tracked_tree_pin_mismatch(self):
+        with patch(
+            "collect_third_party_notices.subprocess.run",
+            side_effect=self.mock_git_tracked_tree(
+                tree="c" * 40, actual_tree="d" * 40
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "tracked tree differs"):
+                _resolve_pinned_ggml_license(self.repo, self.source)
+
+    def test_rejects_tracked_tree_license_blob_mismatch(self):
+        with patch(
+            "collect_third_party_notices.subprocess.run",
+            side_effect=self.mock_git_tracked_tree(
+                include_license=True, license_blob=b"Different pinned license\\n"
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "exact pinned source LICENSE blob"):
+                _resolve_pinned_ggml_license(self.repo, self.source)
+
+    def test_full_collector_copies_fallback_for_pinned_tracked_tree(self):
+        with patch(
+            "collect_third_party_notices.subprocess.run",
+            side_effect=self.mock_git_tracked_tree(),
+        ):
+            result = _collect_whisper_notices(
+                self.repo, self.source, self.destination
+            )
+        self.assertEqual(
+            (self.destination / "whisper.cpp/ggml/LICENSE").read_bytes(),
+            LICENSE_BYTES,
+        )
+        self.assertEqual(
+            (self.destination / "whisper.cpp/ggml/LICENSE-SOURCE.txt").read_bytes(),
+            self.provenance_path.read_bytes(),
+        )
+        self.assertEqual(result["source_commit"], self.whisper_commit)
 
     def test_rejects_wrong_ggml_version(self):
         (self.ggml / "CMakeLists.txt").write_text(

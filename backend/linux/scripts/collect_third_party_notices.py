@@ -116,49 +116,107 @@ def _resolve_pinned_ggml_license(
     repo_root: Path,
     whisper_source: Path,
 ) -> tuple[Path, Path, str]:
-    """Resolve the repository GGML license against the pinned submodule blob."""
+    """Resolve pinned GGML license material for tracked-tree or gitlink layouts."""
     source = whisper_source.resolve(strict=True)
     ggml_source = source / "ggml"
 
     if ggml_source.is_symlink() or not ggml_source.is_dir():
-        raise RuntimeError("GGML submodule is missing or unsafe")
+        raise RuntimeError("GGML source directory is missing or unsafe")
+
+    def git_output(repository: Path, *args: str, binary: bool = False):
+        result = subprocess.run(
+            ["git", "-C", str(repository), *args],
+            check=False,
+            capture_output=True,
+            text=not binary,
+            timeout=20,
+        )
+        if result.returncode:
+            detail = result.stderr
+            if isinstance(detail, bytes):
+                detail = detail.decode("utf-8", errors="replace")
+            raise RuntimeError(
+                f"pinned GGML Git verification failed ({' '.join(args)}): "
+                f"{str(detail).strip()}"
+            )
+        return result.stdout
+
+    def pinned_blob(
+        repository: Path,
+        treeish: str,
+        filename: str,
+        *,
+        required: bool = True,
+    ) -> bytes | None:
+        entry = git_output(
+            repository, "ls-tree", treeish, filename
+        ).strip()
+        if not entry:
+            if required:
+                raise RuntimeError(
+                    f"pinned GGML {filename} is missing from {treeish}"
+                )
+            return None
+
+        expected_entry = (
+            rf"100644 blob [0-9a-f]{{40}}\t{re.escape(filename)}"
+        )
+        if re.fullmatch(expected_entry, entry) is None:
+            raise RuntimeError(
+                f"pinned GGML {filename} is not a regular safe file"
+            )
+
+        return git_output(
+            repository, "show", f"{treeish}:{filename}", binary=True
+        )
 
     try:
-        parent_entry = subprocess.run(
-            ["git", "-C", str(source), "ls-tree", "HEAD", "ggml"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        ).stdout.strip()
-
+        parent_entry = git_output(
+            source, "ls-tree", "HEAD", "ggml"
+        ).strip()
         match = re.fullmatch(
-            r"160000 commit ([0-9a-f]{40})\tggml",
+            r"(160000 commit|040000 tree) ([0-9a-f]{40})\tggml",
             parent_entry,
         )
         if match is None:
             raise RuntimeError(
-                "pinned whisper.cpp does not contain the expected GGML gitlink"
-            )
-        expected_commit = match.group(1)
-
-        actual_commit = subprocess.run(
-            ["git", "-C", str(ggml_source), "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        ).stdout.strip()
-        if actual_commit != expected_commit:
-            raise RuntimeError(
-                "GGML submodule HEAD differs from the pinned whisper.cpp gitlink"
+                "pinned whisper.cpp has no supported GGML tree or gitlink"
             )
 
-        cmake_path = ggml_source / "CMakeLists.txt"
-        if cmake_path.is_symlink() or not cmake_path.is_file():
-            raise RuntimeError("pinned GGML CMakeLists.txt is missing or unsafe")
+        layout, pinned_object = match.groups()
 
-        cmake_text = cmake_path.read_text(encoding="utf-8")
+        if layout == "160000 commit":
+            actual_object = git_output(
+                ggml_source, "rev-parse", "HEAD"
+            ).strip()
+            if actual_object != pinned_object:
+                raise RuntimeError(
+                    "GGML submodule HEAD differs from the pinned whisper.cpp gitlink"
+                )
+
+            cmake_blob = pinned_blob(
+                ggml_source, pinned_object, "CMakeLists.txt"
+            )
+            source_license = pinned_blob(
+                ggml_source, pinned_object, "LICENSE", required=False
+            )
+        else:
+            actual_object = git_output(
+                source, "rev-parse", "HEAD:ggml"
+            ).strip()
+            if actual_object != pinned_object:
+                raise RuntimeError(
+                    "GGML tracked tree differs from the pinned whisper.cpp tree"
+                )
+
+            cmake_blob = pinned_blob(
+                source, "HEAD", "ggml/CMakeLists.txt"
+            )
+            source_license = pinned_blob(
+                source, "HEAD", "ggml/LICENSE", required=False
+            )
+
+        cmake_text = cmake_blob.decode("utf-8")
         version_parts = {}
         for component in ("MAJOR", "MINOR", "PATCH"):
             values = re.findall(
@@ -172,26 +230,16 @@ def _resolve_pinned_ggml_license(
             version_parts[component] = values[0]
 
         version = ".".join(
-            version_parts[component] for component in ("MAJOR", "MINOR", "PATCH")
+            version_parts[item] for item in ("MAJOR", "MINOR", "PATCH")
         )
         if version != "0.26.0":
             raise RuntimeError(
                 f"root GGML license is for v0.26.0 but pinned source reports v{version}"
             )
 
-        pinned_license = subprocess.run(
-            [
-                "git", "-C", str(ggml_source),
-                "show", f"{expected_commit}:LICENSE",
-            ],
-            check=True,
-            capture_output=True,
-            timeout=20,
-        ).stdout
-
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
         raise RuntimeError(
-            f"cannot verify pinned GGML submodule LICENSE blob: {exc}"
+            f"cannot verify pinned GGML source and license evidence: {exc}"
         ) from exc
 
     vendored = repo_root / "licenses" / "third-party" / "ggml" / "LICENSE"
@@ -204,21 +252,39 @@ def _resolve_pinned_ggml_license(
     if provenance.is_symlink() or not provenance.is_file():
         raise RuntimeError("root GGML provenance record is missing or unsafe")
 
-    if vendored.read_bytes() != pinned_license:
+    vendored_bytes = vendored.read_bytes()
+    actual_sha = hashlib.sha256(vendored_bytes).hexdigest()
+    if actual_sha != "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d":
         raise RuntimeError(
-            "root GGML license differs from the exact pinned submodule LICENSE blob"
+            "root GGML license SHA-256 differs from the pinned upstream license"
         )
 
-    source_record = provenance.read_text(encoding="utf-8")
-    if (
-        "ggml-org/ggml" not in source_record
-        or "0.26.0" not in source_record
-        or "d7cb574" not in source_record
-    ):
-        raise RuntimeError("GGML provenance does not identify upstream v0.26.0")
+    provenance_lines = provenance.read_text(encoding="utf-8").splitlines()
+    required_provenance = {
+        "Upstream project: ggml-org/ggml",
+        "Upstream version: 0.26.0",
+        "Upstream commit: d7cb574",
+        "Upstream license: https://raw.githubusercontent.com/ggml-org/ggml/d7cb574/LICENSE",
+        "Upstream license SHA-256: 94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+    }
+    if not required_provenance.issubset(set(provenance_lines)):
+        raise RuntimeError(
+            "GGML provenance does not match the pinned upstream v0.26.0 license"
+        )
 
-    return vendored, provenance, expected_commit
+    digest_lines = [
+        line for line in provenance_lines
+        if line.startswith("Upstream license SHA-256:")
+    ]
+    if len(digest_lines) != 1:
+        raise RuntimeError("GGML provenance has a duplicate or missing license digest")
 
+    if source_license is not None and vendored_bytes != source_license:
+        raise RuntimeError(
+            "root GGML license differs from the exact pinned source LICENSE blob"
+        )
+
+    return vendored, provenance, pinned_object
 
 def _collect_whisper_notices(
     repo_root: Path,

@@ -171,7 +171,8 @@ jobs:
           LIBRARY_DYNAMIC="$(readelf -d "$TEST_ROOT/lib/libprobe-consumer.so")"
           printf '%s\n' "$LIBRARY_DYNAMIC"
           grep -Fq '(RPATH)' <<<"$LIBRARY_DYNAMIC"
-          grep -Fq "[\$ORIGIN]" <<<"$LIBRARY_DYNAMIC"
+          # shellcheck disable=SC2016
+          grep -Fq '[$ORIGIN]' <<<"$LIBRARY_DYNAMIC"
           if grep -Fq '(RUNPATH)' <<<"$LIBRARY_DYNAMIC"; then
             echo "STOP: shared object has DT_RUNPATH instead of DT_RPATH." >&2
             exit 1
@@ -186,8 +187,9 @@ jobs:
           grep -Fq \
             "libprobe-dependency.so => $TEST_ROOT/lib/libprobe-dependency.so" \
             <<<"$LIBRARY_DEPENDENCIES"
-          printf '%s\n' "PASS: shared-library \$ORIGIN DT_RPATH resolves its private dependency without LD_LIBRARY_PATH."
-          printf "PASS: literal \$ORIGIN/../lib DT_RPATH resolves the private library without LD_LIBRARY_PATH.\\n"
+          # shellcheck disable=SC2016
+          printf 'PASS: shared-library $%s DT_RPATH resolves its private dependency without LD_LIBRARY_PATH.\n' ORIGIN
+          printf '%s\n' "PASS: literal \$ORIGIN/../lib DT_RPATH resolves the private library without LD_LIBRARY_PATH."
 
   select_linux_matrix:
     name: Select Linux qualification architecture(s)

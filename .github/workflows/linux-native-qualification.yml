@@ -105,7 +105,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential binutils patchelf
 
-      - name: Prove literal ORIGIN DT_RPATH resolves without environment overrides
+      - name: Prove executable and shared-library ORIGIN DT_RPATH resolve without environment overrides
         shell: bash
         run: |
           set -euo pipefail
@@ -141,6 +141,52 @@ jobs:
             "$TEST_ROOT/bin/probe"
 
           env -u LD_LIBRARY_PATH PATH=/usr/bin:/bin "$TEST_ROOT/bin/probe"
+          mkdir -p "$TEST_ROOT/lib"
+          cat > "$TEST_ROOT/dependency.c" <<'C_SOURCE'
+          int rdt_private_dependency(void) { return 42; }
+          C_SOURCE
+          cat > "$TEST_ROOT/consumer.c" <<'C_SOURCE'
+          extern int rdt_private_dependency(void);
+          int rdt_private_consumer(void) {
+            return rdt_private_dependency();
+          }
+          C_SOURCE
+
+          cc -fPIC -shared "$TEST_ROOT/dependency.c" \
+            -Wl,-soname,libprobe-dependency.so \
+            -o "$TEST_ROOT/lib/libprobe-dependency.so"
+          cc -fPIC -shared "$TEST_ROOT/consumer.c" \
+            -L"$TEST_ROOT/lib" -lprobe-dependency \
+            -Wl,-soname,libprobe-consumer.so \
+            -o "$TEST_ROOT/lib/libprobe-consumer.so"
+
+          INITIAL_LIBRARY_DYNAMIC="$(readelf -d "$TEST_ROOT/lib/libprobe-consumer.so")"
+          if grep -E '\((RPATH|RUNPATH)\)' <<<"$INITIAL_LIBRARY_DYNAMIC"; then
+            echo "STOP: synthetic shared object unexpectedly has an RPATH/RUNPATH." >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/backend/linux/scripts/set-private-ffmpeg-rpath.sh" \
+            --library "$TEST_ROOT/lib/libprobe-consumer.so"
+          LIBRARY_DYNAMIC="$(readelf -d "$TEST_ROOT/lib/libprobe-consumer.so")"
+          printf '%s\n' "$LIBRARY_DYNAMIC"
+          grep -Fq '(RPATH)' <<<"$LIBRARY_DYNAMIC"
+          grep -Fq '[$ORIGIN]' <<<"$LIBRARY_DYNAMIC"
+          if grep -Fq '(RUNPATH)' <<<"$LIBRARY_DYNAMIC"; then
+            echo "STOP: shared object has DT_RUNPATH instead of DT_RPATH." >&2
+            exit 1
+          fi
+
+          LIBRARY_DEPENDENCIES="$(env -u LD_LIBRARY_PATH ldd "$TEST_ROOT/lib/libprobe-consumer.so")"
+          printf '%s\n' "$LIBRARY_DEPENDENCIES"
+          if grep -q 'not found' <<<"$LIBRARY_DEPENDENCIES"; then
+            echo "STOP: shared-library sibling RPATH did not resolve its dependency." >&2
+            exit 1
+          fi
+          grep -Fq \
+            "libprobe-dependency.so => $TEST_ROOT/lib/libprobe-dependency.so" \
+            <<<"$LIBRARY_DEPENDENCIES"
+          printf 'PASS: shared-library $ORIGIN DT_RPATH resolves its private dependency without LD_LIBRARY_PATH.\n'
           printf "PASS: literal \$ORIGIN/../lib DT_RPATH resolves the private library without LD_LIBRARY_PATH.\\n"
 
   select_linux_matrix:

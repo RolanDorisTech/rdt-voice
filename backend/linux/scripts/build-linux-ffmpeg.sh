@@ -263,6 +263,67 @@ done < <(find "$PREFIX/lib" -type l -print0)
 
 FFMPEG_DEP_PATTERN='^[[:space:]]*(lib(av|sw|postproc)[^[:space:]]*)[[:space:]]+=>[[:space:]]+(/[^[:space:]]+)'
 
+echo "--- Apply sibling DT_RPATH to private FFmpeg shared libraries"
+PRIVATE_FFMPEG_SHARED_LIBRARY_COUNT=0
+while IFS= read -r -d '' library; do
+  echo "--- $library"
+  "$SCRIPT_DIR/set-private-ffmpeg-rpath.sh" --library "$library"
+
+  DYNAMIC="$(readelf -d "$library")"
+  if ! grep -Fq '(RPATH)' <<<"$DYNAMIC" ||
+     ! grep -Fq '[$ORIGIN]' <<<"$DYNAMIC"; then
+    echo "STOP: private FFmpeg library lacks sibling DT_RPATH: $library" >&2
+    exit 1
+  fi
+  if grep -Fq '(RUNPATH)' <<<"$DYNAMIC"; then
+    echo "STOP: private FFmpeg library contains DT_RUNPATH: $library" >&2
+    exit 1
+  fi
+
+  if ! DEPENDENCIES="$(env -u LD_LIBRARY_PATH ldd "$library")"; then
+    echo "STOP: ldd failed for private FFmpeg shared library: $library" >&2
+    exit 1
+  fi
+  printf '%s\n' "$DEPENDENCIES"
+  if grep -q 'not found' <<<"$DEPENDENCIES"; then
+    echo "STOP: unresolved dependency in private FFmpeg shared library: $library" >&2
+    exit 1
+  fi
+
+  while IFS= read -r dependency_line; do
+    if [[ "$dependency_line" =~ $FFMPEG_DEP_PATTERN ]]; then
+      dependency_path="${BASH_REMATCH[3]}"
+      resolved_dependency="$(readlink -e -- "$dependency_path" || true)"
+      case "$resolved_dependency" in
+        "$PRIVATE_FFMPEG_LIB_DIR"/*)
+          if [[ ! -f "$resolved_dependency" ]]; then
+            echo "STOP: private FFmpeg dependency is not a regular file: $dependency_path" >&2
+            exit 1
+          fi
+          ;;
+        *)
+          echo "STOP: FFmpeg dependency resolved outside private prefix: $dependency_path -> ${resolved_dependency:-unresolved}" >&2
+          exit 1
+          ;;
+      esac
+    fi
+  done <<<"$DEPENDENCIES"
+
+  PRIVATE_FFMPEG_SHARED_LIBRARY_COUNT=$((PRIVATE_FFMPEG_SHARED_LIBRARY_COUNT + 1))
+done < <(
+  find "$PREFIX/lib" -maxdepth 1 -type f \
+    \( -name 'libav*.so*' -o -name 'libsw*.so*' -o -name 'libpostproc*.so*' \) \
+    -print0
+)
+
+if [[ "$PRIVATE_FFMPEG_SHARED_LIBRARY_COUNT" -lt 1 ]]; then
+  echo "STOP: no private FFmpeg shared-library ELF objects were patched." >&2
+  exit 1
+fi
+printf 'PRIVATE_FFMPEG_SHARED_LIBRARY_RPATH_COUNT=%s\n' \
+  "$PRIVATE_FFMPEG_SHARED_LIBRARY_COUNT"
+echo "PRIVATE_FFMPEG_SHARED_LIBRARY_DEPENDENCIES=PASS"
+
 for binary in "$PREFIX/bin/ffmpeg" "$PREFIX/bin/ffprobe"; do
   echo "--- $binary"
 

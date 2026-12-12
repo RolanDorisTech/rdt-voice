@@ -7,6 +7,40 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class LinuxTlsTauriResourceContractTests(unittest.TestCase):
+    def test_private_ffmpeg_shared_objects_receive_sibling_origin_rpath(self):
+        helper = (
+            ROOT / "backend/linux/scripts/set-private-ffmpeg-rpath.sh"
+        ).read_text(encoding="utf-8")
+        builder = (
+            ROOT / "backend/linux/scripts/build-linux-ffmpeg.sh"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('elif (($# == 2)) && [[ "$1" == "--library" ]]; then', helper)
+        self.assertIn("PRIVATE_RPATH='$ORIGIN'", helper)
+        self.assertIn("PRIVATE_RPATH='$ORIGIN/../lib'", helper)
+        self.assertIn("grep -Fq '(SONAME)'", helper)
+        self.assertIn(
+            '"$SCRIPT_DIR/set-private-ffmpeg-rpath.sh" --library "$library"',
+            builder,
+        )
+        self.assertIn("PRIVATE_FFMPEG_SHARED_LIBRARY_RPATH_COUNT=", builder)
+        self.assertIn("PRIVATE_FFMPEG_SHARED_LIBRARY_DEPENDENCIES=PASS", builder)
+
+    def test_linux_rpath_gate_proves_shared_library_dependency_resolution(self):
+        workflow = (
+            ROOT / ".github/workflows/linux-native-qualification.yml"
+        ).read_text(encoding="utf-8")
+        start = workflow.index(
+            "      - name: Prove executable and shared-library ORIGIN DT_RPATH"
+        )
+        end = workflow.index("  select_linux_matrix:", start)
+        step = workflow[start:end]
+
+        self.assertIn('--library "$TEST_ROOT/lib/libprobe-consumer.so"', step)
+        self.assertIn("env -u LD_LIBRARY_PATH ldd", step)
+        self.assertIn("libprobe-dependency.so", step)
+        self.assertIn("grep -Fq '[$ORIGIN]'", step)
+
     def test_linux_override_maps_the_notice_directory(self):
         config = json.loads(
             (ROOT / "rdt_connect/src-tauri/tauri.linux.conf.json").read_text(

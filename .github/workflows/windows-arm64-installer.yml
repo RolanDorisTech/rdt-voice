@@ -42,6 +42,8 @@ jobs:
           PYCONTRACT
 
   build-cuda-arm64-worker:
+    outputs:
+      worker_artifact_id: ${{ steps.upload-cuda-worker.outputs.artifact-id }}
     name: Cross-build or safely reuse Windows ARM64 CUDA worker
     needs: updater-contract
     permissions:
@@ -163,6 +165,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 CUDA worker build failed.' }
 
       - name: Upload verified ARM64 CUDA worker
+        id: upload-cuda-worker
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rdt-windows-arm64-cuda-worker-${{ github.run_id }}-${{ github.run_attempt }}
@@ -239,7 +242,7 @@ jobs:
       - name: Download verified ARM64 CUDA worker artifact
         uses: actions/download-artifact@v7.0.0
         with:
-          name: rdt-windows-arm64-cuda-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build-cuda-arm64-worker.outputs.worker_artifact_id }}
           path: ${{ runner.temp }}/rdt-prebuilt-arm64-cuda
 
       - name: Validate downloaded ARM64 CUDA worker artifact

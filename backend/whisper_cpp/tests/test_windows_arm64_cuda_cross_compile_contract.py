@@ -180,7 +180,7 @@ class WindowsArm64CudaArtifactHandoffContractTests(unittest.TestCase):
         self.assertIsNotNone(package_match)
         package = package_match.group("package")
         self.assertIn("uses: actions/download-artifact@v7.0.0", package)
-        self.assertIn("name: rdt-windows-arm64-cuda-worker", package)
+        self.assertIn("artifact-ids: ${{ needs.build-cuda-arm64-worker.outputs.worker_artifact_id }}", package)
         self.assertIn("RDT_PREBUILT_CUDA_WORKER=$worker", package)
         self.assertIn("RDT_PREBUILT_CUDA_WORKER_MANIFEST=$manifest", package)
         self.assertNotIn("gh run download", package)
@@ -202,6 +202,42 @@ class WindowsArm64CudaArtifactHandoffContractTests(unittest.TestCase):
         self.assertIn("Hostx64", builder)
         self.assertIn("arm64", builder)
 
+
+
+    def test_package_uses_successful_producer_artifact_id_across_partial_reruns(self):
+        workflow = Path(".github/workflows/windows-arm64-installer.yml").read_text(
+            encoding="utf-8"
+        )
+        worker_match = re.search(
+            r"(?ms)^  build-cuda-arm64-worker:\s*\n(?P<body>.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)",
+            workflow,
+        )
+        self.assertIsNotNone(worker_match)
+        worker_job = worker_match.group("body")
+        self.assertIn(
+            "worker_artifact_id: ${{ steps.upload-cuda-worker.outputs.artifact-id }}",
+            worker_job,
+        )
+        self.assertIn("id: upload-cuda-worker", worker_job)
+
+        package_match = re.search(
+            r"(?ms)^  package:\s*\n(?P<body>.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)",
+            workflow,
+        )
+        self.assertIsNotNone(package_match)
+        package = package_match.group("body")
+        self.assertIn(
+            "artifact-ids: ${{ needs.build-cuda-arm64-worker.outputs.worker_artifact_id }}",
+            package,
+        )
+
+        download_match = re.search(
+            r"(?ms)^      - name: Download verified ARM64 CUDA worker artifact\s*\n"
+            r"(?P<step>.*?)(?=^      - name:|\Z)",
+            package,
+        )
+        self.assertIsNotNone(download_match)
+        self.assertNotIn("github.run_attempt", download_match.group("step"))
 
 class WindowsArm64CudaCrossRunReuseContractTests(unittest.TestCase):
     def test_cross_run_worker_reuse_is_validated_before_build_skip(self):
@@ -230,7 +266,7 @@ class WindowsArm64CudaCrossRunReuseContractTests(unittest.TestCase):
         self.assertIn("--source-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}'", build)
         self.assertIn("--source-artifact-name '${{ steps.find-cuda-worker.outputs.artifact_name }}'", build)
         attempt_qualified_name = "rdt-windows-arm64-cuda-worker-${{ github.run_id }}-${{ github.run_attempt }}"
-        self.assertEqual(workflow.count(attempt_qualified_name), 2)
+        self.assertEqual(workflow.count(attempt_qualified_name), 1)
         self.assertIn("--source-attempt", build)
         self.assertLess(build.index("$helper verify"),
                         build.index("if: steps.stage-cuda-worker.outcome != 'success'"))

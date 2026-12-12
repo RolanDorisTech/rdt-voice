@@ -798,25 +798,61 @@ def find_candidate(
     query = urllib.parse.urlencode({"branch": branch, "per_page": 100})
     run_rows: list[tuple[dict[str, Any], str]] = []
     seen_runs: set[tuple[str, str]] = set()
-    for path in paths:
-        encoded = urllib.parse.quote(path, safe="/")
+    reported_total_count = 0
+    page_size = 100
+    page_limit = 10
+
+    for page in range(1, page_limit + 1):
         runs_doc = _api_json(
             api_url, token,
-            f"/repos/{repository}/actions/workflows/{encoded}/runs?{query}",
+            f"/repos/{repository}/actions/runs?{query}&page={page}",
         )
-        runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
+        if not isinstance(runs_doc, dict):
+            raise ArtifactError("GitHub returned a malformed repository workflow-run listing")
+
+        runs = runs_doc.get("workflow_runs")
+        total_count = runs_doc.get("total_count")
         if not isinstance(runs, list):
-            raise ArtifactError(f"GitHub returned a malformed run listing for {path}")
+            raise ArtifactError("GitHub repository workflow-run list is malformed")
+        if isinstance(total_count, bool) or not isinstance(total_count, int) or total_count < 0:
+            raise ArtifactError("GitHub repository workflow-run total_count is invalid")
+        if total_count < len(runs) or len(runs) > page_size:
+            raise ArtifactError("GitHub repository workflow-run page has inconsistent pagination")
+
+        reported_total_count = max(reported_total_count, total_count)
+
         for run in runs:
             if not isinstance(run, dict):
                 continue
-            actual_path = run.get("path") or path
-            if actual_path != path:
+
+            producer_path = run.get("path")
+            if producer_path not in paths:
                 continue
-            identity = (str(run.get("id") or ""), str(run.get("run_attempt") or ""))
+
+            run_id = str(run.get("id") or "")
+            run_attempt = str(run.get("run_attempt") or "")
+            if not run_id.isdigit() or int(run_id) <= 0:
+                continue
+            if not run_attempt.isdigit() or int(run_attempt) <= 0:
+                continue
+
+            identity = (run_id, run_attempt)
             if identity not in seen_runs:
                 seen_runs.add(identity)
-                run_rows.append((run, path))
+                run_rows.append((run, producer_path))
+
+        if len(run_rows) >= 60:
+            break
+        if not runs or page * page_size >= total_count:
+            break
+        if len(runs) < page_size:
+            raise ArtifactError("GitHub returned a short workflow-run page before the final page")
+    else:
+        if reported_total_count > page_limit * page_size and len(run_rows) < 60:
+            raise ArtifactError(
+                "GitHub's 1,000-result repository run search limit was reached "
+                "before enough approved workflow runs were found"
+            )
 
     run_rows.sort(
         key=lambda item: (str(item[0].get("created_at", "")), int(item[0].get("id") or 0)),
@@ -827,6 +863,8 @@ def find_candidate(
         if not run_id.isdigit() or run_id == current_run_id:
             continue
         if run.get("status") != "completed" or run.get("head_branch") != branch:
+            continue
+        if run.get("event") in ("pull_request", "pull_request_target"):
             continue
         if run.get("path") is not None and run.get("path") != producer_path:
             continue

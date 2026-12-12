@@ -360,8 +360,13 @@ if (-not (Test-Path -LiteralPath $embeddedWeb -PathType Container) -or
     -not (Test-Path -LiteralPath $embeddedWebManifest -PathType Leaf)) {
   throw 'Verified Dev13/R99 embedded web resources or manifest are missing.'
 }
-& node (Join-Path $RdtConnectScriptDir 'check-embedded-rdt-voice.mjs')
-if ($LASTEXITCODE -ne 0) { throw 'Embedded Dev13/R99 resources failed verification before Windows packaging.' }
+Push-Location $ProjectDir
+try {
+  & node (Join-Path $RdtConnectScriptDir 'check-embedded-rdt-voice.mjs')
+  if ($LASTEXITCODE -ne 0) { throw 'Embedded Dev13/R99 resources failed verification before Windows packaging.' }
+} finally {
+  Pop-Location
+}
 
 # Include the complete Windows installation guide in packaged resources.
 foreach ($file in @('windows_installation_guide.html','rdt_connect_guide_icon.png','rdt_connect_guide.ico')) {

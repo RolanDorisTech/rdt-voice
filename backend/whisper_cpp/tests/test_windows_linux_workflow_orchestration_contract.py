@@ -198,3 +198,60 @@ def test_windows_installer_workflow_names_use_product_installer_name():
         workflow = (root / relative_path).read_text(encoding="utf-8")
         assert workflow.splitlines()[0] == expected_name
         assert "Test Installer" not in workflow.splitlines()[0]
+
+def test_native_cpu_smoke_sets_backend_import_root_on_windows_and_linux():
+    from pathlib import Path
+
+    workflow_path = (
+        Path(__file__).resolve().parents[3]
+        / ".github"
+        / "workflows"
+        / "native-ggml-cpu-smoke.yml"
+    )
+    lines = workflow_path.read_text(encoding="utf-8").splitlines()
+
+    marker = "      - name: Run cross-platform GGML/backend contract tests"
+    starts = [
+        index for index, line in enumerate(lines)
+        if line == marker
+    ]
+    assert len(starts) == 2
+
+    blocks = []
+    for start in starts:
+        end = next(
+            (
+                index for index in range(start + 1, len(lines))
+                if lines[index].startswith("      - name: ")
+            ),
+            len(lines),
+        )
+        blocks.append(lines[start:end])
+
+    windows = [
+        block for block in blocks
+        if "        shell: pwsh" in block
+        and "        if: runner.os == 'Windows'" in block
+    ]
+    linux = [
+        block for block in blocks
+        if "        shell: bash" in block
+        and "        if: runner.os == 'Linux'" in block
+    ]
+
+    assert len(windows) == 1
+    assert len(linux) == 1
+
+    expected_env = [
+        "        env:",
+        "          PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp",
+    ]
+
+    for block in (windows[0], linux[0]):
+        env_positions = [
+            index for index, line in enumerate(block)
+            if line == "        env:"
+        ]
+        assert len(env_positions) == 1
+        position = env_positions[0]
+        assert block[position:position + 2] == expected_env

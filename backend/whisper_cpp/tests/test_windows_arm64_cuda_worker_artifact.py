@@ -39,6 +39,18 @@ WORKFLOW_REF = (
 )
 
 
+def global_runs_doc(document, default_path=artifact.WORKFLOW_PATH):
+    normalized = copy.deepcopy(document)
+    rows = normalized.get("workflow_runs")
+    if not isinstance(rows, list):
+        raise AssertionError("test fixture workflow_runs must be a list")
+    for row in rows:
+        if isinstance(row, dict) and "path" not in row:
+            row["path"] = default_path
+    normalized["total_count"] = len(rows)
+    return normalized
+
+
 def make_environment(**overrides):
     environment = {
         "cuda_architectures": "75-real;86-real;89-virtual",
@@ -468,8 +480,8 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         }
 
         def fake_api(_api_url, _token, path):
-            if "/workflows/" in path:
-                return runs
+            if "/actions/runs?" in path:
+                return global_runs_doc(runs)
             if "/attempts/" in path:
                 return jobs[path.split("/runs/")[1].split("/")[0]]
             if "/runs/300/" in path:
@@ -477,7 +489,6 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
             if "/runs/299/" in path:
                 return artifacts["299"]
             raise AssertionError(path)
-
         with patch.object(artifact, "_api_json", side_effect=fake_api):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
@@ -514,14 +525,13 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         }]}
 
         def fake_api(_api_url, _token, path):
-            if "/workflows/" in path:
-                return run
+            if "/actions/runs?" in path:
+                return global_runs_doc(run)
             if "/attempts/" in path:
                 return jobs
             if "/runs/410/artifacts" in path:
                 return artifacts
             raise AssertionError(path)
-
         with patch.object(artifact, "_api_json", side_effect=fake_api):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
@@ -578,19 +588,27 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         }]}
         queried = []
 
+        secondary_run = {
+            "id": 509,
+            "path": artifact.WORKFLOW_PATHS[1],
+            "status": "in_progress",
+            "head_branch": "release-branch",
+            "created_at": "2026-12-10T11:00:00Z",
+            "run_attempt": 1,
+        }
+
         def fake_api(_api_url, _token, path):
-            if "/workflows/" in path:
+            if "/actions/runs?" in path:
                 queried.append(path)
-                if artifact.WORKFLOW_PATHS[0] in path:
-                    return {"workflow_runs": [run]}
-                if artifact.WORKFLOW_PATHS[1] in path:
-                    return {"workflow_runs": []}
+                return {
+                    "total_count": 2,
+                    "workflow_runs": [run, secondary_run],
+                }
             if "/attempts/" in path:
                 return jobs
             if "/runs/510/artifacts" in path:
                 return artifacts
             raise AssertionError(path)
-
         with patch.object(artifact, "_api_json", side_effect=fake_api):
             result = artifact.find_candidate(
                 api_url="https://api.github.com",
@@ -600,11 +618,140 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
                 current_run_id="511",
                 workflow_paths=artifact.WORKFLOW_PATHS,
             )
-        self.assertEqual(len(queried), 2)
+        self.assertEqual(len(queried), 1)
+        self.assertIn("/actions/runs?", queried[0])
+        self.assertIn("branch=release-branch", queried[0])
+        self.assertEqual(
+            {run["path"] for run in (run, secondary_run)},
+            set(artifact.WORKFLOW_PATHS),
+        )
         self.assertEqual(result["artifact_id"], "9510")
         self.assertEqual(result["artifact_digest"], digest)
         self.assertEqual(result["workflow_path"], artifact.WORKFLOW_PATHS[0])
 
+
+    def test_selector_paginates_repository_run_list_to_find_approved_worker(self):
+        unrelated_runs = [
+            {
+                "id": 1000 + index,
+                "path": ".github/workflows/unrelated.yml",
+                "status": "completed",
+            }
+            for index in range(100)
+        ]
+        candidate = {
+            "id": 530,
+            "path": artifact.WORKFLOW_PATHS[0],
+            "status": "completed",
+            "conclusion": "failure",
+            "head_branch": "release-branch",
+            "head_sha": "a" * 40,
+            "head_repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "created_at": "2026-12-11T12:00:00Z",
+            "run_attempt": 1,
+        }
+        jobs = {"jobs": [{
+            "name": artifact.WORKER_JOB_NAME,
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+            "steps": [{
+                "name": artifact.WORKER_UPLOAD_STEP_NAME,
+                "status": "completed",
+                "conclusion": "success",
+            }],
+        }]}
+        artifacts = {"artifacts": [{
+            "id": 9530,
+            "name": "rdt-windows-arm64-cuda-worker-530-1",
+            "expired": False,
+            "size_in_bytes": 1000,
+            "digest": "sha256:" + "e" * 64,
+            "workflow_run": {
+                "id": 530,
+                "head_branch": "release-branch",
+                "head_sha": "a" * 40,
+                "run_attempt": 1,
+                "path": artifact.WORKFLOW_PATHS[0],
+            },
+        }]}
+        queried = []
+
+        def fake_api(_api_url, _token, path):
+            if "/actions/runs?" in path:
+                queried.append(path)
+                if path.endswith("&page=1"):
+                    return {"total_count": 101, "workflow_runs": unrelated_runs}
+                if path.endswith("&page=2"):
+                    return {"total_count": 101, "workflow_runs": [candidate]}
+            if "/attempts/" in path:
+                return jobs
+            if "/runs/530/artifacts" in path:
+                return artifacts
+            raise AssertionError(path)
+
+        with patch.object(artifact, "_api_json", side_effect=fake_api):
+            result = artifact.find_candidate(
+                api_url="https://api.github.com",
+                token="token",
+                repository="RolanDorisTech/rdt-voice",
+                branch="release-branch",
+                current_run_id="531",
+                workflow_paths=artifact.WORKFLOW_PATHS,
+            )
+        self.assertEqual(len(queried), 2)
+        self.assertTrue(queried[0].endswith("&page=1"))
+        self.assertTrue(queried[1].endswith("&page=2"))
+        self.assertEqual(result["artifact_id"], "9530")
+        self.assertEqual(result["workflow_path"], artifact.WORKFLOW_PATHS[0])
+
+    def test_selector_does_not_infer_workflow_path_from_an_unattributed_run(self):
+        run_without_path = {
+            "id": 540,
+            "status": "completed",
+            "head_branch": "release-branch",
+            "head_sha": "b" * 40,
+            "head_repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "created_at": "2026-12-11T12:00:00Z",
+            "run_attempt": 1,
+        }
+        response = {"total_count": 1, "workflow_runs": [run_without_path]}
+        with patch.object(artifact, "_api_json", return_value=response):
+            result = artifact.find_candidate(
+                api_url="https://api.github.com",
+                token="token",
+                repository="RolanDorisTech/rdt-voice",
+                branch="release-branch",
+                current_run_id="541",
+                workflow_paths=artifact.WORKFLOW_PATHS,
+            )
+        self.assertIsNone(result)
+
+    def test_selector_rejects_same_repository_pull_request_runs(self):
+        run = {
+            "id": 550,
+            "path": artifact.WORKFLOW_PATHS[0],
+            "event": "pull_request",
+            "status": "completed",
+            "head_branch": "release-branch",
+            "head_sha": "c" * 40,
+            "head_repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "repository": {"full_name": "RolanDorisTech/rdt-voice"},
+            "created_at": "2026-12-11T12:00:00Z",
+            "run_attempt": 1,
+        }
+        with patch.object(artifact, "_api_json", return_value=global_runs_doc({"workflow_runs": [run]})):
+            result = artifact.find_candidate(
+                api_url="https://api.github.com",
+                token="token",
+                repository="RolanDorisTech/rdt-voice",
+                branch="release-branch",
+                current_run_id="551",
+                workflow_paths=artifact.WORKFLOW_PATHS,
+            )
+        self.assertIsNone(result)
 
     def test_selector_rejects_upload_step_that_is_not_completed(self):
         run = {"workflow_runs": [{
@@ -631,12 +778,11 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         }]}
 
         def fake_api(_api_url, _token, path):
-            if "/workflows/" in path:
-                return run
+            if "/actions/runs?" in path:
+                return global_runs_doc(run, artifact.WORKFLOW_PATHS[0])
             if "/attempts/" in path:
                 return jobs
             raise AssertionError(path)
-
         with patch.object(artifact, "_api_json", side_effect=fake_api):
             result = artifact.find_candidate(
                 api_url="https://api.github.com",
@@ -686,7 +832,7 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         ]
         for jobs in bad_jobs:
             with self.subTest(jobs=jobs):
-                with patch.object(artifact, "_api_json", side_effect=[run, jobs]):
+                with patch.object(artifact, "_api_json", side_effect=[global_runs_doc(run), jobs]):
                     result = artifact.find_candidate(
                         api_url="https://api.github.com", token="token",
                         repository="RolanDorisTech/rdt-voice", branch="release-branch",
@@ -699,7 +845,7 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         runs = {"workflow_runs": [
             {"id": 299, "status": "completed", "head_branch": "other-branch", "created_at": "2026-12-09T12:00:00Z"}
         ]}
-        with patch.object(artifact, "_api_json", return_value=runs):
+        with patch.object(artifact, "_api_json", return_value=global_runs_doc(runs)):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
@@ -717,7 +863,7 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
             "repository": {"full_name": "RolanDorisTech/rdt-voice"},
             "created_at": "2026-12-09T12:00:00Z", "run_attempt": 1,
         }]}
-        with patch.object(artifact, "_api_json", return_value=runs):
+        with patch.object(artifact, "_api_json", return_value=global_runs_doc(runs)):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
@@ -733,7 +879,7 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
             "repository": {"full_name": "RolanDorisTech/rdt-voice"},
             "created_at": "2026-12-09T12:00:00Z", "run_attempt": 1,
         }]}
-        with patch.object(artifact, "_api_json", return_value=runs):
+        with patch.object(artifact, "_api_json", return_value=global_runs_doc(runs)):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
@@ -754,7 +900,7 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
             "name": artifact.WORKER_JOB_NAME, "status": "completed", "conclusion": "failure", "run_attempt": 1,
             "steps": [{"name": artifact.WORKER_UPLOAD_STEP_NAME, "conclusion": "success", "status": "completed"}],
         }]}
-        with patch.object(artifact, "_api_json", side_effect=[runs, jobs]):
+        with patch.object(artifact, "_api_json", side_effect=[global_runs_doc(runs), jobs]):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",
@@ -767,7 +913,7 @@ class WindowsArm64CudaArtifactSelectorTests(unittest.TestCase):
         runs = {"workflow_runs": [
             {"id": 301, "status": "completed", "head_branch": "release-branch", "created_at": "2026-12-09T12:00:00Z"}
         ]}
-        with patch.object(artifact, "_api_json", return_value=runs):
+        with patch.object(artifact, "_api_json", return_value=global_runs_doc(runs)):
             result = artifact.find_candidate(
                 api_url="https://api.github.com", token="token",
                 repository="RolanDorisTech/rdt-voice", branch="release-branch",

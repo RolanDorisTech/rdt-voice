@@ -162,6 +162,34 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         self.assertLess(x64.index("generate-embedded-rdt-voice.py"), x64.index("Build frontend"))
         self.assertLess(arm64.index("generate-embedded-rdt-voice.py"), arm64.index("Build frontend"))
 
+    def test_windows_bundle_rechecks_embedded_resources_from_connect_root(self):
+        bundle = (CONNECT / "scripts/prepare-windows-bundle.ps1").read_text(
+            encoding="utf-8"
+        )
+        start = bundle.index("$embeddedWeb = Join-Path $ResourceRoot 'rdt_voice_web'")
+        end = bundle.index(
+            "# Include the complete Windows installation guide",
+            start,
+        )
+        verification = bundle[start:end]
+        invocation = (
+            "& node (Join-Path $RdtConnectScriptDir "
+            "'check-embedded-rdt-voice.mjs')"
+        )
+
+        self.assertIn("Push-Location $ProjectDir", verification)
+        self.assertIn("try {", verification)
+        self.assertIn(invocation, verification)
+        self.assertIn("} finally {\n  Pop-Location\n}", verification)
+        self.assertLess(
+            verification.index("Push-Location"),
+            verification.index(invocation),
+        )
+        self.assertLess(
+            verification.index(invocation),
+            verification.index("Pop-Location"),
+        )
+
     def test_linux_generates_dev13_r99_before_python_resource_dependent_tests(self):
         from pathlib import Path
 

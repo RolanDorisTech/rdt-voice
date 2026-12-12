@@ -58,6 +58,8 @@ jobs:
       - name: Run cross-platform GGML/backend contract tests
         shell: pwsh
         if: runner.os == 'Windows'
+        env:
+          PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
         run: |
           python -m unittest discover -s backend/whisper_cpp/tests -v
           if ($LASTEXITCODE -ne 0) { throw 'Shared GGML registry tests failed.' }
@@ -69,6 +71,8 @@ jobs:
       - name: Run cross-platform GGML/backend contract tests
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
         run: |
           set -euo pipefail
           python3 -m unittest discover -s backend/whisper_cpp/tests -v

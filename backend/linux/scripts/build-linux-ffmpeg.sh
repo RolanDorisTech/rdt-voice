@@ -213,14 +213,49 @@ if [[ ! -d "$PREFIX/lib" ]]; then
   exit 1
 fi
 
+PRIVATE_FFMPEG_PREFIX="$(readlink -e -- "$PREFIX" || true)"
+PRIVATE_FFMPEG_LIB_DIR="$(readlink -e -- "$PREFIX/lib" || true)"
+
+if [[ -n "$PRIVATE_FFMPEG_PREFIX" && -n "$PRIVATE_FFMPEG_LIB_DIR" ]]; then
+  :
+else
+  echo "STOP: private FFmpeg prefix or library directory cannot be canonicalized." >&2
+  exit 1
+fi
+
+case "$PRIVATE_FFMPEG_LIB_DIR" in
+  "$PRIVATE_FFMPEG_PREFIX"/lib)
+    ;;
+  *)
+    echo "STOP: private FFmpeg library directory is missing or resolves outside the private prefix." >&2
+    echo "Prefix: $PREFIX" >&2
+    echo "Resolved prefix: ${PRIVATE_FFMPEG_PREFIX:-unresolved}" >&2
+    echo "Resolved library directory: ${PRIVATE_FFMPEG_LIB_DIR:-unresolved}" >&2
+    exit 1
+    ;;
+esac
+
+if [[ -d "$PRIVATE_FFMPEG_LIB_DIR" ]]; then
+  :
+else
+  echo "STOP: canonical private FFmpeg library directory is missing: $PRIVATE_FFMPEG_LIB_DIR" >&2
+  exit 1
+fi
+
 echo "--- Verify private library symlink closure"
 while IFS= read -r -d '' link; do
-  resolved_link="$(readlink -f -- "$link" || true)"
+  resolved_link="$(readlink -e -- "$link" || true)"
   case "$resolved_link" in
-    "$PREFIX"/lib/*)
+    "$PRIVATE_FFMPEG_LIB_DIR"/*)
+      if [[ -f "$resolved_link" ]]; then
+        :
+      else
+        echo "STOP: private FFmpeg library symlink does not resolve to a regular file: $link -> $resolved_link" >&2
+        exit 1
+      fi
       ;;
     *)
-      echo "STOP: broken or external FFmpeg library symlink: $link -> $resolved_link" >&2
+      echo "STOP: broken or external FFmpeg library symlink: $link -> ${resolved_link:-unresolved}" >&2
       exit 1
       ;;
   esac
@@ -258,23 +293,19 @@ for binary in "$PREFIX/bin/ffmpeg" "$PREFIX/bin/ffprobe"; do
   while IFS= read -r dependency_line; do
     if [[ "$dependency_line" =~ $FFMPEG_DEP_PATTERN ]]; then
       dependency_path="${BASH_REMATCH[3]}"
+      resolved_dependency="$(readlink -e -- "$dependency_path" || true)"
 
-      case "$dependency_path" in
-        "$PREFIX"/lib/*)
-          ;;
-        *)
-          echo "STOP: FFmpeg library resolved outside private prefix: $dependency_path" >&2
-          exit 1
-          ;;
-      esac
-
-      resolved_dependency="$(readlink -f -- "$dependency_path" || true)"
       case "$resolved_dependency" in
-        "$PREFIX"/lib/*)
-          PRIVATE_FFMPEG_DEPENDENCY_COUNT=$((PRIVATE_FFMPEG_DEPENDENCY_COUNT + 1))
+        "$PRIVATE_FFMPEG_LIB_DIR"/*)
+          if [[ -f "$resolved_dependency" ]]; then
+            PRIVATE_FFMPEG_DEPENDENCY_COUNT=$((PRIVATE_FFMPEG_DEPENDENCY_COUNT + 1))
+          else
+            echo "STOP: private FFmpeg dependency is not a regular file: $dependency_path -> $resolved_dependency" >&2
+            exit 1
+          fi
           ;;
         *)
-          echo "STOP: FFmpeg library target escapes private prefix: $dependency_path -> $resolved_dependency" >&2
+          echo "STOP: FFmpeg library resolved outside private prefix: $dependency_path -> ${resolved_dependency:-unresolved}" >&2
           exit 1
           ;;
       esac

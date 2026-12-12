@@ -151,10 +151,50 @@ function Invoke-NativeVisibleProcess {
   )
 
   if ($FilePath -is [System.Array]) {
-    if ($FilePath.Count -ne 1) {
-      throw "Native process FilePath must resolve to exactly one executable path."
+    $candidatePaths = @(
+      foreach ($candidate in $FilePath) {
+        $candidateValue = $null
+
+        if ($candidate -is [string]) {
+          $candidateValue = $candidate
+        } elseif ($candidate -is [System.Management.Automation.CommandInfo]) {
+          $candidateValue = $candidate.Source
+          if ([string]::IsNullOrWhiteSpace([string]$candidateValue)) {
+            $candidateValue = $candidate.Path
+          }
+        } elseif ($candidate -is [System.IO.FileInfo]) {
+          $candidateValue = $candidate.FullName
+        } elseif ($null -ne $candidate) {
+          $sourceProperty = $candidate.PSObject.Properties['Source']
+          $pathProperty = $candidate.PSObject.Properties['Path']
+          if ($sourceProperty -and $sourceProperty.Value -is [string]) {
+            $candidateValue = $sourceProperty.Value
+          } elseif ($pathProperty -and $pathProperty.Value -is [string]) {
+            $candidateValue = $pathProperty.Value
+          }
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace([string]$candidateValue) -and
+            (Test-Path -LiteralPath $candidateValue -PathType Leaf)) {
+          (Resolve-Path -LiteralPath $candidateValue -ErrorAction Stop).Path
+        }
+      }
+    )
+
+    $uniqueCandidatePaths = @($candidatePaths | Select-Object -Unique)
+    if ($uniqueCandidatePaths.Count -eq 0) {
+      throw "Native process FilePath array contains no existing executable path."
     }
-    $FilePath = $FilePath[0]
+
+    # Preserve caller order: Get-Command/runner discovery order expresses
+    # executable precedence. Select the first existing path deterministically.
+    $FilePath = [string]$uniqueCandidatePaths[0]
+    if ($uniqueCandidatePaths.Count -gt 1) {
+      Write-Host (
+        "Native process resolved {0} executable candidates; selected first " +
+        "valid candidate in caller order: {1}"
+      ) -f $uniqueCandidatePaths.Count, $FilePath
+    }
   }
 
   if ($FilePath -is [System.Management.Automation.CommandInfo]) {
@@ -174,6 +214,11 @@ function Invoke-NativeVisibleProcess {
       $FilePath = $pathProperty.Value
     }
   }
+
+  if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+    throw "Native process FilePath does not identify an existing executable file."
+  }
+  $FilePath = (Resolve-Path -LiteralPath $FilePath -ErrorAction Stop).Path
 
   if ($FilePath -isnot [string] -or [string]::IsNullOrWhiteSpace($FilePath)) {
     throw "Native process FilePath did not resolve to a non-empty executable path."

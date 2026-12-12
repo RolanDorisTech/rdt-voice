@@ -684,6 +684,7 @@ jobs:
       - name: Build Linux Debian and signed AppImage artifacts (no publish)
         env:
           VITE_RDT_LAZY_LOCALES: "true"
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libcuda.so*"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -720,6 +721,10 @@ jobs:
           APPIMAGE_OFFSET="$("$APPIMAGE" --appimage-offset)"
           test -n "$APPIMAGE_OFFSET"
           unsquashfs -ll -offset "$APPIMAGE_OFFSET" "$APPIMAGE" > "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
+           if grep -Eq '(^|/)libcuda\.so(\.[0-9]+)*([[:space:]]|$)' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
+             echo "STOP: signed AppImage contains host NVIDIA driver library libcuda." >&2
+             exit 1
+           fi
           if ! grep -Eq 'libayatana-appindicator3\.so\.1|libappindicator3\.so\.1' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
             echo "AppImage tray library is missing"
             exit 1

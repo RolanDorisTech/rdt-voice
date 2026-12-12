@@ -155,6 +155,55 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         subprocess.run(["git", "clone", "--quiet", str(self.source_repo), str(clone)], check=True)
         return clone
 
+    def test_empty_regular_bundle_file_is_valid_and_invalid_metadata_is_rejected(self):
+        self._create_linux_bundle(self.source_repo)
+        empty_file = (
+            self.source_repo
+            / self.linux_roots[1]
+            / "empty-placeholder.bin"
+        )
+        empty_file.write_bytes(b"")
+
+        inventory = MODULE._bundle_inventory(
+            self.source_repo, self.linux_roots, "linux"
+        )
+        validated = MODULE._validate_bundle_inventory(
+            inventory, self.linux_roots, "linux"
+        )
+        relative_path = empty_file.relative_to(self.source_repo).as_posix()
+        record = next(
+            item for item in validated if item["path"] == relative_path
+        )
+
+        self.assertEqual(record["size_bytes"], 0)
+        self.assertEqual(record["sha256"], MODULE._sha256_file(empty_file))
+
+        for invalid_size in (-1, True):
+            malformed = [dict(item) for item in inventory]
+            next(
+                item for item in malformed if item["path"] == relative_path
+            )["size_bytes"] = invalid_size
+            with self.subTest(size_bytes=invalid_size):
+                with self.assertRaisesRegex(
+                    MODULE.BundleArtifactError,
+                    "bundle file size is invalid",
+                ):
+                    MODULE._validate_bundle_inventory(
+                        malformed, self.linux_roots, "linux"
+                    )
+
+        malformed_digest = [dict(item) for item in inventory]
+        next(
+            item for item in malformed_digest if item["path"] == relative_path
+        )["sha256"] = "g" * 64
+        with self.assertRaisesRegex(
+            MODULE.BundleArtifactError,
+            "bundle file SHA-256 is invalid",
+        ):
+            MODULE._validate_bundle_inventory(
+                malformed_digest, self.linux_roots, "linux"
+            )
+
     def test_linux_bundle_round_trip_preserves_executable_modes_and_symlinks(self):
         input_doc, manifest, manifest_path, archive = self._source_artifact("linux", "x64")
         stage_repo = self._clone_for_staging()
@@ -498,6 +547,21 @@ class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
         self.windows_x64 = (ROOT / ".github/workflows/windows-x64-installer.yml").read_text(encoding="utf-8")
         self.windows_arm64 = (ROOT / ".github/workflows/windows-arm64-installer.yml").read_text(encoding="utf-8")
         self.orchestrator = (ROOT / ".github/workflows/windows-linux-native-qualification.yml").read_text(encoding="utf-8")
+
+    def test_linux_appimage_excludes_host_nvidia_driver_library(self):
+        appimage_step = self.linux.split(
+            "      - name: Build Linux Debian and signed AppImage artifacts (no publish)\n",
+            1,
+        )[1].split("      - name:", 1)[0]
+        self.assertIn(
+            'LINUXDEPLOY_EXCLUDED_LIBRARIES: "libcuda.so*"',
+            appimage_step,
+        )
+        self.assertIn(r"libcuda\.so(\.[0-9]+)*", appimage_step)
+        self.assertIn(
+            "signed AppImage contains host NVIDIA driver library libcuda",
+            appimage_step,
+        )
 
     def test_linux_download_failure_falls_back_to_build_instead_of_failing_the_job(self):
         download = self.linux.split("      - name: Download reusable Linux backend bundle\n", 1)[1].split("      - name:", 1)[0]

@@ -36,6 +36,13 @@ LOCKFILE_PATHS = (
     "rdt_connect/.nvmrc",
 )
 
+# tauri_build::build() regenerates these derived capability schemas.
+# Their tracked source inputs (capabilities and Tauri configuration) remain
+# fingerprinted; generated schema output is not an immutable build input.
+GENERATED_SOURCE_PATH_PREFIXES = (
+    "rdt_connect/src-tauri/gen/schemas/",
+)
+
 
 def _git(root: pathlib.Path, *arguments: str) -> bytes:
     completed = subprocess.run(
@@ -107,6 +114,11 @@ def _source_fingerprint_entries(root: pathlib.Path) -> list[list[object]]:
             raise RuntimeError("Unmerged source index entry detected.")
 
         relative = _safe_relative(os.fsdecode(raw_path), "source")
+        if any(
+            relative.as_posix().startswith(prefix)
+            for prefix in GENERATED_SOURCE_PATH_PREFIXES
+        ):
+            continue
         path = root.joinpath(*relative.parts)
 
         if mode == "160000":

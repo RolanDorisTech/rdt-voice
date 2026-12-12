@@ -39,6 +39,15 @@ class NativeArtifactManifestTests(unittest.TestCase):
             "rdt_connect/package-lock.json": '{"lockfileVersion": 3}\n',
             "rdt_connect/.nvmrc": "24\n",
             "rdt_connect/scripts/native_build_artifact.py": "fixture helper\n",
+            "rdt_connect/src-tauri/capabilities/default.json": (
+                '{"identifier":"main","permissions":["core:default"]}\n'
+            ),
+            "rdt_connect/src-tauri/gen/schemas/desktop-schema.json": (
+                '{"schema":"desktop-v1"}\n'
+            ),
+            "rdt_connect/src-tauri/gen/schemas/mobile-schema.json": (
+                '{"schema":"mobile-v1"}\n'
+            ),
             "backend/source.py": "BACKEND_INPUT = 1\n",
             "site/_headers": "/ { X-Test: 1 }\n",
             "assets/fixture.txt": "asset input\n",
@@ -229,6 +238,63 @@ class NativeArtifactManifestTests(unittest.TestCase):
                 str(self.artifact),
                 metadata,
                 str(self.source_snapshot_path),
+            )
+
+    def test_tauri_generated_schemas_can_change_but_capability_inputs_cannot(self):
+        desktop_schema = self.root / (
+            "rdt_connect/src-tauri/gen/schemas/desktop-schema.json"
+        )
+        mobile_schema = self.root / (
+            "rdt_connect/src-tauri/gen/schemas/mobile-schema.json"
+        )
+        capability = self.root / (
+            "rdt_connect/src-tauri/capabilities/default.json"
+        )
+
+        snapshot = MODULE.load_and_verify_source_snapshot(
+            self.root, str(self.source_snapshot_path)
+        )
+        source_paths = {
+            entry[0] for entry in snapshot["source_fingerprint_entries"]
+        }
+        self.assertIn(
+            "rdt_connect/src-tauri/capabilities/default.json",
+            source_paths,
+        )
+        self.assertNotIn(
+            "rdt_connect/src-tauri/gen/schemas/desktop-schema.json",
+            source_paths,
+        )
+        self.assertNotIn(
+            "rdt_connect/src-tauri/gen/schemas/mobile-schema.json",
+            source_paths,
+        )
+
+        # Tauri legitimately rewrites generated schemas during native builds.
+        desktop_schema.write_text(
+            '{"schema":"desktop-v2","platform":"windows"}\n',
+            encoding="utf-8",
+        )
+        mobile_schema.write_text(
+            '{"schema":"mobile-v2","platform":"windows"}\n',
+            encoding="utf-8",
+        )
+        MODULE.load_and_verify_source_snapshot(
+            self.root, str(self.source_snapshot_path)
+        )
+
+        # Authoritative capability changes must still invalidate the snapshot.
+        capability.write_text(
+            '{"identifier":"main","permissions":["core:default","core:window:allow-set-title"]}\n',
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Tracked source changed after the prepared build snapshot: "
+            r".*capabilities/default\.json",
+        ):
+            MODULE.load_and_verify_source_snapshot(
+                self.root, str(self.source_snapshot_path)
             )
 
     def test_changed_working_tree_source_invalidates_reuse(self):

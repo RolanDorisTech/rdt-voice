@@ -321,7 +321,7 @@ jobs:
           Write-Host "CUDA_INSTALLER_MD5=$actual"
           $cudaLogDirectory = Join-Path $env:RUNNER_TEMP 'rdt-cuda-installer-logs'
           New-Item -ItemType Directory -Path $cudaLogDirectory -Force | Out-Null
-          $installerArgs = @('-s', 'nvcc_13.5', 'cudart_13.5', 'cccl_13.5', 'crt_13.5', 'cublas_13.5', 'cublas_dev_13.5')
+          $installerArgs = @('-s', 'nvcc_13.5', 'visual_studio_integration_13.5', 'cudart_13.5', 'cccl_13.5', 'crt_13.5', 'cublas_13.5', 'cublas_dev_13.5')
           $installerStdout = Join-Path $cudaLogDirectory 'cuda-installer.stdout.txt'
           $installerStderr = Join-Path $cudaLogDirectory 'cuda-installer.stderr.txt'
           $manifestPath = Join-Path $cudaLogDirectory 'cuda-installer-diagnostics.txt'
@@ -456,6 +456,7 @@ jobs:
           $inventoryPatterns = @(
             $defaultRoot,
             "$env:ProgramFiles\NVIDIA Corporation\Installer2\nvcc_13.5.*",
+            "$env:ProgramFiles\NVIDIA Corporation\Installer2\visual_studio_integration_13.5.*",
             "$env:windir\Temp\*\cuda_nvcc\nvcc"
           )
           foreach ($pattern in $inventoryPatterns) {
@@ -512,6 +513,21 @@ jobs:
           $nvccOutput = & $nvcc --version
           if ($LASTEXITCODE -ne 0 -or ($nvccOutput -join "`n") -notmatch "release 13\.5") { throw "CUDA compiler is not verified as version 13.5: $($nvccOutput -join `"; `")" }
           $nvccOutput
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "Visual Studio locator is missing: $vswhere"
+          }
+          $vsInstallation = & $vswhere -latest -products '*' -requires 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' -version '[18.0,19.0)' -property installationPath
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$vsInstallation)) {
+            throw 'Visual Studio 2026 x64 C++ tools were not located by vswhere.'
+          }
+          $cudaBuildCustomizations = Join-Path $vsInstallation 'MSBuild\Microsoft\VC\v180\BuildCustomizations'
+          $cudaVsProps = Join-Path $cudaBuildCustomizations 'CUDA 13.5.props'
+          if (-not (Test-Path -LiteralPath $cudaVsProps -PathType Leaf)) {
+            throw "CUDA 13.5 Visual Studio integration props are missing: $cudaVsProps"
+          }
+          Write-Host "CUDA_VS_BUILD_CUSTOMIZATIONS=$cudaBuildCustomizations"
+          Write-Host "CUDA_VS_INTEGRATION_PROPS=$cudaVsProps"
           "CUDA_PATH=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "CUDA_PATH_V13_5=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "CUDAToolkit_ROOT=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append

@@ -26,7 +26,7 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
         self.assertIn("Start-Process -FilePath $installer", step)
         self.assertIn("-Wait -PassThru", step)
         args_line = next(line for line in step.splitlines() if "$installerArgs =" in line)
-        for component in ("nvcc_13.5", "cudart_13.5", "cccl_13.5", "crt_13.5", "cublas_13.5", "cublas_dev_13.5"):
+        for component in ("nvcc_13.5", "visual_studio_integration_13.5", "cudart_13.5", "cccl_13.5", "crt_13.5", "cublas_13.5", "cublas_dev_13.5"):
             self.assertIn(component, args_line)
         self.assertIn("$installerStartedAt", step)
         self.assertIn("rdt-cuda-installer-logs", step)
@@ -84,12 +84,13 @@ class WindowsCudaInstallerDiagnosticsContractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         expected_components = (
-            "$installerArgs = @('-s', 'nvcc_13.5', 'cudart_13.5', "
+            "$installerArgs = @('-s', 'nvcc_13.5', 'visual_studio_integration_13.5', 'cudart_13.5', "
             "'cccl_13.5', 'crt_13.5', 'cublas_13.5', 'cublas_dev_13.5')"
         )
         self.assertIn(expected_components, workflow)
         for component in (
             "nvcc_13.5",
+            "visual_studio_integration_13.5",
             "cudart_13.5",
             "cccl_13.5",
             "crt_13.5",
@@ -123,3 +124,65 @@ class WindowsCudaInstallerDiagnosticsContractTests(unittest.TestCase):
             "path: ${{ runner.temp }}/rdt-cuda-installer-logs/",
             workflow,
         )
+
+
+def test_cuda_visual_studio_2026_integration_is_installed_and_verified():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    workflow = (
+        root / ".github/workflows/windows-x64-installer.yml"
+    ).read_text(encoding="utf-8")
+    step = workflow.split(
+        "- name: Install CUDA 13.5 toolkit",
+        1,
+    )[1].split("\n      - name:", 1)[0]
+
+    assert "'visual_studio_integration_13.5'" in step
+    assert "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" in step
+    assert "-version '[18.0,19.0)'" in step
+    assert r"MSBuild\Microsoft\VC\v180\BuildCustomizations" in step
+    assert "'CUDA 13.5.props'" in step
+    assert "CUDA_VS_INTEGRATION_PROPS=" in step
+    assert r'visual_studio_integration_13.5.*' in step
+
+
+def test_cuda_installer_component_set_is_part_of_bundle_identity():
+    import ast
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    workflow = (
+        root / ".github/workflows/windows-x64-installer.yml"
+    ).read_text(encoding="utf-8")
+    step = workflow.split(
+        "- name: Install CUDA 13.5 toolkit",
+        1,
+    )[1].split("\n      - name:", 1)[0]
+    args_line = next(
+        line for line in step.splitlines()
+        if "$installerArgs =" in line
+    )
+    selected = re.findall(r"'([^']+)'", args_line)
+    assert selected[0] == "-s"
+
+    environment_source = (
+        root / "rdt_connect/scripts/native_backend_bundle_environment.py"
+    ).read_text(encoding="utf-8")
+    syntax_tree = ast.parse(environment_source)
+    component_assignment = next(
+        node for node in ast.walk(syntax_tree)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "WINDOWS_X64_CUDA_INSTALLER_COMPONENTS"
+            for target in node.targets
+        )
+    )
+    expected = list(ast.literal_eval(component_assignment.value))
+    assert selected[1:] == expected
+    assert (
+        'toolchain["cuda_installer_components"] = '
+        '";".join(WINDOWS_X64_CUDA_INSTALLER_COMPONENTS)'
+    ) in environment_source

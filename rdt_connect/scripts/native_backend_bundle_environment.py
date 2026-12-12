@@ -19,6 +19,17 @@ except ImportError:  # direct script execution from GitHub Actions
     from cuda_architecture_policy import parse_cuda_architectures
 
 
+WINDOWS_X64_CUDA_INSTALLER_COMPONENTS = (
+    "nvcc_13.5",
+    "visual_studio_integration_13.5",
+    "cudart_13.5",
+    "cccl_13.5",
+    "crt_13.5",
+    "cublas_13.5",
+    "cublas_dev_13.5",
+)
+
+
 def _run(argv: list[str], label: str, *, allow_nonzero: bool = False) -> str:
     if argv[0] == "cl" and os.name == "nt":
         executable = shutil.which("cmd.exe")
@@ -218,6 +229,7 @@ def main() -> int:
                 raise SystemExit(
                     "verified pinned CUDA installer MD5 is required for Windows x64 backend bundle identity"
                 )
+            toolchain["cuda_installer_components"] = ";".join(WINDOWS_X64_CUDA_INSTALLER_COMPONENTS)
         if not toolchain["vulkan_sdk_version"] or not toolchain["vulkan_sdk_sha256"]:
             raise SystemExit("verified pinned Vulkan SDK version and SHA-256 are required for Windows backend bundle identity")
         if len(toolchain["vulkan_sdk_sha256"]) != 64 or any(c not in "0123456789abcdef" for c in toolchain["vulkan_sdk_sha256"].lower()):

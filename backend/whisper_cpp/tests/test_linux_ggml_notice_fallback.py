@@ -16,7 +16,7 @@ from collect_third_party_notices import (
 )
 
 
-LICENSE_BYTES = (ROOT / "licenses/third-party/ggml/LICENSE").read_bytes()
+LICENSE_BYTES = (ROOT / "licenses/third-party/ggml/LICENSE").read_bytes().replace(b"\r\n", b"\n")
 if hashlib.sha256(LICENSE_BYTES).hexdigest() != "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d":
     raise RuntimeError("vendored GGML license fixture has an unexpected digest")
 

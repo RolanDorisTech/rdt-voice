@@ -310,7 +310,7 @@ class LinuxThirdPartyNoticeCollectionTests(unittest.TestCase):
                     whisper_source=source,
                 )
 
-    def test_missing_ggml_license_fails_closed(self) -> None:
+    def test_missing_ggml_license_without_pinned_gitlink_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             repo = self.make_repo(root)
@@ -318,7 +318,10 @@ class LinuxThirdPartyNoticeCollectionTests(unittest.TestCase):
                 root, include_ggml_license=False
             )
             self.write_whisper_pin(repo, commit)
-            with self.assertRaisesRegex(RuntimeError, "GGML license files are missing"):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "pinned whisper.cpp does not contain the expected GGML gitlink",
+            ):
                 COLLECTOR.collect(
                     repo,
                     root / "linux-notices",

@@ -163,6 +163,17 @@ class LinuxGgmlNoticeFallbackTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "differs from the exact pinned"):
                 _resolve_pinned_ggml_license(self.repo, self.source)
 
+    def test_rejects_missing_root_license_copy(self):
+        self.license_path.unlink()
+        with patch(
+            "collect_third_party_notices.subprocess.run",
+            side_effect=self.mock_git(),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "root GGML license copy is missing or unsafe"
+            ):
+                _resolve_pinned_ggml_license(self.repo, self.source)
+
     def test_rejects_missing_provenance(self):
         self.provenance_path.unlink()
         with patch(

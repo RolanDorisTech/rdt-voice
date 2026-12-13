@@ -88,6 +88,36 @@ class CudaRuntimeStagingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "outside toolkit root"):
                 stager.stage_linux([worker], self.cuda, self.destination)
 
+    def test_windows_stages_root_level_toolkit_eula_and_license(self):
+        cuda_bin = self.cuda / "bin"
+        cuda_bin.mkdir()
+        root_eula = self.cuda / "EULA.txt"
+        root_license = self.cuda / "LICENSE"
+        root_eula.write_text("Root CUDA EULA fixture\\n")
+        root_license.write_text("Root CUDA license fixture\\n")
+
+        worker = self.root / "rdt_whisper_worker_cuda.exe"
+        write_pe_fixture(worker, 0x8664)
+
+        with (
+            patch.object(stager, "find_dumpbin", return_value="dumpbin"),
+            patch.object(stager, "dumpbin_imports", return_value=[]),
+        ):
+            manifest_path = stager.stage_windows(
+                [worker], self.cuda, self.destination
+            )
+
+        manifest = json.loads(manifest_path.read_text())
+        for name, source in (
+            ("EULA.txt", root_eula),
+            ("LICENSE", root_license),
+        ):
+            relative = f"licenses/{name}"
+            self.assertIn(relative, manifest["licenses"])
+            staged = self.destination / relative
+            self.assertTrue(staged.is_file())
+            self.assertEqual(staged.read_bytes(), source.read_bytes())
+
     def test_windows_recursively_stages_toolkit_dlls_not_driver(self):
         cuda_bin = self.cuda / "bin"
         cuda_bin.mkdir()

@@ -113,6 +113,7 @@ def build_first_start_runtime_identity(candidates, cpu_worker_path=None):
         "candidates": [
             {key: item.get(key) for key in runtime_keys}
             for item in candidates
+            if not item.get("_first_start_synthetic", False)
         ],
     }
     return {
@@ -540,7 +541,7 @@ def _portable_cpu_readiness_candidate(
         if not worker.is_file() or not os.access(worker, os.X_OK):
             continue
         return {
-            "candidate_id": "cpu-readiness-portable",
+            "candidate_id": f"{worker.stem}:cpu:host",
             "provider": "cpu",
             "device": "CPU (portable fallback)",
             "identity_kind": "cpu",
@@ -550,6 +551,7 @@ def _portable_cpu_readiness_candidate(
             "runtime_selector_kind": None,
             "eligible": True,
             "fallback_usable": False,
+            "_first_start_synthetic": True,
         }
     return None
 
@@ -833,21 +835,12 @@ def execute_first_start_benchmark(
             fixture = locate_fixture()
             cpu_candidate = _portable_cpu_readiness_candidate(worker_paths_list)
 
-            # Inventory first. A single identity-verified candidate does not
-            # need a mandatory comparison or a separate CPU readiness inference.
-            candidates = discover_hardware_candidates(
-                worker_paths=worker_paths_list,
-                deadline_monotonic=session_deadline,
-            )
-            benchmarkable_candidates = (
-                _identity_verified_first_start_candidates(candidates)
-            )
-            cpu_readiness_required = len(benchmarkable_candidates) >= 2
+            # Prove the packaged portable CPU path before accelerator
+            # enumeration, driver probes, or hardware-breaker identity discovery.
             cpu_readiness = {
                 "verified": False,
                 "status": (
-                    "unavailable" if cpu_candidate is None else
-                    ("unconfigured" if cpu_readiness_required else "not-required")
+                    "unavailable" if cpu_candidate is None else "unconfigured"
                 ),
                 "timeout_calibrated": False,
                 "calibration_status": "requires_slowest_supported_cpu_measurement",
@@ -855,23 +848,23 @@ def execute_first_start_benchmark(
                 "worker_path": cpu_candidate["worker_path"] if cpu_candidate else None,
                 "reason": (
                     "portable_cpu_worker_not_packaged"
-                    if cpu_candidate is None else
-                    (
-                        "cpu_readiness_timeout_not_configured"
-                        if cpu_readiness_required else
-                        "fewer_than_two_identity_verified_candidates"
-                    )
+                    if cpu_candidate is None
+                    else "cpu_readiness_timeout_not_configured"
                 ),
             }
 
-            if cpu_candidate is not None and cpu_readiness_required:
+            readiness_failure_reported = False
+            if cpu_candidate is not None:
                 try:
                     readiness_timeout = _configured_cpu_readiness_timeout_seconds()
                 except Exception as exc:
                     readiness_timeout = None
                     cpu_readiness.update({
                         "status": "failed",
-                        "reason": "cpu_readiness_timeout_configuration:" + type(exc).__name__,
+                        "reason": (
+                            "cpu_readiness_timeout_configuration:"
+                            + type(exc).__name__
+                        ),
                     })
 
                 if readiness_timeout is not None:
@@ -908,6 +901,13 @@ def execute_first_start_benchmark(
                                 model,
                                 fixture,
                             )
+                            if (
+                                not isinstance(readiness_result, dict)
+                                or readiness_result.get("verified") is not True
+                                or readiness_result.get("transcript_valid") is not True
+                            ):
+                                raise RuntimeError("cpu_readiness_result_invalid")
+
                             cpu_readiness.update(readiness_result)
                             cpu_readiness.update({
                                 "verified": True,
@@ -917,7 +917,6 @@ def execute_first_start_benchmark(
                                     "requires_slowest_supported_cpu_measurement"
                                 ),
                             })
-                            cpu_candidate["fallback_usable"] = True
                             report_progress({
                                 "phase": "cpu-readiness-complete",
                                 "provider": "cpu",
@@ -936,7 +935,12 @@ def execute_first_start_benchmark(
                                 "verified": False,
                                 "reason": cpu_readiness["reason"],
                             })
-                else:
+                            readiness_failure_reported = True
+
+                if (
+                    cpu_readiness.get("verified") is not True
+                    and not readiness_failure_reported
+                ):
                     report_progress({
                         "phase": "cpu-readiness-not-verified",
                         "provider": "cpu",
@@ -945,37 +949,73 @@ def execute_first_start_benchmark(
                     })
             else:
                 report_progress({
-                    "phase": (
-                        "cpu-readiness-not-required"
-                        if cpu_candidate is not None and not cpu_readiness_required
-                        else "cpu-readiness-not-verified"
-                    ),
+                    "phase": "cpu-readiness-not-verified",
                     "provider": "cpu",
                     "verified": False,
                     "reason": cpu_readiness["reason"],
                 })
 
-            # The portable CPU worker needs an explicit readiness inference
-            # only when it participates in a mandatory multi-candidate comparison.
-            portable_name = (
-                "rdt_whisper_worker.exe" if os.name == "nt" else "rdt_whisper_worker"
+            # Start Now is enabled immediately after verified CPU readiness.
+            # Honor it before PCI enumeration or any accelerator worker probes.
+            start_now_requested = (
+                cancel_event is not None
+                and cancel_event.reason() == "start-now"
             )
-            for item in candidates:
-                worker_name = Path(str(item.get("worker_path", ""))).name.casefold()
-                if (
-                    str(item.get("provider", "")).lower() == "cpu"
-                    and worker_name == portable_name.casefold()
-                    and cpu_readiness_required
-                    and not cpu_readiness["verified"]
-                ):
-                    item["eligible"] = False
-                    item["fallback_usable"] = False
-                    item["exclusion_reason"] = "cpu_readiness_not_verified"
-                elif (
-                    str(item.get("provider", "")).lower() == "cpu"
-                    and worker_name == portable_name.casefold()
-                ):
-                    item["fallback_usable"] = True
+            if start_now_requested:
+                discovered_candidates = []
+                candidates = []
+            else:
+                discovered_candidates = discover_hardware_candidates(
+                    worker_paths=worker_paths_list,
+                    deadline_monotonic=session_deadline,
+                )
+                candidates = list(discovered_candidates)
+
+            # Preserve the exact discovered portable-CPU row whenever it exists.
+            # Its ID and identity fields are part of the runtime fingerprint used
+            # later by engine profile revalidation.
+            discovered_cpu_candidate = None
+            if cpu_candidate is not None and not start_now_requested:
+                portable_cpu_path = Path(
+                    cpu_candidate["worker_path"]
+                ).expanduser().resolve()
+                for item in discovered_candidates:
+                    if (
+                        not isinstance(item, dict)
+                        or str(item.get("provider", "")).lower() != "cpu"
+                        or not item.get("worker_path")
+                    ):
+                        continue
+                    try:
+                        same_portable_cpu = (
+                            Path(item["worker_path"]).expanduser().resolve()
+                            == portable_cpu_path
+                        )
+                    except (OSError, RuntimeError, TypeError):
+                        same_portable_cpu = False
+                    if same_portable_cpu:
+                        discovered_cpu_candidate = item
+                        break
+
+            if discovered_cpu_candidate is not None:
+                cpu_candidate = discovered_cpu_candidate
+            elif cpu_candidate is not None:
+                # A synthetic readiness candidate is useful for immediate
+                # fallback/measurement, but is not machine-discovery evidence.
+                cpu_candidate["_first_start_synthetic"] = True
+
+            if cpu_candidate is not None:
+                cpu_readiness_verified = (
+                    cpu_readiness.get("verified") is True
+                )
+                cpu_candidate["eligible"] = cpu_readiness_verified
+                cpu_candidate["fallback_usable"] = cpu_readiness_verified
+                if not cpu_readiness_verified:
+                    cpu_candidate["exclusion_reason"] = (
+                        "cpu_readiness_not_verified"
+                    )
+                elif discovered_cpu_candidate is None:
+                    candidates.append(cpu_candidate)
 
             benchmarkable_candidates = (
                 _identity_verified_first_start_candidates(candidates)
@@ -1028,7 +1068,38 @@ def execute_first_start_benchmark(
                 "cpu_readiness": cpu_readiness,
             })
 
-            if len(benchmarkable_candidates) >= 2:
+            cpu_only_ready_fallback = (
+                len(benchmarkable_candidates) == 1
+                and cpu_candidate is not None
+                and cpu_readiness.get("verified") is True
+                and benchmarkable_candidates[0].get("candidate_id")
+                    == cpu_candidate.get("candidate_id")
+            )
+            if cpu_only_ready_fallback:
+                cpu_id = str(cpu_candidate["candidate_id"])
+                report = {
+                    "schema": 1,
+                    "status": "cpu-fallback",
+                    "selection_kind": "cpu-readiness-fallback",
+                    "reason": (
+                        "start_now_requested_after_cpu_readiness"
+                        if start_now_requested else
+                        "no_identity_verified_accelerator_candidates;"
+                        " portable_cpu_readiness_verified"
+                    ),
+                    "benchmark_skipped_by_user": bool(start_now_requested),
+                    "eligible_candidate_count": 1,
+                    "benchmarkable_candidate_count": 1,
+                    "benchmarkable_candidate_ids": [cpu_id],
+                    "candidate_results": [],
+                    "candidate_order": [cpu_id],
+                    "excluded_candidates": [],
+                    "selected_candidate_id": cpu_id,
+                    "pending_candidate_ids": [],
+                }
+            elif benchmarkable_candidates:
+                # One qualified candidate is provisional; two or more qualified
+                # candidates can establish a measured median winner.
                 report = run_first_start_benchmark(
                     candidates,
                     context,
@@ -1038,22 +1109,18 @@ def execute_first_start_benchmark(
                     cache_path=profile,
                     force=recovered,
                     progress_callback=report_progress,
+                    prefer_gpu_when_unmeasured=True,
                     cancel_event=cancel_event,
                 )
             else:
                 report = {
                     "schema": 1,
-                    "status": "not-required",
-                    "selection_kind": "capability-fallback",
-                    "reason": "fewer_than_two_identity_verified_candidates",
-                    "eligible_candidate_count": sum(
-                        1 for item in candidates if item.get("eligible", True)
-                    ),
-                    "benchmarkable_candidate_count": len(benchmarkable_candidates),
-                    "benchmarkable_candidate_ids": [
-                        str(item.get("candidate_id", ""))
-                        for item in benchmarkable_candidates
-                    ],
+                    "status": "failed",
+                    "selection_kind": "none",
+                    "reason": "no_verified_benchmark_candidates_or_cpu_fallback",
+                    "eligible_candidate_count": 0,
+                    "benchmarkable_candidate_count": 0,
+                    "benchmarkable_candidate_ids": [],
                     "candidate_results": [],
                     "candidate_order": [],
                     "excluded_candidates": [],
@@ -1081,7 +1148,10 @@ def execute_first_start_benchmark(
                 )
             )
             terminal_unqualified_comparison = (
-                report.get("status") == "failed" and not has_pending_candidates
+                report.get("status") == "failed"
+                and not has_pending_candidates
+                and report.get("reason")
+                    != "no_verified_benchmark_candidates_or_cpu_fallback"
             )
             is_not_required = report.get("status") == "not-required"
             shutdown_interrupted = (
@@ -1160,7 +1230,11 @@ def execute_first_start_benchmark(
                     "fixture_sha256": str(context["fixture_sha256"]),
                     "selected_runtime": report["selected_runtime"],
                 }
-                if selected is not None else None
+                if (
+                    selected is not None
+                    and not selected.get("_first_start_synthetic", False)
+                    and not start_now_requested
+                ) else None
             )
             report["engine_profile"] = (
                 profile_data

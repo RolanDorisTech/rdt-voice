@@ -1069,6 +1069,7 @@ def run_first_start_benchmark(
     session_deadline_enabled: bool = True,
     session_reserve_seconds: float = 15.0,
     provider_first: str | None = None,
+    prefer_gpu_when_unmeasured: bool = False,
     cancel_event: Any | None = None,
 ) -> dict[str, Any]:
     """Benchmark every eligible candidate using a real runner.
@@ -1100,6 +1101,8 @@ def run_first_start_benchmark(
     )
     if provider_first not in {None, "gpu", "cpu"}:
         raise ValueError("benchmark_provider_order_invalid")
+    if not isinstance(prefer_gpu_when_unmeasured, bool):
+        raise ValueError("benchmark_unmeasured_provider_preference_invalid")
     if any(not str(context.get(key, "")).strip() for key in required):
         raise ValueError("benchmark_context_incomplete")
 
@@ -1144,8 +1147,56 @@ def run_first_start_benchmark(
         )
         for candidate in benchmarkable
     }
-    if provider_first is None:
-        # Preserve the existing mandatory first-start ranking exactly.
+    historical_evidence = {
+        "exact_candidate_device_provider_worker_context",
+        "same_device_class_provider_worker_model",
+        "same_device_class_provider_model",
+    }
+    has_candidate_performance_history = any(
+        str(profile.get("evidence", "")) in historical_evidence
+        for profile in ranking_profiles.values()
+    )
+
+    if prefer_gpu_when_unmeasured and not has_candidate_performance_history:
+        # A fresh machine has no defensible cross-provider timing evidence.
+        # In that case, try dedicated GPUs first, then other packaged GPUs,
+        # then the optimized ARM CPU worker, and finally portable CPU.
+        # This only controls attempt order; qualified measured medians below
+        # remain the sole basis for a measured winner.
+        def unmeasured_fallback_order(candidate: Mapping[str, Any]):
+            provider = _provider(candidate["provider"])
+            worker_name = Path(str(candidate.get("worker_path") or "")).name.lower()
+            worker_variant = str(candidate.get("worker_variant") or "").lower()
+            is_arm_dotprod = (
+                provider == "cpu"
+                and (
+                    "dotprod" in worker_name
+                    or "dotprod" in worker_variant
+                    or worker_variant == "arm-dotprod"
+                )
+            )
+            if provider in {"cuda", "vulkan"}:
+                fallback_tier = 0
+            elif is_arm_dotprod:
+                fallback_tier = 1
+            else:
+                fallback_tier = 2
+            dedicated_memory = max(
+                0, int(candidate.get("dedicated_memory_bytes", 0) or 0)
+            )
+            capability = int(candidate.get("capability_score", 0) or 0)
+            return (
+                fallback_tier,
+                -dedicated_memory,
+                -_PROVIDER_PRIORITY[provider],
+                -capability,
+                _stable_candidate_key(candidate),
+            )
+
+        ordered = sorted(benchmarkable, key=unmeasured_fallback_order)
+    elif provider_first is None:
+        # Preserve evidence-based ranking whenever candidate-specific history
+        # exists, and preserve the default ranking for all other callers.
         ordered = sorted(
             benchmarkable,
             key=lambda candidate: _candidate_key(

@@ -885,11 +885,15 @@ class PersistentWhisperEngine:
         candidate_path: pathlib.Path | None = None,
         ready_timeout_seconds: float = READY_TIMEOUT_SECONDS,
         mark_failed_candidate: bool = True,
+        skip_hardware_probes: bool = False,
     ) -> None:
         if self.process is not None and self.process.poll() is None:
             return
 
-        if not getattr(self, "_startup_recovery_probes_completed", False):
+        if (
+            not skip_hardware_probes
+            and not getattr(self, "_startup_recovery_probes_completed", False)
+        ):
             self._startup_recovery_probes_completed = True
             if getattr(self, "_recovery_probe_context", None) is None:
                 self._run_due_hardware_recovery_probes()
@@ -990,7 +994,10 @@ class PersistentWhisperEngine:
                 if attempt_profile_selection is not None:
                     _validate_first_start_ready(ready, attempt_profile_selection)
                 breaker_context = None
-                if getattr(self, "_hardware_breaker", None) is not None:
+                if (
+                    getattr(self, "_hardware_breaker", None) is not None
+                    and not skip_hardware_probes
+                ):
                     try:
                         breaker_context = self._build_hardware_breaker_context(
                             exe, ready, attempt_profile_selection

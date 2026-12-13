@@ -265,3 +265,22 @@ def test_windows_cmake_diagnostic_folders_are_uploaded_for_both_architectures():
 
         assert log_count >= 2
         assert diagnostics_count == log_count
+
+# Expose module-level contract functions to native unittest discovery.
+import unittest as _rdt_unittest_discovery
+
+def load_tests(loader, standard_tests, pattern):
+    for _rdt_test_function in (
+        test_cuda_visual_studio_2026_integration_is_installed_and_verified,
+        test_cuda_installer_component_set_is_part_of_bundle_identity,
+        test_windows_cuda_cmake_compiler_id_failure_preserves_diagnostics,
+        test_cuda_nvvm_component_installs_cicc_before_native_build,
+        test_windows_cmake_diagnostic_folders_are_uploaded_for_both_architectures,
+    ):
+        standard_tests.addTest(
+            _rdt_unittest_discovery.FunctionTestCase(
+                _rdt_test_function,
+                description=_rdt_test_function.__name__,
+            )
+        )
+    return standard_tests

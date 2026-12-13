@@ -13,7 +13,8 @@
       "resources/windows-third-party-notices": "third_party_notices",
       "resources/windows_installation_guide": "windows_installation_guide",
       "resources/Credits.html": "Credits.html",
-      "resources/third_party_notices": null
+      "resources/third_party_notices": null,
+      "resources/rdt_voice_web_manifest.json": "rdt_voice_web_manifest.json"
     },
     "windows": {
       "nsis": {

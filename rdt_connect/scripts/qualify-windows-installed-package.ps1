@@ -64,6 +64,7 @@ function Get-PeArchitecture {
         }
         $machine = $reader.ReadUInt16()
         switch ($machine) {
+            0x014C { return "x86" }
             0x8664 { return "x64" }
             0xAA64 { return "arm64" }
             default {
@@ -362,6 +363,9 @@ try {
     }
     if (-not (Test-Path -LiteralPath $frontend -PathType Leaf)) {
         throw "INSTALLED_FRONTEND_ENTRY_MISSING"
+    }
+    if ((Get-Item -LiteralPath $frontend).Length -le 0) {
+        throw "INSTALLED_FRONTEND_ENTRY_EMPTY"
     }
     foreach ($path in $requiredFiles) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -760,7 +764,9 @@ try {
                     throw "NSIS_UNINSTALLER_MISSING"
                 }
                 $uninstallerArch = Get-PeArchitecture $uninstaller
-                if ($uninstallerArch -ne $requestedArch) {
+                # NSIS may use its x86 launcher on x64 or ARM64 Windows.
+                # Otherwise require the uninstaller to match the selected target.
+                if ($uninstallerArch -notin @("x86", $requestedArch)) {
                     throw "NSIS_UNINSTALLER_ARCHITECTURE_MISMATCH"
                 }
                 $uninstallExit = Invoke-BoundedNativeProcess `

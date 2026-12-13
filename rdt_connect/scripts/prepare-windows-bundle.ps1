@@ -473,6 +473,16 @@ if (-not (Test-Path -LiteralPath $embeddedWeb -PathType Container) -or
     -not (Test-Path -LiteralPath $embeddedWebManifest -PathType Leaf)) {
   throw 'Verified Dev13/R99 embedded web resources or manifest are missing.'
 }
+$embeddedIndex = Join-Path $embeddedWeb 'index.html'
+if (-not (Test-Path -LiteralPath $embeddedIndex -PathType Leaf)) {
+  throw 'Verified Dev13/R99 frontend index.html is missing.'
+}
+if ((Get-Item -LiteralPath $embeddedIndex).Length -le 0) {
+  throw 'Verified Dev13/R99 frontend index.html is empty.'
+}
+if ((Get-Item -LiteralPath $embeddedWebManifest).Length -le 0) {
+  throw 'Verified Dev13/R99 embedded web manifest is empty.'
+}
 Push-Location $ProjectDir
 try {
   & node (Join-Path $RdtConnectScriptDir 'check-embedded-rdt-voice.mjs')

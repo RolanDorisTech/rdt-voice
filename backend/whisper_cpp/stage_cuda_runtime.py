@@ -80,14 +80,17 @@ def license_sources(cuda_root: Path) -> list[tuple[Path, Path]]:
 
     found: dict[str, tuple[Path, Path]] = {}
     for root, namespace, is_toolkit in roots:
-        scan_roots = (
-            [root / name for name in ("doc", "docs", "share/doc")]
-            if is_toolkit else [root]
-        )
-        for scan_root in scan_roots:
-            if not scan_root.is_dir():
-                continue
-            for path in scan_root.rglob("*"):
+        if is_toolkit:
+            # NVIDIA's Windows installer places EULA.txt and LICENSE directly
+            # in CUDA_PATH. Inspect root-level files without walking the full
+            # toolkit tree; retain recursive documentation discovery.
+            scan_paths = [path for path in root.iterdir() if path.is_file()]
+            for scan_root in (root / name for name in ("doc", "docs", "share/doc")):
+                if scan_root.is_dir():
+                    scan_paths.extend(scan_root.rglob("*"))
+        else:
+            scan_paths = list(root.rglob("*"))
+        for path in scan_paths:
                 if not path.is_file():
                     continue
                 name = path.name.lower()

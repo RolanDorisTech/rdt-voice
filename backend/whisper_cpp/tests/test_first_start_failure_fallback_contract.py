@@ -39,25 +39,35 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
             source,
         )
 
-    def test_cpu_readiness_is_skipped_when_comparison_is_not_required(self):
+    def test_cpu_readiness_precedes_discovery_and_unverified_cpu_is_excluded(self):
         source = (
             ROOT / "backend/whisper_cpp/hardware/first_start.py"
-        ).read_text()
+        ).read_text(encoding="utf-8")
+        readiness = source.index("readiness_result = run_cpu_readiness(")
         discovery = source.index("candidates = discover_hardware_candidates(")
-        readiness = source.index(
-            "if cpu_candidate is not None and cpu_readiness_required:"
-        )
-        self.assertLess(discovery, readiness)
+        self.assertLess(readiness, discovery)
+        self.assertNotIn("cpu_readiness_required", source)
         self.assertIn(
-            "cpu_readiness_required = len(benchmarkable_candidates) >= 2",
+            'cpu_candidate["eligible"] = cpu_readiness_verified',
             source,
         )
-        self.assertIn('"status": "not-required"', source)
         self.assertIn(
-            'and cpu_readiness_required\n                    and not cpu_readiness["verified"]',
+            'cpu_candidate["fallback_usable"] = cpu_readiness_verified',
             source,
         )
-        self.assertIn('item["fallback_usable"] = True', source)
+        self.assertIn('"cpu_readiness_not_verified"', source)
+        self.assertIn("no_verified_benchmark_candidates_or_cpu_fallback", source)
+
+    def test_cpu_readiness_worker_skips_all_hardware_probe_paths(self):
+        runner_source = (
+            ROOT / "backend/whisper_cpp/hardware/runner.py"
+        ).read_text(encoding="utf-8")
+        engine_source = (
+            ROOT / "backend/whisper_cpp/engine.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("skip_hardware_probes=True", runner_source)
+        self.assertIn("skip_hardware_probes: bool = False", engine_source)
+        self.assertGreaterEqual(engine_source.count("not skip_hardware_probes"), 2)
 
     def test_native_launcher_supplies_a_bounded_cpu_readiness_cap(self):
         source = (ROOT / "rdt_connect/src-tauri/src/main.rs").read_text()
@@ -130,20 +140,31 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
         }
         self.assertIn("cancel_event", scheduler_keywords)
 
-    def test_zero_or_one_identity_verified_candidates_skip_mandatory_work(self):
-        for verified_count in (0, 1):
-            with self.subTest(identity_verified_candidates=verified_count):
+    def test_cpu_readiness_precedes_discovery_and_controls_cpu_fallback(self):
+        cases = (
+            (0, True, False),
+            (1, True, False),
+            (0, False, False),
+            (1, False, False),
+            (1, True, True),
+        )
+        for accelerator_count, readiness_passes, start_now_requested in cases:
+            with self.subTest(
+                accelerators=accelerator_count,
+                readiness_passes=readiness_passes,
+                start_now_requested=start_now_requested,
+            ):
                 with tempfile.TemporaryDirectory(
-                    prefix="rdt-first-start-not-required-"
+                    prefix="rdt-first-start-cpu-first-"
                 ) as directory:
                     root = Path(directory)
                     model_path = root / "model.bin"
                     fixture_path = root / "fixture.wav"
                     profile_path = root / "first-start-profile.json"
                     report_path = root / "first-start-report.json"
-
+                    cancel_marker_path = root / "first-start-cancel.marker"
                     model_path.write_bytes(b"first-start behavioral test model")
-                    fixture_path.write_bytes(b"first-start fixture test bytes")
+                    fixture_path.write_bytes(b"mocked pinned fixture")
 
                     cpu_name = (
                         "rdt_whisper_worker.exe"
@@ -153,11 +174,29 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
                     cpu_worker = root / cpu_name
                     cpu_worker.write_bytes(b"packaged portable CPU worker")
                     cpu_worker.chmod(0o755)
-
                     worker_paths = [cpu_worker]
-                    discovered = []
 
-                    if verified_count == 1:
+                    discovered = []
+                    cpu_id = f"{cpu_worker.stem}:cpu:host"
+                    discovered.append({
+                        "candidate_id": cpu_id,
+                        "provider": "cpu",
+                        "device": "CPU",
+                        "identity_kind": "cpu",
+                        "identity_value": "host",
+                        "worker_path": str(cpu_worker.resolve()),
+                        "runtime_selector": None,
+                        "runtime_selector_kind": None,
+                        "runtime_identity_kind": "cpu",
+                        "runtime_identity_value": "host",
+                        "eligible": True,
+                        "fallback_usable": True,
+                        "hardware_class": "cpu",
+                        "dedicated_memory_bytes": 0,
+                        "_test_identity_verified": True,
+                    })
+                    gpu_id = "vulkan:pci:0000:01:00.0"
+                    if accelerator_count:
                         gpu_name = (
                             "rdt_whisper_worker_vulkan.exe"
                             if os.name == "nt"
@@ -168,7 +207,7 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
                         gpu_worker.chmod(0o755)
                         worker_paths.append(gpu_worker)
                         discovered.append({
-                            "candidate_id": "vulkan:pci:0000:01:00.0",
+                            "candidate_id": gpu_id,
                             "provider": "vulkan",
                             "device": "Test Vulkan adapter",
                             "identity_kind": "pci-bdf",
@@ -183,29 +222,67 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
                             "_test_identity_verified": True,
                         })
 
+                    events = []
+
+                    def readiness_side_effect(*args, **kwargs):
+                        events.append("cpu-readiness")
+                        if not readiness_passes:
+                            raise TimeoutError("test_cpu_readiness_timeout")
+                        if start_now_requested:
+                            cancel_marker_path.write_text(
+                                "start-now\n", encoding="utf-8"
+                            )
+                        return {
+                            "verified": True,
+                            "transcript_valid": True,
+                            "total_ms": 125.0,
+                            "inference_ms": 100.0,
+                            "provider": "cpu",
+                            "identity_kind": "cpu",
+                            "identity_value": "host",
+                        }
+
+                    def discovery_side_effect(**kwargs):
+                        events.append("discovery")
+                        return discovered
+
+                    identity_gate_batches = []
+
                     def identity_gate(candidates):
-                        return [
-                            candidate
-                            for candidate in candidates
-                            if candidate.get("_test_identity_verified") is True
+                        verified = [
+                            item for item in candidates
+                            if item.get("eligible", True)
+                            and (
+                                item.get("_test_identity_verified") is True
+                                or item.get("candidate_id") == cpu_id
+                            )
                         ]
+                        identity_gate_batches.append(verified)
+                        return verified
 
                     environment = {
-                        "RDT_BENCHMARK_RUN_ID": f"behavior-{verified_count}",
+                        "RDT_BENCHMARK_RUN_ID": (
+                            f"cpu-first-{accelerator_count}-{int(readiness_passes)}"
+                        ),
                         "RDT_BENCHMARK_SESSION_TIMEOUT_SECONDS": "120",
                         "RDT_BENCHMARK_CPU_READINESS_TIMEOUT_SECONDS": "60",
                         "RDT_BENCHMARK_PROGRESS_PATH": "",
-                        "RDT_BENCHMARK_CANCEL_PATH": "",
+                        "RDT_BENCHMARK_CANCEL_PATH": (
+                            str(cancel_marker_path) if start_now_requested else ""
+                        ),
                     }
 
-                    attempt_state_path = (
-                        first_start_module._first_start_attempt_state_path(
-                            profile_path
-                        )
-                    )
-                    marker_path = profile_path.with_name(
-                        profile_path.name + ".running"
-                    )
+                    comparison_report = {
+                        "schema": 1,
+                        "status": "provisional",
+                        "selection_kind": "provisional",
+                        "reason": "one_qualified_accelerator_candidate",
+                        "candidate_results": [],
+                        "candidate_order": [gpu_id],
+                        "excluded_candidates": [],
+                        "selected_candidate_id": gpu_id,
+                        "pending_candidate_ids": [],
+                    }
 
                     with mock.patch.dict(os.environ, environment):
                         with (
@@ -217,7 +294,7 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
                             mock.patch.object(
                                 discovery_module,
                                 "discover_hardware_candidates",
-                                return_value=discovered,
+                                side_effect=discovery_side_effect,
                             ) as discover,
                             mock.patch.object(
                                 first_start_module,
@@ -232,100 +309,174 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
                             mock.patch.object(
                                 benchmark_module,
                                 "_cache_key",
-                                return_value="behavioral-test-cache-key",
+                                return_value="cpu-first-behavioral-cache-key",
                             ),
                             mock.patch.object(
                                 benchmark_module,
                                 "run_first_start_benchmark",
+                                return_value=comparison_report,
                             ) as comparison,
                             mock.patch.object(
                                 runner_module,
                                 "run_cpu_readiness",
+                                side_effect=readiness_side_effect,
                             ) as cpu_readiness,
                             mock.patch.object(
                                 runner_module,
                                 "run_candidate_benchmark",
                             ) as candidate_runner,
                         ):
-                            report = (
-                                first_start_module.execute_first_start_benchmark(
-                                    model_path=model_path,
-                                    model_id="test-model",
-                                    worker_paths=worker_paths,
-                                    profile_path=profile_path,
-                                    report_path=report_path,
-                                )
+                            report = first_start_module.execute_first_start_benchmark(
+                                model_path=model_path,
+                                model_id="test-model",
+                                worker_paths=worker_paths,
+                                profile_path=profile_path,
+                                report_path=report_path,
                             )
 
-                            discover.assert_called_once()
-                            cpu_readiness.assert_not_called()
-                            comparison.assert_not_called()
-                            candidate_runner.assert_not_called()
+                    self.assertEqual(
+                        events,
+                        (
+                            ["cpu-readiness"]
+                            if start_now_requested
+                            else ["cpu-readiness", "discovery"]
+                        ),
+                    )
+                    cpu_readiness.assert_called_once()
+                    if start_now_requested:
+                        discover.assert_not_called()
+                    else:
+                        discover.assert_called_once()
+                    candidate_runner.assert_not_called()
+                    self.assertTrue(report_path.is_file())
+                    self.assertEqual(
+                        report["cpu_readiness"]["verified"], readiness_passes
+                    )
 
-                            portable_cpu = (
-                                first_start_module._portable_cpu_readiness_candidate(
-                                    worker_paths
-                                )
-                            )
-                            self.assertIsNotNone(portable_cpu)
-                            self.assertEqual(
-                                Path(portable_cpu["worker_path"]).resolve(),
-                                cpu_worker.resolve(),
-                            )
-                            self.assertTrue(cpu_worker.is_file())
+                    if start_now_requested:
+                        comparison.assert_not_called()
+                        self.assertEqual(report["status"], "cpu-fallback")
+                        self.assertEqual(
+                            report["selection_kind"], "cpu-readiness-fallback"
+                        )
+                        self.assertEqual(
+                            report["reason"],
+                            "start_now_requested_after_cpu_readiness",
+                        )
+                        self.assertTrue(report["benchmark_skipped_by_user"])
+                        self.assertEqual(
+                            report["selected_runtime"]["provider"], "cpu"
+                        )
+                        self.assertEqual(
+                            report["candidate_order"],
+                            [cpu_id],
+                        )
+                        self.assertTrue(report["completed"])
+                        self.assertIsNone(report["engine_profile"])
+                        self.assertIsNone(report["partial_engine_profile"])
+                        last_good = report_path.with_name(
+                            f"{report_path.stem}-last-successful{report_path.suffix}"
+                        )
+                        self.assertFalse(last_good.exists())
+                    elif accelerator_count == 0 and readiness_passes:
+                        comparison.assert_not_called()
+                        self.assertEqual(report["status"], "cpu-fallback")
+                        self.assertEqual(
+                            report["selection_kind"], "cpu-readiness-fallback"
+                        )
+                        self.assertEqual(
+                            report["selected_runtime"]["provider"], "cpu"
+                        )
+                        self.assertEqual(
+                            report["selected_runtime"]["candidate_id"], cpu_id
+                        )
+                        self.assertTrue(report["completed"])
+                        self.assertIsNotNone(report["engine_profile"])
+                    elif accelerator_count == 1 and not readiness_passes:
+                        comparison.assert_called_once()
+                        compared = comparison.call_args.args[0]
+                        compared_by_id = {
+                            str(item.get("candidate_id")): item
+                            for item in compared
+                        }
+                        self.assertEqual(set(compared_by_id), {cpu_id, gpu_id})
+                        self.assertFalse(compared_by_id[cpu_id]["eligible"])
+                        self.assertFalse(compared_by_id[cpu_id]["fallback_usable"])
+                        self.assertEqual(
+                            compared_by_id[cpu_id]["exclusion_reason"],
+                            "cpu_readiness_not_verified",
+                        )
+                        verified_ids = {
+                            str(item.get("candidate_id"))
+                            for item in identity_gate_batches[-1]
+                        }
+                        self.assertEqual(verified_ids, {gpu_id})
+                        self.assertEqual(report["status"], "provisional")
+                        self.assertEqual(
+                            report["selected_runtime"]["provider"], "vulkan"
+                        )
+                    elif accelerator_count == 1 and readiness_passes:
+                        comparison.assert_called_once()
+                        compared = comparison.call_args.args[0]
+                        compared_ids = {
+                            str(item.get("candidate_id")) for item in compared
+                        }
+                        self.assertIn(cpu_id, compared_ids)
+                        self.assertIn(gpu_id, compared_ids)
+                        self.assertEqual(report["status"], "provisional")
+                        self.assertEqual(
+                            report["selected_runtime"]["provider"], "vulkan"
+                        )
+                        self.assertIsNotNone(report["engine_profile"])
+                    else:
+                        comparison.assert_not_called()
+                        self.assertEqual(report["status"], "failed")
+                        self.assertIsNone(report["selected_runtime"])
+                        self.assertIsNone(report["engine_profile"])
+                        self.assertFalse(report["cpu_readiness"]["verified"])
 
-                            self.assertEqual(report["status"], "not-required")
-                            self.assertEqual(
-                                report["selection_kind"], "capability-fallback"
-                            )
-                            self.assertEqual(
-                                report["reason"],
-                                "fewer_than_two_identity_verified_candidates",
-                            )
-                            self.assertEqual(
-                                report["benchmarkable_candidate_count"],
-                                verified_count,
-                            )
-                            self.assertFalse(report["completed"])
-                            self.assertIsNone(report["selected_candidate_id"])
-                            self.assertIsNone(report["selected_runtime"])
-                            self.assertIsNone(report["engine_profile"])
-                            self.assertIsNone(report["partial_engine_profile"])
-
-                            readiness_report = report["cpu_readiness"]
-                            self.assertFalse(readiness_report["verified"])
-                            self.assertEqual(
-                                readiness_report["status"], "not-required"
-                            )
-                            self.assertEqual(
-                                readiness_report["worker_path"],
-                                str(cpu_worker.resolve()),
-                            )
-                            self.assertIsNone(
-                                readiness_report["timeout_seconds"]
-                            )
-
-                            if verified_count == 1:
-                                self.assertEqual(len(discovered), 1)
-                                self.assertEqual(
-                                    discovered[0]["provider"], "vulkan"
-                                )
-
-                            self.assertTrue(report_path.is_file())
-                            persisted = json.loads(
-                                report_path.read_text(encoding="utf-8")
-                            )
-                            self.assertEqual(persisted["status"], "not-required")
-                            self.assertIsNone(persisted["engine_profile"])
-
-                            self.assertFalse(attempt_state_path.exists())
-                            self.assertFalse(marker_path.exists())
-                            self.assertFalse(
-                                profile_path.with_name(
-                                    profile_path.name + "-last-successful"
-                                    + report_path.suffix
-                                ).exists()
-                            )
+    def test_synthetic_cpu_readiness_candidate_does_not_change_runtime_fingerprint(self):
+        with tempfile.TemporaryDirectory(
+            prefix="rdt-first-start-synthetic-identity-"
+        ) as directory:
+            worker = Path(directory) / "rdt_whisper_worker"
+            worker.write_bytes(b"portable CPU worker")
+            worker.chmod(0o755)
+            discovered = {
+                "candidate_id": f"{worker.stem}:cpu:host",
+                "provider": "cpu",
+                "device": "CPU",
+                "identity_kind": "cpu",
+                "identity_value": "host",
+                "worker_path": str(worker.resolve()),
+                "runtime_identity_kind": "cpu",
+                "runtime_identity_value": "host",
+                "eligible": True,
+                "fallback_usable": True,
+            }
+            synthetic = dict(
+                discovered,
+                candidate_id="synthetic-test-cpu",
+                _first_start_synthetic=True,
+            )
+            discovered_identity = (
+                first_start_module.build_first_start_runtime_identity(
+                    [dict(discovered)], worker
+                )
+            )
+            synthetic_identity = (
+                first_start_module.build_first_start_runtime_identity(
+                    [dict(discovered), synthetic], worker
+                )
+            )
+            self.assertEqual(
+                discovered_identity["runtime_fingerprint"],
+                synthetic_identity["runtime_fingerprint"],
+            )
+            self.assertEqual(
+                discovered_identity["worker_build"],
+                synthetic_identity["worker_build"],
+            )
 
     def test_engine_loader_uses_partial_or_verified_cpu_fallback(self):
         source = (ROOT / "backend/whisper_cpp/engine.py").read_text()
@@ -338,3 +489,51 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_start_now_ui_is_gated_by_native_cpu_readiness():
+    from pathlib import Path as _Path
+
+    project = _Path(__file__).resolve().parents[3]
+    ui = (project / "rdt_connect/src/main.ts").read_text(encoding="utf-8")
+    native = (
+        project / "rdt_connect/src-tauri/src/main.rs"
+    ).read_text(encoding="utf-8")
+
+    assert 'typeof payload.startNowAvailable === "boolean"' in ui
+    assert (
+        "windowsLinuxFirstStartStartNowAvailable = "
+        "payload.startNowAvailable === true;"
+    ) in ui
+    assert 'invoke<boolean>("start_now_first_start")' in ui
+
+    click_start = ui.index(
+        'firstStartStartNowButton.addEventListener("click"'
+    )
+    click_end = ui.index("\n});", click_start)
+    click_handler = ui[click_start:click_end]
+    assert "!windowsLinuxFirstStartStartNowAvailable" in click_handler
+    assert "!isWindowsOrLinuxRuntime()" in click_handler
+
+    readiness_marker = "if first_start_cpu_readiness_passed(&progress)"
+    availability_marker = (
+        'payload["startNowAvailable"] = Value::Bool('
+    )
+    availability_start = native.index(availability_marker)
+    readiness_start = native.rfind(readiness_marker, 0, availability_start)
+    assert readiness_start >= 0
+    assert (
+        "control.cpu_ready = true;"
+        in native[readiness_start:availability_start]
+    )
+
+    availability_end = native.index(
+        "if let Err(error) = app.emit", availability_start
+    )
+    availability_gate = native[availability_start:availability_end]
+    for required in (
+        "control.active",
+        "control.cpu_ready",
+        "!control.cancel_requested",
+        "!control.finished",
+    ):
+        assert required in availability_gate

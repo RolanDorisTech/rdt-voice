@@ -196,6 +196,7 @@ def run_cpu_readiness(
             candidate_path=Path(candidate["worker_path"]),
             ready_timeout_seconds=remaining,
             mark_failed_candidate=False,
+            skip_hardware_probes=True,
         )
         identity = engine.worker_identity()
         if str(identity.get("provider", "")).lower() != "cpu":

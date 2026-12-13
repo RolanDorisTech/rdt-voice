@@ -30,11 +30,8 @@ PY312_VERSION="$("$PY312" -c 'import sys; print(".".join(map(str, sys.version_in
   exit 2
 }
 
-if command -v sha256sum >/dev/null 2>&1; then
-  REQ_HASH="$(sha256sum backend/linux/requirements-linux.txt | awk '{print substr($1,1,16)}')"
-else
-  REQ_HASH="$(shasum -a 256 backend/linux/requirements-linux.txt | awk '{print substr($1,1,16)}')"
-fi
+# Include runtime and test dependencies in the cached virtualenv identity.
+REQ_HASH="$("$PY312" -c 'import hashlib,pathlib; paths=(pathlib.Path("backend/linux/requirements-linux.txt"),pathlib.Path("backend/linux/requirements-test.txt")); h=hashlib.sha256(); [h.update(p.name.encode()+bytes([0])+p.read_bytes()+bytes([0])) for p in paths]; print(h.hexdigest()[:16])')"
 
 CACHE="${RDT_TEST_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/rdt-connect/test-envs}"
 VENV="$CACHE/linux-py${PY312_VERSION}-${REQ_HASH}"
@@ -47,8 +44,9 @@ fi
 
 if [[ ! -f "$VENV/.requirements-${REQ_HASH}" ]]; then
   echo "Installing pinned Linux test requirements ($REQ_HASH)"
-  "$VENV/bin/python" -m pip install --disable-pip-version-check -q \
-    -r backend/linux/requirements-linux.txt
+  "$VENV/bin/python" -m pip install --disable-pip-version-check \
+    -r backend/linux/requirements-linux.txt \
+    -r backend/linux/requirements-test.txt
   : > "$VENV/.requirements-${REQ_HASH}"
 else
   echo "Reusing cached Linux test environment ($REQ_HASH)"

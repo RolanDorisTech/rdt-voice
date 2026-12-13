@@ -354,6 +354,7 @@ def _stable_candidate_key(candidate: Mapping[str, Any]) -> tuple[str, ...]:
     return (
         str(candidate.get("identity_kind", "")),
         str(candidate.get("identity_value", "")).lower(),
+        str(candidate.get("device_type", "unknown")).lower(),
         _provider(candidate.get("provider", "")),
         str(candidate.get("worker_sha256") or "").lower(),
         str(candidate.get("hardware_class") or ""),
@@ -404,6 +405,8 @@ def _public_candidate(candidate: Mapping[str, Any]) -> dict[str, Any]:
     }
     for key in (
         "worker_sha256",
+        "device_type",
+        "device_memory_bytes",
         "hardware_class",
         "vendor_id",
         "device_id",
@@ -580,6 +583,7 @@ def _cache_key(context: Mapping[str, Any], candidates: list[Mapping[str, Any]]) 
             str(candidate.get("runtime_selector", "")),
             str(candidate.get("device", "")),
             str(candidate.get("dxgi_adapter_luid", "")),
+            str(candidate.get("device_type", "unknown")).lower(),
         )
         for candidate in candidates
         if candidate.get("eligible", True)
@@ -631,6 +635,7 @@ def _cached_candidate_matches_current(
         "runtime_selector_kind",
         "runtime_selector",
         "device",
+        "device_type",
         "dxgi_adapter_luid",
     )
     for key in exact_fields:
@@ -1057,6 +1062,235 @@ def manual_candidate_timeout_seconds(fixture: str, time_limit_enabled: bool) -> 
         return None
     return 120.0 if fixture == "21s" else 60.0
 
+
+def _benchmark_cohort_key(
+    candidate: Mapping[str, Any],
+    context: Mapping[str, Any],
+) -> tuple[str, ...] | None:
+    """Return a conservative equivalence key for a physically identified GPU.
+
+    BDF and provider selector values deliberately do not participate: they
+    identify individual physical devices, not equivalent hardware. Unknown
+    identities, device classes, worker builds, or driver versions never merge.
+    """
+    provider = _provider(candidate.get("provider", ""))
+    if provider not in {"cuda", "vulkan"}:
+        return None
+
+    identity_kind = str(candidate.get("identity_kind") or "").strip().lower()
+    identity_value = str(candidate.get("identity_value") or "").strip().lower()
+    if identity_kind != "pci-bdf" or not _BDF_RE.fullmatch(identity_value):
+        return None
+
+    hardware_class = str(candidate.get("hardware_class") or "").strip().lower()
+    if not re.fullmatch(r"pci:[0-9a-f]{4}:[0-9a-f]{4}", hardware_class):
+        return None
+
+    device_type = str(candidate.get("device_type") or "").strip().lower()
+    if device_type not in {"discrete", "integrated"}:
+        return None
+
+    worker_hash = str(candidate.get("worker_sha256") or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", worker_hash):
+        return None
+
+    worker_variant = str(candidate.get("worker_variant") or "").strip().lower()
+    if worker_variant != provider:
+        return None
+
+    expected_selector_kind = (
+        "cuda-ordinal" if provider == "cuda" else "vulkan-ordinal"
+    )
+    selector_kind = str(
+        candidate.get("runtime_selector_kind") or ""
+    ).strip().lower()
+    if selector_kind != expected_selector_kind:
+        return None
+
+    driver_version = str(candidate.get("driver_version") or "").strip().lower()
+    if driver_version in {"", "-", "unknown", "none", "unavailable"}:
+        return None
+
+    driver = str(candidate.get("driver") or "unreported").strip().lower()
+    runtime_version = str(
+        candidate.get("runtime_version") or "unreported"
+    ).strip().lower()
+
+    # Context is fixed for one comparison session, but including it here makes
+    # the cohort identity safe to reuse and explicit in reports/checkpoints.
+    context_keys = (
+        "os", "architecture", "runtime_fingerprint", "worker_build",
+        "model_id", "model_sha256", "fixture_sha256", "repetitions",
+        "language", "decode_config",
+    )
+    context_fingerprint = tuple(
+        json.dumps(
+            context.get(key),
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        for key in context_keys
+    )
+
+    return (
+        provider,
+        hardware_class,
+        device_type,
+        worker_hash,
+        worker_variant,
+        driver,
+        driver_version,
+        runtime_version,
+        selector_kind,
+        *context_fingerprint,
+    )
+
+
+def _cohort_representative_key(
+    candidate: Mapping[str, Any],
+) -> tuple[Any, ...]:
+    """Prefer known capability, then discrete VRAM, then stable physical ID."""
+    raw_capability = candidate.get("capability_score", 0)
+    if (
+        isinstance(raw_capability, bool)
+        or not isinstance(raw_capability, (int, float))
+        or not math.isfinite(float(raw_capability))
+    ):
+        capability = 0.0
+    else:
+        capability = float(raw_capability)
+
+    device_type = str(
+        candidate.get("device_type", "unknown") or "unknown"
+    ).strip().lower()
+    dedicated_memory = 0
+    if device_type == "discrete":
+        try:
+            raw_memory = candidate.get("dedicated_memory_bytes", 0)
+            if not isinstance(raw_memory, bool):
+                dedicated_memory = max(0, int(raw_memory or 0))
+        except (TypeError, ValueError, OverflowError):
+            dedicated_memory = 0
+
+    return (
+        -capability,
+        -dedicated_memory,
+        str(candidate.get("identity_value") or "").strip().lower(),
+        str(candidate.get("candidate_id") or ""),
+    )
+
+
+def _allocate_candidate_timeout_seconds(
+    session_remaining_seconds: float,
+    pending_candidate_count: int,
+    candidate_timeout_seconds: float | None,
+    session_reserve_seconds: float,
+) -> float:
+    """Share the remaining first-start budget across untested cohorts.
+
+    The session deadline is absolute and starts before CPU readiness/discovery.
+    Each cohort receives an equal share of the time left after finalization
+    reserve, capped by the per-candidate ceiling. Recompute before every
+    candidate so early completion/failure redistributes unused time.
+    """
+    remaining = float(session_remaining_seconds)
+    reserve = float(session_reserve_seconds)
+    if (
+        isinstance(pending_candidate_count, bool)
+        or not isinstance(pending_candidate_count, int)
+        or pending_candidate_count < 1
+        or not math.isfinite(remaining)
+        or not math.isfinite(reserve)
+        or reserve < 0
+    ):
+        raise ValueError("benchmark_candidate_budget_inputs_invalid")
+
+    available = max(0.0, remaining - reserve)
+    fair_share = available / pending_candidate_count
+    if candidate_timeout_seconds is None:
+        return fair_share
+
+    cap = float(candidate_timeout_seconds)
+    if not math.isfinite(cap) or cap <= 0:
+        raise ValueError("benchmark_candidate_timeout_invalid")
+    return min(cap, fair_share)
+
+
+def _build_benchmark_cohorts(
+    ordered: list[Mapping[str, Any]],
+    context: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[Mapping[str, Any]], list[dict[str, Any]]]:
+    """Keep every physical GPU, but benchmark one deterministic cohort member."""
+    groups: dict[tuple[str, ...], list[Mapping[str, Any]]] = {}
+    first_positions: dict[tuple[str, ...], int] = {}
+
+    for position, candidate in enumerate(ordered):
+        key = _benchmark_cohort_key(candidate, context)
+        if key is None:
+            # Unknown and ambiguous identities always remain independent.
+            key = ("individual", str(candidate.get("candidate_id", "")))
+        groups.setdefault(key, []).append(candidate)
+        first_positions.setdefault(key, position)
+
+    planned = []
+    for key, members in groups.items():
+        representative = min(members, key=_cohort_representative_key)
+        member_ids = sorted(str(item["candidate_id"]) for item in members)
+        cohort_digest = hashlib.sha256(
+            json.dumps(key, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()[:16]
+        cohort_id = "cohort-" + cohort_digest
+        sibling_ids = sorted(
+            item_id for item_id in member_ids
+            if item_id != str(representative["candidate_id"])
+        )
+        record = {
+            "cohort_id": cohort_id,
+            "provider": _provider(representative["provider"]),
+            "hardware_class": str(representative.get("hardware_class") or ""),
+            "device_type": str(
+                representative.get("device_type") or "unknown"
+            ),
+            "representative_candidate_id": str(representative["candidate_id"]),
+            "candidate_ids": member_ids,
+            "equivalent_candidate_ids": sibling_ids,
+        }
+        planned.append((
+            first_positions[key],
+            record,
+            representative,
+            members,
+        ))
+
+    planned.sort(key=lambda item: item[0])
+    cohorts = []
+    representatives = []
+    equivalent_candidates = []
+
+    for _, record, representative, members in planned:
+        cohorts.append(record)
+        representatives.append(representative)
+        for sibling in sorted(
+            (
+                item for item in members
+                if item["candidate_id"] != representative["candidate_id"]
+            ),
+            key=lambda item: str(item.get("candidate_id", "")),
+        ):
+            equivalent_candidates.append({
+                **_public_candidate(sibling),
+                "status": "equivalent_hardware_not_benchmarked",
+                "reason": "same_provider_hardware_worker_runtime_cohort",
+                "cohort_id": record["cohort_id"],
+                "representative_candidate_id": record[
+                    "representative_candidate_id"
+                ],
+            })
+
+    return cohorts, representatives, equivalent_candidates
+
+
 def run_first_start_benchmark(
     candidates: list[Mapping[str, Any]],
     context: Mapping[str, Any],
@@ -1072,8 +1306,9 @@ def run_first_start_benchmark(
     prefer_gpu_when_unmeasured: bool = False,
     cancel_event: Any | None = None,
 ) -> dict[str, Any]:
-    """Benchmark every eligible candidate using a real runner.
+    """Compare one representative per verified cohort using a real runner.
 
+    The absolute session deadline includes earlier CPU readiness and discovery.
     `runner` must create an isolated worker, load the selected cached model,
     run the common fixture, and return measured timing plus actual device identity.
     """
@@ -1081,6 +1316,7 @@ def run_first_start_benchmark(
         "os", "architecture", "runtime_fingerprint", "worker_build",
         "model_id", "model_sha256", "fixture_sha256",
     )
+    timeout_value: float | None = None
     if candidate_timeout_seconds is not None:
         try:
             timeout_value = float(candidate_timeout_seconds)
@@ -1147,23 +1383,13 @@ def run_first_start_benchmark(
         )
         for candidate in benchmarkable
     }
-    historical_evidence = {
-        "exact_candidate_device_provider_worker_context",
-        "same_device_class_provider_worker_model",
-        "same_device_class_provider_model",
-    }
-    has_candidate_performance_history = any(
-        str(profile.get("evidence", "")) in historical_evidence
-        for profile in ranking_profiles.values()
-    )
-
-    if prefer_gpu_when_unmeasured and not has_candidate_performance_history:
+    if prefer_gpu_when_unmeasured:
         # A fresh machine has no defensible cross-provider timing evidence.
         # In that case, try dedicated GPUs first, then other packaged GPUs,
         # then the optimized ARM CPU worker, and finally portable CPU.
         # This only controls attempt order; qualified measured medians below
         # remain the sole basis for a measured winner.
-        def unmeasured_fallback_order(candidate: Mapping[str, Any]):
+        def hardware_priority_key(candidate: Mapping[str, Any]):
             provider = _provider(candidate["provider"])
             worker_name = Path(str(candidate.get("worker_path") or "")).name.lower()
             worker_variant = str(candidate.get("worker_variant") or "").lower()
@@ -1176,24 +1402,94 @@ def run_first_start_benchmark(
                 )
             )
             if provider in {"cuda", "vulkan"}:
-                fallback_tier = 0
+                device_type = str(
+                    candidate.get("device_type", "unknown") or "unknown"
+                ).strip().lower()
+                fallback_tier = {
+                    "discrete": 0,
+                    "integrated": 1,
+                    "unknown": 2,
+                }.get(device_type, 2)
+                # Only verified discrete VRAM is a memory-ranking signal.
+                dedicated_memory = (
+                    max(0, int(candidate.get("dedicated_memory_bytes", 0) or 0))
+                    if device_type == "discrete" else 0
+                )
             elif is_arm_dotprod:
-                fallback_tier = 1
+                fallback_tier = 3
+                dedicated_memory = 0
             else:
-                fallback_tier = 2
-            dedicated_memory = max(
-                0, int(candidate.get("dedicated_memory_bytes", 0) or 0)
-            )
+                fallback_tier = 4
+                dedicated_memory = 0
+
             capability = int(candidate.get("capability_score", 0) or 0)
+            estimated_cost = _candidate_key(
+                candidate,
+                ranking_profiles[str(candidate["candidate_id"])],
+            )[0]
             return (
                 fallback_tier,
+                estimated_cost,
                 -dedicated_memory,
-                -_PROVIDER_PRIORITY[provider],
                 -capability,
                 _stable_candidate_key(candidate),
             )
 
-        ordered = sorted(benchmarkable, key=unmeasured_fallback_order)
+        def physical_gpu_group(candidate: Mapping[str, Any]):
+            provider = _provider(candidate["provider"])
+            identity_kind = str(candidate.get("identity_kind", "")).lower()
+            identity_value = str(candidate.get("identity_value", "")).lower()
+            if (
+                provider in {"cuda", "vulkan"}
+                and identity_kind == "pci-bdf"
+                and identity_value not in {"", "-"}
+            ):
+                return ("physical-gpu", identity_kind, identity_value)
+            # Unknown identities and CPU worker variants never share an
+            # ordering group merely because their provider labels match.
+            return ("individual", str(candidate.get("candidate_id", "")))
+
+        def provider_order_within_physical_gpu(
+            candidate: Mapping[str, Any],
+        ) -> int:
+            provider = _provider(candidate["provider"])
+            vendor_id = str(candidate.get("vendor_id", "")).lower()
+            hardware_class = str(candidate.get("hardware_class", "")).lower()
+            vendor_id = vendor_id.removeprefix("0x").zfill(4)
+            is_nvidia = (
+                vendor_id == "10de"
+                or hardware_class.startswith("pci:10de:")
+            )
+            if is_nvidia and provider == "cuda":
+                return 0
+            if is_nvidia and provider == "vulkan":
+                return 1
+            return 0
+
+        physical_groups = {}
+        for candidate in benchmarkable:
+            physical_groups.setdefault(
+                physical_gpu_group(candidate), []
+            ).append(candidate)
+
+        ordered = []
+        groups_in_priority_order = sorted(
+            physical_groups.values(),
+            key=lambda members: min(
+                hardware_priority_key(member) for member in members
+            ),
+        )
+        for members in groups_in_priority_order:
+            # Keep separate provider candidates and benchmark them separately.
+            # Only their attempt order is grouped: CUDA first on the same
+            # NVIDIA adapter, then Vulkan if CUDA is unusable.
+            members.sort(
+                key=lambda candidate: (
+                    provider_order_within_physical_gpu(candidate),
+                    hardware_priority_key(candidate),
+                )
+            )
+            ordered.extend(members)
     elif provider_first is None:
         # Preserve evidence-based ranking whenever candidate-specific history
         # exists, and preserve the default ranking for all other callers.
@@ -1222,11 +1518,15 @@ def run_first_start_benchmark(
             )
 
         ordered = sorted(benchmarkable, key=manual_provider_order)
-    selected_for_test = ordered
+    physical_candidate_order = list(ordered)
+    benchmark_cohorts, selected_for_test, equivalent_hardware_candidates = (
+        _build_benchmark_cohorts(physical_candidate_order, context)
+    )
     candidate_order = [
         {
             "candidate_id": str(candidate["candidate_id"]),
             "provider": _provider(candidate["provider"]),
+            "device_type": str(candidate.get("device_type", "unknown")),
             "identity_kind": str(candidate.get("identity_kind", "")),
             "identity_value": str(candidate.get("identity_value", "")),
             **ranking_profiles[str(candidate["candidate_id"])],
@@ -1239,6 +1539,8 @@ def run_first_start_benchmark(
         eligible_count=len(eligible),
         verified_count=len(benchmarkable),
         candidates_to_test=len(selected_for_test),
+        cohort_count=len(benchmark_cohorts),
+        equivalent_device_count=len(equivalent_hardware_candidates),
         excluded_count=len(ineligible) + len(identity_excluded) + len(preselection_excluded),
     )
 
@@ -1249,6 +1551,14 @@ def run_first_start_benchmark(
         "context": {key: str(context[key]) for key in required},
         "eligible_candidate_count": len(eligible),
         "benchmarkable_candidate_count": len(benchmarkable),
+        "benchmark_comparison_count": len(selected_for_test),
+        "benchmark_cohort_count": len(benchmark_cohorts),
+        "physical_candidate_order": [
+            str(candidate["candidate_id"])
+            for candidate in physical_candidate_order
+        ],
+        "benchmark_cohorts": benchmark_cohorts,
+        "equivalent_hardware_candidates": equivalent_hardware_candidates,
         "candidate_results": [],
         "candidate_order": candidate_order,
         "excluded_candidates": ineligible + identity_excluded + preselection_excluded,
@@ -1332,10 +1642,18 @@ def run_first_start_benchmark(
             base["pending_candidate_ids"] = pending_ids
             base["reason"] = "first_start_cancelled_by_user"
 
-            if qualified:
-                best_so_far = min(
-                    qualified, key=lambda item: item["median_inference_ms"]
-                )
+            qualified_by_id = {
+                str(item.get("candidate_id", "")): item for item in qualified
+            }
+            best_so_far = next(
+                (
+                    qualified_by_id[str(candidate.get("candidate_id", ""))]
+                    for candidate in selected_for_test
+                    if str(candidate.get("candidate_id", "")) in qualified_by_id
+                ),
+                None,
+            )
+            if best_so_far is not None:
                 base["selected_candidate_id"] = best_so_far["candidate_id"]
                 base["selected_candidate"] = best_so_far
             else:
@@ -1418,24 +1736,42 @@ def run_first_start_benchmark(
                 reason=base["reason"],
             )
             return base
+        cohorts_remaining = len(pending_candidates) - index + 1
+        allocated_timeout_seconds = timeout_value
+        if session_deadline is not None:
+            allocated_timeout_seconds = _allocate_candidate_timeout_seconds(
+                remaining,
+                cohorts_remaining,
+                timeout_value,
+                float(session_reserve_seconds),
+            )
+
         candidate_context = dict(context)
         if session_deadline is None:
             candidate_context.pop("_benchmark_deadline_monotonic", None)
         else:
             candidate_context["_benchmark_deadline_monotonic"] = session_deadline
-        if candidate_timeout_seconds is None:
+        if allocated_timeout_seconds is None:
             candidate_context.pop("_candidate_deadline_monotonic", None)
         else:
-            candidate_deadline = now + float(candidate_timeout_seconds)
+            candidate_deadline = now + float(allocated_timeout_seconds)
             if session_deadline is not None:
                 candidate_deadline = min(session_deadline, candidate_deadline)
             candidate_context["_candidate_deadline_monotonic"] = candidate_deadline
+        candidate_context["_candidate_allocated_timeout_seconds"] = (
+            allocated_timeout_seconds
+        )
         _emit_progress(
             progress_callback, "candidate-start",
             candidate_index=index,
             candidate_count=total_candidates,
             candidate_id=candidate_id,
             provider=_provider(candidate.get("provider", "")),
+            cohorts_remaining=cohorts_remaining,
+            allocated_timeout_seconds=allocated_timeout_seconds,
+            session_remaining_seconds=(
+                round(remaining, 3) if session_deadline is not None else None
+            ),
         )
         attempt_started = __import__("time").perf_counter()
         try:
@@ -1450,6 +1786,10 @@ def run_first_start_benchmark(
                 3,
             )
             result["observed_at"] = datetime.now(timezone.utc).isoformat()
+            result["allocated_timeout_seconds"] = allocated_timeout_seconds
+            result["budget_remaining_before_start_seconds"] = (
+                round(remaining, 3) if session_deadline is not None else None
+            )
             qualified.append(result)
             base["candidate_results"].append(result)
             completed_now = {
@@ -1484,6 +1824,10 @@ def run_first_start_benchmark(
                     3,
                 ),
                 "observed_at": datetime.now(timezone.utc).isoformat(),
+                "allocated_timeout_seconds": allocated_timeout_seconds,
+                "budget_remaining_before_start_seconds": (
+                    round(remaining, 3) if session_deadline is not None else None
+                ),
                 "reason": str(exc)[:160],
             })
             completed_now = {
@@ -1541,7 +1885,7 @@ def run_first_start_benchmark(
         base["selected_candidate_id"] = str(chosen["candidate_id"])
         base["selected_candidate"] = chosen
         base["reason"] = (
-            "only_one_identity_verified_candidate_passed_real_inference"
+            "only_one_identity_verified_benchmark_cohort_passed_real_inference"
             if sole_benchmarkable_candidate
             else "one_candidate_passed_real_inference_comparative_ranking_unavailable"
         )

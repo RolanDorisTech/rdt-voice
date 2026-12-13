@@ -362,6 +362,51 @@ try {
         $requiredFiles += Join-Path $backendRoot "rdt_whisper_worker_dotprod.exe"
     }
     if (-not (Test-Path -LiteralPath $frontend -PathType Leaf)) {
+        Write-Host "INSTALLED_RESOURCE_DIAGNOSTIC_ROOT=$installRoot"
+
+        foreach ($diagnosticDirectory in @(
+            $installRoot,
+            (Join-Path $installRoot "resources")
+        )) {
+            if (Test-Path -LiteralPath $diagnosticDirectory -PathType Container) {
+                Write-Host "INSTALLED_RESOURCE_DIAGNOSTIC_DIRECTORY=$diagnosticDirectory"
+                $entryCount = 0
+                foreach ($entry in Get-ChildItem -LiteralPath $diagnosticDirectory -Force) {
+                    if ($entryCount -ge 40) {
+                        Write-Host "INSTALLED_RESOURCE_DIRECTORY_LIST_LIMIT=40"
+                        break
+                    }
+                    $entryKind = if ($entry.PSIsContainer) { "directory" } else { "file" }
+                    $entryBytes = if ($entry.PSIsContainer) { 0 } else { $entry.Length }
+                    Write-Host ("INSTALLED_RESOURCE_ENTRY type={0} bytes={1} name={2}" -f $entryKind, $entryBytes, $entry.Name)
+                    $entryCount += 1
+                }
+            } else {
+                Write-Host "INSTALLED_RESOURCE_DIRECTORY_MISSING=$diagnosticDirectory"
+            }
+        }
+
+        $frontendCandidates = @()
+        if (Test-Path -LiteralPath $installRoot -PathType Container) {
+            try {
+                $frontendCandidates = @(
+                    Get-ChildItem -LiteralPath $installRoot -Filter "index.html" -File -Recurse -Force
+                )
+            } catch {
+                Write-Warning "FRONTEND_INDEX_SEARCH_FAILED=$($_.Exception.Message)"
+            }
+        }
+
+        $candidateCount = 0
+        foreach ($candidate in $frontendCandidates) {
+            if ($candidateCount -ge 20) {
+                break
+            }
+            $relativeCandidate = $candidate.FullName.Substring($installRoot.Length).TrimStart('\')
+            Write-Host "FRONTEND_INDEX_CANDIDATE=$relativeCandidate"
+            $candidateCount += 1
+        }
+        Write-Host "FRONTEND_INDEX_CANDIDATE_COUNT=$($frontendCandidates.Count)"
         throw "INSTALLED_FRONTEND_ENTRY_MISSING"
     }
     if ((Get-Item -LiteralPath $frontend).Length -le 0) {

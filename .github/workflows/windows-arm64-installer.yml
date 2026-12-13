@@ -526,13 +526,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows ARM64 backend bundle provenance/archive creation failed.' }
 
       - name: Upload reusable native backend bundle
-        if: ${{ steps.backend-bundle-stage.outcome == 'success' || steps.backend-bundle-create.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.backend-bundle-stage.outcome == 'success' || steps.backend-bundle-create.outcome == 'success') }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rdt-connect-backend-bundle-windows-ARM64-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
           if-no-files-found: error
           retention-days: 7
+          compression-level: 0
 
       - name: Upload Windows ARM64 native worker diagnostics
         if: always()
@@ -584,6 +585,49 @@ jobs:
           npm run build
           if ($LASTEXITCODE -ne 0) { throw 'Windows frontend build failed.' }
 
+      - name: Verify generated Windows frontend resource payload before NSIS packaging
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $resourceRoot = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect\src-tauri\resources'
+          $webRoot = Join-Path $resourceRoot 'rdt_voice_web'
+          if (-not (Test-Path -LiteralPath $webRoot -PathType Container)) {
+              throw "WINDOWS_FRONTEND_RESOURCE_DIRECTORY_MISSING: $webRoot"
+          }
+
+          foreach ($relative in @('index.html', 'worker.js', 'models.manifest.json')) {
+              $path = Join-Path $webRoot $relative
+              if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                  throw "WINDOWS_FRONTEND_RESOURCE_FILE_MISSING: $relative"
+              }
+              $item = Get-Item -LiteralPath $path
+              if ($item.Length -le 0) {
+                  throw "WINDOWS_FRONTEND_RESOURCE_FILE_EMPTY: $relative"
+              }
+              Write-Host "WINDOWS_FRONTEND_RESOURCE_FILE=$relative bytes=$($item.Length)"
+          }
+
+          $worklets = @(Get-ChildItem -LiteralPath $webRoot -Filter '*pcm*worklet*' -File -Recurse -ErrorAction Stop)
+          if ($worklets.Count -lt 1) {
+              throw 'WINDOWS_FRONTEND_PCM_WORKLET_MISSING'
+          }
+          Write-Host "WINDOWS_FRONTEND_PCM_WORKLET_COUNT=$($worklets.Count)"
+
+          $manifestPath = Join-Path $resourceRoot 'rdt_voice_web_manifest.json'
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+              throw "WINDOWS_FRONTEND_RESOURCE_MANIFEST_MISSING: $manifestPath"
+          }
+          $manifestItem = Get-Item -LiteralPath $manifestPath
+          if ($manifestItem.Length -le 0) {
+              throw 'WINDOWS_FRONTEND_RESOURCE_MANIFEST_EMPTY'
+          }
+          Write-Host "WINDOWS_FRONTEND_RESOURCE_MANIFEST_BYTES=$($manifestItem.Length)"
+
+          $webFiles = @(Get-ChildItem -LiteralPath $webRoot -File -Recurse -ErrorAction Stop)
+          $webBytes = ($webFiles | Measure-Object -Property Length -Sum).Sum
+          $indexHash = (Get-FileHash -LiteralPath (Join-Path $webRoot 'index.html') -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "WINDOWS_FRONTEND_PREBUNDLE_OK files=$($webFiles.Count) bytes=$webBytes"
+          Write-Host "WINDOWS_FRONTEND_INDEX_SHA256=$indexHash"
       - name: Verify localized model names in compiled frontend
         shell: pwsh
         run: python rdt_connect/scripts/test_model_localization_build.py

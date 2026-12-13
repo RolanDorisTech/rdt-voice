@@ -103,7 +103,8 @@ def build_first_start_runtime_identity(candidates, cpu_worker_path=None):
         "candidate_id", "provider", "identity_kind", "identity_value",
         "driver", "driver_version", "runtime_version", "hardware_signature",
         "runtime_identity_kind", "runtime_identity_value",
-        "runtime_selector_kind", "runtime_selector", "device", "worker_variant",
+        "runtime_selector_kind", "runtime_selector", "device", "device_type",
+        "worker_variant",
     )
     runtime_description = {
         "platform": sys.platform,
@@ -1189,17 +1190,43 @@ def execute_first_start_benchmark(
                         "selected_worker_sha256_missing_or_invalid"
                     )
             if is_incomplete:
-                partial = _best_partial_qualified_candidate(
-                    candidates, report.get("candidate_results")
+                candidate_by_id = {
+                    str(item.get("candidate_id", "")): item
+                    for item in candidates
+                    if isinstance(item, Mapping)
+                }
+                qualified_ids = {
+                    str(item.get("candidate_id", ""))
+                    for item in report.get("candidate_results", [])
+                    if isinstance(item, Mapping) and item.get("status") == "qualified"
+                }
+                priority_ids = [
+                    str(item.get("candidate_id", ""))
+                    for item in report.get("candidate_order", [])
+                    if isinstance(item, Mapping)
+                ]
+                partial = next(
+                    (
+                        candidate_by_id[candidate_id]
+                        for candidate_id in priority_ids
+                        if candidate_id in qualified_ids
+                        and candidate_id in candidate_by_id
+                    ),
+                    None,
                 )
+                if partial is None:
+                    selected_id_hint = str(report.get("selected_candidate_id") or "")
+                    if selected_id_hint in qualified_ids:
+                        partial = candidate_by_id.get(selected_id_hint)
                 if partial is not None:
                     selected = partial
                     selected_id = str(partial.get("candidate_id") or "")
                     report["selected_candidate_id"] = selected_id
-                    report["selection_kind"] = "partial-provisional"
+                    report["selection_kind"] = "priority_fallback"
                     report["partial_selection_reason"] = (
-                        "Fastest individually qualified candidate from an incomplete "
-                        "comparison; not a measured overall winner."
+                        "First individually qualified candidate in hardware priority "
+                        "order; the comparison is incomplete and no overall speed "
+                        "winner has been established."
                     )
 
             report["selected_runtime"] = (
@@ -1211,7 +1238,7 @@ def execute_first_start_benchmark(
                         "worker_variant", "worker_version", "driver",
                         "driver_version", "runtime_version",
                         "runtime_selector", "runtime_selector_kind", "device",
-                        "dxgi_adapter_luid",
+                        "device_type", "dxgi_adapter_luid",
                     )
                 }
                 if selected is not None else None

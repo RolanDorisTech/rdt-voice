@@ -607,7 +607,7 @@ def _archive_bundle(repo_root: pathlib.Path, bundle_paths: list[str], archive_pa
                 path = repo_root / pathlib.PurePosixPath(relative)
                 archive.add(path, arcname=relative, recursive=True)
     else:
-        with zipfile.ZipFile(archive_path, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        with zipfile.ZipFile(archive_path, "x", compression=zipfile.ZIP_STORED) as archive:
             for relative in normalized_paths:
                 root = repo_root / pathlib.PurePosixPath(relative)
                 archive.write(root, relative + "/")

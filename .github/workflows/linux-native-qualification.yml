@@ -767,69 +767,9 @@ jobs:
           test -d "$DEB_REBUILD_FFMPEG_LIB"
           test ! -L "$DEB_REBUILD_FFMPEG_LIB"
           test -s "$DEB_SYMLINK_REBUILD_ROOT/DEBIAN/md5sums"
-          for ffmpeg_link in \
-            "libavcodec.so|libavcodec.so.63.24.100" \
-            "libavcodec.so.63|libavcodec.so.63.24.100" \
-            "libavdevice.so|libavdevice.so.63.5.100" \
-            "libavdevice.so.63|libavdevice.so.63.5.100"
-          do
-            IFS="|" read -r link_name expected_target <<< "$ffmpeg_link"
-            link_path="$DEB_REBUILD_FFMPEG_LIB/$link_name"
-            target_path="$DEB_REBUILD_FFMPEG_LIB/$expected_target"
-            test -f "$target_path"
-            test ! -L "$target_path"
-            if [[ -L "$link_path" ]]; then
-              actual_target="$(readlink "$link_path")"
-              if [[ "$actual_target" != "$expected_target" ]]; then
-                printf 'STOP: unexpected existing FFmpeg symlink: %s -> %s\n' "$link_path" "$actual_target" >&2
-                exit 1
-              fi
-            else
-              if [[ ! -f "$link_path" ]]; then
-                printf 'STOP: FFmpeg alias is neither a regular file nor a symlink: %s\n' "$link_path" >&2
-                exit 1
-              fi
-              cmp -s "$link_path" "$target_path" || {
-                printf 'STOP: flattened FFmpeg alias differs from its versioned target: %s\n' "$link_path" >&2
-                exit 1
-              }
-              rm -- "$link_path"
-              ln -s -- "$expected_target" "$link_path"
-            fi
-            test -L "$link_path"
-            test "$(readlink "$link_path")" = "$expected_target"
-          done
-          python3 - "$DEB_SYMLINK_REBUILD_ROOT" <<'PY'
-          import hashlib
-          import os
-          from pathlib import Path
-          import sys
-
-          root = Path(sys.argv[1])
-          manifest = root / "DEBIAN" / "md5sums"
-          if manifest.is_symlink() or not manifest.is_file():
-              raise SystemExit("STOP: Debian md5sums metadata is missing or unsafe")
-          records = {}
-          for line in manifest.read_text(encoding="utf-8").splitlines():
-              digest, relative = line.split("  ", 1)
-              records[relative] = digest
-          links = {
-              "libavcodec.so": "libavcodec.so.63.24.100",
-              "libavcodec.so.63": "libavcodec.so.63.24.100",
-              "libavdevice.so": "libavdevice.so.63.5.100",
-              "libavdevice.so.63": "libavdevice.so.63.5.100",
-          }
-          prefix = "usr/lib/RDT Connect/rdt_voice_backend/ffmpeg/lib/"
-          for name, target in links.items():
-              relative = prefix + name
-              path = root / relative
-              if not path.is_symlink() or os.readlink(path) != target:
-                  raise SystemExit(f"STOP: Debian link metadata check failed: {relative}")
-              actual = hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
-              if records.get(relative) != actual:
-                  raise SystemExit(f"STOP: Debian md5sums mismatch for {relative}")
-          print("DEB_FFMPEG_SYMLINK_MDSUMS=PASS (4 aliases)")
-          PY
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py repair \
+            --backend-dir "$DEB_REBUILD_BACKEND_DIR" \
+            --package-root "$DEB_SYMLINK_REBUILD_ROOT"
           dpkg-deb --root-owner-group --build "$DEB_SYMLINK_REBUILD_ROOT" "$DEB_REBUILT"
           DEB_IDENTITY_AFTER="$(dpkg-deb --field "$DEB_REBUILT" Package Version Architecture Depends)"
           test "$DEB_IDENTITY_BEFORE" = "$DEB_IDENTITY_AFTER"
@@ -838,18 +778,9 @@ jobs:
           dpkg-deb --extract "$DEB" "$DEB_ARCHIVE_VERIFY_ROOT"
           DEB_ARCHIVE_BACKEND_EXE="$(find "$DEB_ARCHIVE_VERIFY_ROOT" -type f -path '*/rdt_voice_backend/rdt_voice_backend' -print -quit)"
           test -n "$DEB_ARCHIVE_BACKEND_EXE"
-          DEB_ARCHIVE_FFMPEG_LIB="$(dirname "$DEB_ARCHIVE_BACKEND_EXE")/ffmpeg/lib"
-          for ffmpeg_link in \
-            "libavcodec.so|libavcodec.so.63.24.100" \
-            "libavcodec.so.63|libavcodec.so.63.24.100" \
-            "libavdevice.so|libavdevice.so.63.5.100" \
-            "libavdevice.so.63|libavdevice.so.63.5.100"
-          do
-            IFS="|" read -r link_name expected_target <<< "$ffmpeg_link"
-            archive_link_path="$DEB_ARCHIVE_FFMPEG_LIB/$link_name"
-            test -L "$archive_link_path"
-            test "$(readlink "$archive_link_path")" = "$expected_target"
-          done
+          DEB_ARCHIVE_BACKEND_DIR="$(dirname "$DEB_ARCHIVE_BACKEND_EXE")"
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py verify \
+            --backend-dir "$DEB_ARCHIVE_BACKEND_DIR"
           echo "DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS"
           if ! command -v minisign >/dev/null 2>&1; then
             sudo apt-get update
@@ -871,17 +802,9 @@ jobs:
           APPIMAGE_OFFSET="$("$APPIMAGE" --appimage-offset)"
           test -n "$APPIMAGE_OFFSET"
           unsquashfs -ll -offset "$APPIMAGE_OFFSET" "$APPIMAGE" > "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
-          for ffmpeg_link in \
-            "libavcodec.so -> libavcodec.so.63.24.100" \
-            "libavcodec.so.63 -> libavcodec.so.63.24.100" \
-            "libavdevice.so -> libavdevice.so.63.5.100" \
-            "libavdevice.so.63 -> libavdevice.so.63.5.100"
-          do
-            if ! grep -Fq -- "$ffmpeg_link" "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
-              echo "STOP: AppImage FFmpeg symlink missing or flattened: $ffmpeg_link" >&2
-              exit 1
-            fi
-          done
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py verify-listing \
+            --backend-dir "$DEB_ARCHIVE_BACKEND_DIR" \
+            --listing "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
           echo "APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS"
            if grep -Eq '(^|/)libcuda\.so(\.[0-9]+)*([[:space:]]|$)' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
              echo "STOP: signed AppImage contains host NVIDIA driver library libcuda." >&2
@@ -904,18 +827,8 @@ jobs:
           DEB_BACKEND_EXE="$(find "$RUNNER_TEMP/rdt-linux-deb-root" -type f -path '*/rdt_voice_backend/rdt_voice_backend' -print -quit)"
           test -n "$DEB_BACKEND_EXE"
           DEB_BACKEND_DIR="$(dirname "$DEB_BACKEND_EXE")"
-          for ffmpeg_link in \
-            "libavcodec.so|libavcodec.so.63.24.100" \
-            "libavcodec.so.63|libavcodec.so.63.24.100" \
-            "libavdevice.so|libavdevice.so.63.5.100" \
-            "libavdevice.so.63|libavdevice.so.63.5.100"
-          do
-            IFS="|" read -r link_name expected_target <<< "$ffmpeg_link"
-            link_path="$DEB_BACKEND_DIR/ffmpeg/lib/$link_name"
-            test -L "$link_path"
-            actual_target="$(readlink "$link_path")"
-            test "$actual_target" = "$expected_target"
-          done
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py verify \
+            --backend-dir "$DEB_BACKEND_DIR"
           echo "DEB_PRIVATE_FFMPEG_SYMLINKS=PASS"
           printf '%s\n' "$DEB" > "$RUNNER_TEMP/rdt-linux-qualification/deb-path.txt"
           find "$RUNNER_TEMP/rdt-linux-deb-root" -type f \

@@ -289,8 +289,8 @@ class WindowsDeviceInventoryTests(unittest.TestCase):
             completed = SimpleNamespace(
                 returncode=0,
                 stdout=(
-                    "DEVICE\t2\tvulkan\t1\tIntel Arc Fixture\t"
-                    "pci-bdf\t0000:03:00.0\t8589934592\n"
+                    "DEVICE\t3\tvulkan\t1\tIntel Integrated Graphics Fixture\t"
+                    "pci-bdf\t0000:03:00.0\t0\tintegrated\n"
                 ),
                 stderr="",
             )
@@ -316,6 +316,59 @@ class WindowsDeviceInventoryTests(unittest.TestCase):
         self.assertEqual(candidate["vendor_id"], "8086")
         self.assertEqual(candidate["device_id"], "1234")
         self.assertEqual(candidate["hardware_class"], "pci:8086:1234")
+        self.assertEqual(candidate["device_type"], "integrated")
+        self.assertEqual(candidate["device_memory_bytes"], 0)
+        self.assertEqual(candidate["dedicated_memory_bytes"], 0)
+        self.assertEqual(candidate["dxgi_adapter_luid"], adapter.adapter_luid)
+        self.assertEqual(
+            candidate["hardware_signature"],
+            adapter.hardware_signature,
+        )
+        self.assertTrue(candidate["fallback_usable"])
+
+
+
+    def test_windows_discovery_reconciles_amd_vulkan_device_with_exact_pci_bdf(self):
+        with tempfile.TemporaryDirectory(
+            prefix="rdt-windows-gpu-discovery-"
+        ) as directory:
+            worker = Path(directory) / "rdt_whisper_worker_vulkan.exe"
+            worker.write_bytes(b"fixture executable")
+            worker.chmod(0o755)
+
+            adapter = _adapter("0000:03:00.0", low=7, vendor=0x1002, device=0x744c)
+            completed = SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "DEVICE\t3\tvulkan\t1\tAMD Radeon Fixture\t"
+                    "pci-bdf\t0000:03:00.0\t8589934592\tdiscrete\n"
+                ),
+                stderr="",
+            )
+
+            with patch.object(
+                discovery.subprocess,
+                "run",
+                return_value=completed,
+            ):
+                candidates = discovery.discover_hardware_candidates(
+                    [worker],
+                    platform_name="windows",
+                    windows_adapters=[adapter],
+                )
+
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate["provider"], "vulkan")
+        self.assertEqual(candidate["runtime_selector"], "1")
+        self.assertEqual(candidate["runtime_selector_kind"], "vulkan-ordinal")
+        self.assertEqual(candidate["identity_kind"], "pci-bdf")
+        self.assertEqual(candidate["identity_value"], "0000:03:00.0")
+        self.assertEqual(candidate["vendor_id"], "1002")
+        self.assertEqual(candidate["device_id"], "744c")
+        self.assertEqual(candidate["hardware_class"], "pci:1002:744c")
+        self.assertEqual(candidate["device_type"], "discrete")
+        self.assertEqual(candidate["dedicated_memory_bytes"], 8589934592)
         self.assertEqual(candidate["dxgi_adapter_luid"], adapter.adapter_luid)
         self.assertEqual(
             candidate["hardware_signature"],

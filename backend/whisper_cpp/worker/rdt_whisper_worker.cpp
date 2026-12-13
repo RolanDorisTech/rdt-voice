@@ -453,12 +453,21 @@ static int list_provider_devices() {
             return 8;
         }
 #endif
-        std::cout << "DEVICE\t2\t" << provider_name
+        const auto backend_device_type = ggml_backend_dev_type(device);
+        const char *rdt_device_type = "unknown";
+        if (backend_device_type == GGML_BACKEND_DEVICE_TYPE_GPU) {
+            rdt_device_type = "discrete";
+        } else if (backend_device_type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+            rdt_device_type = "integrated";
+        }
+
+        std::cout << "DEVICE\t3\t" << provider_name
                   << "\t" << selector_index
                   << "\t" << safe_device_field(props.name)
                   << "\t" << identity_kind
                   << "\t" << identity_value
                   << "\t" << props.memory_total
+                  << "\t" << rdt_device_type
                   << std::endl;
         ++emitted;
     }

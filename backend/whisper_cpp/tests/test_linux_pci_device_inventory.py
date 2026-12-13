@@ -198,8 +198,8 @@ class LinuxPciDeviceInventoryTests(unittest.TestCase):
         worker.write_text(
             "#!/bin/sh\n"
             "printf '%s\\n' "
-            "'DEVICE\t2\tvulkan\t0\tIntel Arc B-series fixture\tpci-bdf\t0000:03:00.0\t8589934592' "
-            "'DEVICE\t2\tvulkan\t1\tAMD Radeon fixture\tpci-bdf\t0000:04:00.0\t17179869184'\n",
+            "'DEVICE\t3\tvulkan\t0\tIntel Arc B-series fixture\tpci-bdf\t0000:03:00.0\t8589934592\tdiscrete' "
+            "'DEVICE\t3\tvulkan\t1\tAMD Radeon fixture\tpci-bdf\t0000:04:00.0\t17179869184\tdiscrete'\n",
             encoding="utf-8",
         )
         worker.chmod(0o755)
@@ -224,6 +224,7 @@ class LinuxPciDeviceInventoryTests(unittest.TestCase):
         self.assertEqual(intel["runtime_selector_kind"], "vulkan-ordinal")
         self.assertEqual(intel["runtime_selector"], "0")
         self.assertEqual(intel["hardware_class"], "pci:8086:0001")
+        self.assertEqual(intel["device_type"], "discrete")
         self.assertEqual(intel["driver"], "xe")
         self.assertTrue(intel["fallback_usable"])
 
@@ -233,6 +234,7 @@ class LinuxPciDeviceInventoryTests(unittest.TestCase):
         self.assertEqual(amd["identity_value"], "0000:04:00.0")
         self.assertEqual(amd["runtime_selector_kind"], "vulkan-ordinal")
         self.assertEqual(amd["runtime_selector"], "1")
+        self.assertEqual(amd["device_type"], "discrete")
         self.assertEqual(amd["hardware_class"], "pci:1002:0002")
         self.assertEqual(amd["driver"], "amdgpu")
         self.assertTrue(amd["fallback_usable"])

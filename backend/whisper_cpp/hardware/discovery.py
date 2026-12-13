@@ -34,9 +34,23 @@ def _parse_device_list(stdout: str, expected_provider: str) -> list[dict[str, An
         if not raw.startswith("DEVICE\t"):
             continue
         parts = raw.split("\t")
-        if len(parts) != 8 or parts[1] != "2":
+        if len(parts) == 8 and parts[1] == "2":
+            (
+                _, _, provider, index_text, name, identity_kind,
+                identity_value, memory_text,
+            ) = parts
+            device_type = "unknown"
+        elif len(parts) == 9 and parts[1] == "3":
+            (
+                _, _, provider, index_text, name, identity_kind,
+                identity_value, memory_text, device_type,
+            ) = parts
+            device_type = device_type.strip().lower()
+            if device_type not in {"discrete", "integrated", "unknown"}:
+                raise ValueError("benchmark_device_list_device_type_invalid")
+        else:
             raise ValueError("benchmark_device_list_protocol_invalid")
-        _, _, provider, index_text, name, identity_kind, identity_value, memory_text = parts
+
         if provider != expected_provider or not name.strip():
             raise ValueError("benchmark_device_list_provider_or_name_invalid")
         if not index_text.isascii() or not index_text.isdecimal():
@@ -59,6 +73,7 @@ def _parse_device_list(stdout: str, expected_provider: str) -> list[dict[str, An
             "provider": provider,
             "runtime_index": index,
             "device": name.strip(),
+            "device_type": device_type,
             "runtime_identity_kind": identity_kind,
             "runtime_identity_value": identity_value.lower(),
             "dedicated_memory_bytes": memory,
@@ -159,7 +174,12 @@ def discover_hardware_candidates(
                 "eligible": True,
                 "fallback_usable": False,
                 "hardware_class": "cpu" if provider == "cpu" else None,
-                "dedicated_memory_bytes": device["dedicated_memory_bytes"],
+                "device_type": "cpu" if provider == "cpu" else device["device_type"],
+                "device_memory_bytes": device["dedicated_memory_bytes"],
+                "dedicated_memory_bytes": (
+                    device["dedicated_memory_bytes"]
+                    if device["device_type"] == "discrete" else 0
+                ),
                 "runtime_identity_kind": runtime_kind,
                 "runtime_identity_value": runtime_value,
             }
@@ -223,9 +243,12 @@ def discover_hardware_candidates(
                             "vendor_id": vendor_id,
                             "device_id": device_id,
                             "hardware_class": _hardware_class_key(vendor_id, device_id),
-                            "dedicated_memory_bytes": max(
-                                int(getattr(adapter, "dedicated_memory_bytes", 0) or 0),
-                                int(device["dedicated_memory_bytes"] or 0),
+                            "dedicated_memory_bytes": (
+                                max(
+                                    int(getattr(adapter, "dedicated_memory_bytes", 0) or 0),
+                                    int(device["dedicated_memory_bytes"] or 0),
+                                )
+                                if device["device_type"] == "discrete" else 0
                             ),
                             "candidate_id": (
                                 f"{worker.stem}:{runtime_value}:"

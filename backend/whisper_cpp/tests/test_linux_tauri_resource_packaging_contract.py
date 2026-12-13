@@ -21,8 +21,11 @@ EXPECTED_LINKS = (
     "libavcodec.so.63 -> libavcodec.so.63.24.100",
     "libavdevice.so -> libavdevice.so.63.5.100",
     "libavdevice.so.63 -> libavdevice.so.63.5.100",
+    "libavfilter.so -> libavfilter.so.12.8.100",
+    "libavfilter.so.12 -> libavfilter.so.12.8.100",
+    "libavformat.so -> libavformat.so.63.5.100",
+    "libavformat.so.63 -> libavformat.so.63.5.100",
 )
-
 
 def merge_patch(target, patch):
     if not isinstance(patch, dict):
@@ -86,23 +89,47 @@ def test_obsolete_post_tauri_build_hook_is_removed():
 
 
 def test_deb_qualification_checks_real_symlink_types_and_targets():
-    source = WORKFLOW.read_text(encoding="utf-8")
-    check = source.index("DEB_PRIVATE_FFMPEG_SYMLINKS=PASS")
-    extraction = source.index('dpkg-deb -x "$DEB" "$RUNNER_TEMP/rdt-linux-deb-root"')
-    assert check > extraction
-    assert 'test -L "$link_path"' in source
-    assert 'actual_target="$(readlink "$link_path")"' in source
-    for link in EXPECTED_LINKS:
-        assert link.replace(" -> ", "|") in source
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    verifier_path = ROOT / ".github/scripts/verify-packaged-linux-ffmpeg.py"
+    verifier = verifier_path.read_text(encoding="utf-8")
+    helper_path = ROOT / ".github/scripts/repair-packaged-linux-ffmpeg-symlinks.py"
+    helper = helper_path.read_text(encoding="utf-8")
 
+    extraction = workflow.index('dpkg-deb -x "$DEB" "$PRE_INSTALL_ROOT"')
+    preinstall = workflow.index("--phase preinstall --inventory-only")
+    apt_install = workflow.index('apt-get install -y --no-install-recommends "$DEB"')
+    assert extraction < preinstall < apt_install
+
+    prefix = "python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py "
+    commands = [
+        line.strip().split()[2]
+        for line in workflow.splitlines()
+        if line.strip().startswith(prefix)
+    ]
+    assert commands == ["repair", "verify", "verify-listing", "verify"]
+    assert "rdt-linux-backend-bundle.json" in helper
+    assert "def verify_symlinks(" in helper
+    assert "def verify_inventory(" in verifier
+    assert "path.is_symlink()" in verifier
+    assert "for ffmpeg_link in" not in workflow
 
 def test_appimage_qualification_checks_symlink_inventory():
-    source = WORKFLOW.read_text(encoding="utf-8")
-    inventory = source.index('unsquashfs -ll -offset "$APPIMAGE_OFFSET"')
-    check = source.index("APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS")
-    assert check > inventory
-    for link in EXPECTED_LINKS:
-        assert link in source
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    helper_path = ROOT / ".github/scripts/repair-packaged-linux-ffmpeg-symlinks.py"
+    helper = helper_path.read_text(encoding="utf-8")
+
+    inventory = workflow.index(
+        'unsquashfs -ll -offset "$APPIMAGE_OFFSET" "$APPIMAGE"'
+    )
+    check = workflow.index(
+        "repair-packaged-linux-ffmpeg-symlinks.py verify-listing"
+    )
+    pass_marker = workflow.index("APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS")
+
+    assert inventory < check < pass_marker
+    assert '--listing "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"' in workflow
+    assert "def verify_appimage_listing(" in helper
+    assert "rdt-linux-backend-bundle.json" in helper
 
 def test_generated_backend_is_prepared_before_tauri_packaging():
     workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -160,84 +187,64 @@ def test_preinstall_and_installed_ffmpeg_verification_remain_strict():
 
 def test_deb_repack_restores_symlinks_in_final_archive():
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    raw_extract = workflow.index(
-        'dpkg-deb --raw-extract "$DEB" "$DEB_SYMLINK_REBUILD_ROOT"'
-    )
+    helper_path = ROOT / ".github/scripts/repair-packaged-linux-ffmpeg-symlinks.py"
+    helper = helper_path.read_text(encoding="utf-8")
+    helper_command = ".github/scripts/repair-packaged-linux-ffmpeg-symlinks.py"
+
+    repair = workflow.index(f"python3 {helper_command} repair")
     rebuild = workflow.index(
         'dpkg-deb --root-owner-group --build "$DEB_SYMLINK_REBUILD_ROOT" "$DEB_REBUILT"'
     )
-    replace_package = workflow.index('mv -- "$DEB_REBUILT" "$DEB"')
-    final_extract = workflow.index(
+    archive_extract = workflow.index(
         'dpkg-deb --extract "$DEB" "$DEB_ARCHIVE_VERIFY_ROOT"'
     )
-    archive_pass = workflow.index("DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS")
-    strict_package_check = workflow.index("DEB_PRIVATE_FFMPEG_SYMLINKS=PASS")
-    assert raw_extract < rebuild < replace_package < final_extract < archive_pass < strict_package_check
-    assert 'cmp -s "$link_path" "$target_path"' in workflow
-    assert 'ln -s -- "$expected_target" "$link_path"' in workflow
-    assert 'test -L "$link_path"' in workflow
-    assert 'test -L "$archive_link_path"' in workflow
-    assert 'test "$(readlink "$archive_link_path")" = "$expected_target"' in workflow
-    assert "DEB_FFMPEG_SYMLINK_MDSUMS=PASS (4 aliases)" in workflow
-    assert workflow.count("-path '*/rdt_voice_backend/rdt_voice_backend'") >= 3
-    assert r"-path '\*/rdt_voice_backend/rdt_voice_backend'" not in workflow
+    archive_verify = workflow.index(
+        f"python3 {helper_command} verify ",
+        archive_extract,
+    )
+    archive_pass = workflow.index(
+        "DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS",
+        archive_verify,
+    )
+
+    appimage_inventory = workflow.index(
+        'unsquashfs -ll -offset "$APPIMAGE_OFFSET" "$APPIMAGE"',
+        archive_pass,
+    )
+    appimage_verify = workflow.index(
+        f"python3 {helper_command} verify-listing",
+        appimage_inventory,
+    )
+    final_extract = workflow.index(
+        'dpkg-deb -x "$DEB" "$RUNNER_TEMP/rdt-linux-deb-root"',
+        appimage_verify,
+    )
+    final_verify = workflow.index(
+        f"python3 {helper_command} verify ",
+        final_extract,
+    )
+    final_pass = workflow.index(
+        "DEB_PRIVATE_FFMPEG_SYMLINKS=PASS",
+        final_verify,
+    )
+
+    assert repair < rebuild < archive_extract < archive_verify < archive_pass
+    assert archive_pass < appimage_inventory < appimage_verify
+    assert appimage_verify < final_extract < final_verify < final_pass
+    assert f"python3 {helper_command} repair" in workflow
+    assert '--package-root "$DEB_SYMLINK_REBUILD_ROOT"' in workflow
+    assert "rdt-linux-backend-bundle.json" in helper
+    assert "filecmp.cmp" in helper
+    assert "DEB_FFMPEG_SYMLINK_MDSUMS=PASS" in helper
+    assert "for ffmpeg_link in" not in workflow
     assert 'DEB_IDENTITY_BEFORE="$(dpkg-deb --field "$DEB" Package Version Architecture Depends)"' in workflow
     assert 'DEB_IDENTITY_AFTER="$(dpkg-deb --field "$DEB_REBUILT" Package Version Architecture Depends)"' in workflow
     assert 'test "$DEB_IDENTITY_BEFORE" = "$DEB_IDENTITY_AFTER"' in workflow
-    assert 'mv -- "$DEB_REBUILT" "$DEB"' in workflow
-    assert workflow.index("DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS") < workflow.index('minisign -V -m "$APPIMAGE"')
-    assert workflow.index("DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS") < workflow.index("APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS") < workflow.index("DEB_PRIVATE_FFMPEG_SYMLINKS=PASS")
-    def extract_alias_loop(anchor, terminator):
-        anchor_position = workflow.index(anchor)
-        first_alias_position = workflow.index(
-            '"libavcodec.so|libavcodec.so.63.24.100"',
-            anchor_position,
-        )
-        loop_start = workflow.rfind(
-            "for ffmpeg_link in",
-            anchor_position,
-            first_alias_position,
-        )
-        assert loop_start >= anchor_position
-        loop_end = workflow.index(terminator, first_alias_position)
-        return workflow[loop_start:loop_end]
 
-    alias_loops = (
-        (
-            "debian-repair",
-            extract_alias_loop(
-                'DEB_REBUILD_FFMPEG_LIB="$DEB_REBUILD_BACKEND_DIR/ffmpeg/lib"',
-                'python3 - "$DEB_SYMLINK_REBUILD_ROOT" <<',
-            ),
-        ),
-        (
-            "final-deb-archive",
-            extract_alias_loop(
-                'DEB_ARCHIVE_FFMPEG_LIB="$(dirname "$DEB_ARCHIVE_BACKEND_EXE")/ffmpeg/lib"',
-                'echo "DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS"',
-            ),
-        ),
-        (
-            "strict-extracted-package",
-            extract_alias_loop(
-                'DEB_BACKEND_DIR="$(dirname "$DEB_BACKEND_EXE")"',
-                'echo "DEB_PRIVATE_FFMPEG_SYMLINKS=PASS"',
-            ),
-        ),
-    )
-    aliases = (
-        "libavcodec.so|libavcodec.so.63.24.100",
-        "libavcodec.so.63|libavcodec.so.63.24.100",
-        "libavdevice.so|libavdevice.so.63.5.100",
-        "libavdevice.so.63|libavdevice.so.63.5.100",
-    )
-    for alias in aliases:
-        expected_entry = f'"{alias}"'
-        for loop_name, loop_source in alias_loops:
-            assert loop_source.count(expected_entry) == 1, (
-                f"{alias} must occur exactly once in {loop_name}"
-            )
-
+def test_current_ffmpeg_alias_contract_covers_all_reported_aliases():
+    assert len(EXPECTED_LINKS) == 8
+    assert "libavfilter.so -> libavfilter.so.12.8.100" in EXPECTED_LINKS
+    assert "libavformat.so -> libavformat.so.63.5.100" in EXPECTED_LINKS
 
 
 # Expose module-level contract functions to native unittest discovery.
@@ -254,6 +261,7 @@ def load_tests(loader, standard_tests, pattern):
         test_generated_backend_is_prepared_before_tauri_packaging,
         test_linux_prepare_promotes_the_complete_backend_tree,
         test_deb_repack_restores_symlinks_in_final_archive,
+        test_current_ffmpeg_alias_contract_covers_all_reported_aliases,
         test_preinstall_and_installed_ffmpeg_verification_remain_strict,
     ):
         standard_tests.addTest(

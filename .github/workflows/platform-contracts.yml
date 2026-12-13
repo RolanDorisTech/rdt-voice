@@ -76,6 +76,8 @@ jobs:
 
       - name: Generate and verify canonical Dev13/R99 resources before saved validation
         run: python3 rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
+      - name: Install cross-platform validation test dependencies
+        run: python -m pip install --disable-pip-version-check pytest PyYAML
       - name: Run saved cross-platform validation
         env:
           PYTHON312: python3.12

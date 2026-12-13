@@ -102,6 +102,42 @@ jobs:
       - name: Install ELF RPATH test tools
         run: |
           set -euo pipefail
+          # RDT: disable only active Microsoft apt feed entries (HTTP 403 workaround).
+          for source in /etc/apt/sources.list.d/*.list; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' "$source"
+            fi
+          done
+
+          for source in /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              tmp="${source}.rdt-tmp"
+              sudo awk '
+                BEGIN { RS=""; ORS="\n\n" }
+                {
+                  if ($0 ~ /packages[.]microsoft[.]com/) {
+                    if ($0 ~ /(^|\n)Enabled:[[:space:]]*no([[:space:]]*\n|$)/) {
+                      print $0
+                    } else if ($0 ~ /(^|\n)Enabled:[[:space:]]*/) {
+                      sub(/Enabled:[[:space:]]*[[:alpha:]]+/, "Enabled: no")
+                      print $0
+                    } else {
+                      print $0 "\nEnabled: no"
+                    }
+                  } else {
+                    print $0
+                  }
+                }
+              ' "$source" | sudo tee "$tmp" >/dev/null
+              sudo mv "$tmp" "$source"
+            fi
+          done
+
+          if [[ -f /etc/apt/sources.list ]] && grep -qF 'packages.microsoft.com' /etc/apt/sources.list; then
+            sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' /etc/apt/sources.list
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential binutils patchelf
 
@@ -274,6 +310,42 @@ jobs:
       - name: Install native Linux build and audio dependencies
         run: |
           set -euo pipefail
+          # RDT: disable only active Microsoft apt feed entries (HTTP 403 workaround).
+          for source in /etc/apt/sources.list.d/*.list; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' "$source"
+            fi
+          done
+
+          for source in /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              tmp="${source}.rdt-tmp"
+              sudo awk '
+                BEGIN { RS=""; ORS="\n\n" }
+                {
+                  if ($0 ~ /packages[.]microsoft[.]com/) {
+                    if ($0 ~ /(^|\n)Enabled:[[:space:]]*no([[:space:]]*\n|$)/) {
+                      print $0
+                    } else if ($0 ~ /(^|\n)Enabled:[[:space:]]*/) {
+                      sub(/Enabled:[[:space:]]*[[:alpha:]]+/, "Enabled: no")
+                      print $0
+                    } else {
+                      print $0 "\nEnabled: no"
+                    }
+                  } else {
+                    print $0
+                  }
+                }
+              ' "$source" | sudo tee "$tmp" >/dev/null
+              sudo mv "$tmp" "$source"
+            fi
+          done
+
+          if [[ -f /etc/apt/sources.list ]] && grep -qF 'packages.microsoft.com' /etc/apt/sources.list; then
+            sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' /etc/apt/sources.list
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential clang cmake git pkg-config curl wget file binutils \
@@ -447,6 +519,42 @@ jobs:
           repo="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/$repo_arch"
           curl --fail --location --retry 5 --retry-all-errors "$repo/cuda-keyring_1.1-1_all.deb" -o "$RUNNER_TEMP/cuda-keyring.deb"
           sudo dpkg -i "$RUNNER_TEMP/cuda-keyring.deb"
+          # RDT: disable only active Microsoft apt feed entries (HTTP 403 workaround).
+          for source in /etc/apt/sources.list.d/*.list; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' "$source"
+            fi
+          done
+
+          for source in /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              tmp="${source}.rdt-tmp"
+              sudo awk '
+                BEGIN { RS=""; ORS="\n\n" }
+                {
+                  if ($0 ~ /packages[.]microsoft[.]com/) {
+                    if ($0 ~ /(^|\n)Enabled:[[:space:]]*no([[:space:]]*\n|$)/) {
+                      print $0
+                    } else if ($0 ~ /(^|\n)Enabled:[[:space:]]*/) {
+                      sub(/Enabled:[[:space:]]*[[:alpha:]]+/, "Enabled: no")
+                      print $0
+                    } else {
+                      print $0 "\nEnabled: no"
+                    }
+                  } else {
+                    print $0
+                  }
+                }
+              ' "$source" | sudo tee "$tmp" >/dev/null
+              sudo mv "$tmp" "$source"
+            fi
+          done
+
+          if [[ -f /etc/apt/sources.list ]] && grep -qF 'packages.microsoft.com' /etc/apt/sources.list; then
+            sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' /etc/apt/sources.list
+          fi
           sudo apt-get update
           sudo apt-get install -y cuda-toolkit-13-5
           test -x /usr/local/cuda-13.5/bin/nvcc
@@ -457,6 +565,42 @@ jobs:
       - name: Install Linux Vulkan build dependencies
         run: |
           set -euo pipefail
+          # RDT: disable only active Microsoft apt feed entries (HTTP 403 workaround).
+          for source in /etc/apt/sources.list.d/*.list; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' "$source"
+            fi
+          done
+
+          for source in /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              tmp="${source}.rdt-tmp"
+              sudo awk '
+                BEGIN { RS=""; ORS="\n\n" }
+                {
+                  if ($0 ~ /packages[.]microsoft[.]com/) {
+                    if ($0 ~ /(^|\n)Enabled:[[:space:]]*no([[:space:]]*\n|$)/) {
+                      print $0
+                    } else if ($0 ~ /(^|\n)Enabled:[[:space:]]*/) {
+                      sub(/Enabled:[[:space:]]*[[:alpha:]]+/, "Enabled: no")
+                      print $0
+                    } else {
+                      print $0 "\nEnabled: no"
+                    }
+                  } else {
+                    print $0
+                  }
+                }
+              ' "$source" | sudo tee "$tmp" >/dev/null
+              sudo mv "$tmp" "$source"
+            fi
+          done
+
+          if [[ -f /etc/apt/sources.list ]] && grep -qF 'packages.microsoft.com' /etc/apt/sources.list; then
+            sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' /etc/apt/sources.list
+          fi
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev glslc spirv-headers
 
@@ -783,6 +927,42 @@ jobs:
             --backend-dir "$DEB_ARCHIVE_BACKEND_DIR"
           echo "DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS"
           if ! command -v minisign >/dev/null 2>&1; then
+            # RDT: disable only active Microsoft apt feed entries (HTTP 403 workaround).
+            for source in /etc/apt/sources.list.d/*.list; do
+              [[ -f "$source" ]] || continue
+              if grep -qF 'packages.microsoft.com' "$source"; then
+                sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' "$source"
+              fi
+            done
+
+            for source in /etc/apt/sources.list.d/*.sources; do
+              [[ -f "$source" ]] || continue
+              if grep -qF 'packages.microsoft.com' "$source"; then
+                tmp="${source}.rdt-tmp"
+                sudo awk '
+                  BEGIN { RS=""; ORS="\n\n" }
+                  {
+                    if ($0 ~ /packages[.]microsoft[.]com/) {
+                      if ($0 ~ /(^|\n)Enabled:[[:space:]]*no([[:space:]]*\n|$)/) {
+                        print $0
+                      } else if ($0 ~ /(^|\n)Enabled:[[:space:]]*/) {
+                        sub(/Enabled:[[:space:]]*[[:alpha:]]+/, "Enabled: no")
+                        print $0
+                      } else {
+                        print $0 "\nEnabled: no"
+                      }
+                    } else {
+                      print $0
+                    }
+                  }
+                ' "$source" | sudo tee "$tmp" >/dev/null
+                sudo mv "$tmp" "$source"
+              fi
+            done
+
+            if [[ -f /etc/apt/sources.list ]] && grep -qF 'packages.microsoft.com' /etc/apt/sources.list; then
+              sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' /etc/apt/sources.list
+            fi
             sudo apt-get update
             sudo apt-get install -y minisign
           fi
@@ -868,6 +1048,42 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # RDT: disable only active Microsoft apt feed entries (HTTP 403 workaround).
+          for source in /etc/apt/sources.list.d/*.list; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' "$source"
+            fi
+          done
+
+          for source in /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$source" ]] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              tmp="${source}.rdt-tmp"
+              sudo awk '
+                BEGIN { RS=""; ORS="\n\n" }
+                {
+                  if ($0 ~ /packages[.]microsoft[.]com/) {
+                    if ($0 ~ /(^|\n)Enabled:[[:space:]]*no([[:space:]]*\n|$)/) {
+                      print $0
+                    } else if ($0 ~ /(^|\n)Enabled:[[:space:]]*/) {
+                      sub(/Enabled:[[:space:]]*[[:alpha:]]+/, "Enabled: no")
+                      print $0
+                    } else {
+                      print $0 "\nEnabled: no"
+                    }
+                  } else {
+                    print $0
+                  }
+                }
+              ' "$source" | sudo tee "$tmp" >/dev/null
+              sudo mv "$tmp" "$source"
+            fi
+          done
+
+          if [[ -f /etc/apt/sources.list ]] && grep -qF 'packages.microsoft.com' /etc/apt/sources.list; then
+            sudo sed -i '/packages\.microsoft\.com/ { /^[[:space:]]*#/! s|^|# disabled for RDT qualification: |; }' /etc/apt/sources.list
+          fi
           sudo apt-get update
           sudo apt-get install --no-install-recommends --yes xvfb xauth dbus-x11
           shopt -s globstar nullglob

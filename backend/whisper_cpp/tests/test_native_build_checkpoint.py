@@ -112,5 +112,24 @@ class NativeBuildCheckpointTests(unittest.TestCase):
                 build_step,
             )
 
+    def test_windows_arm64_checkpoint_verification_runs_on_cold_cache(self):
+        workflow = (
+            ROOT / ".github/workflows/windows-arm64-installer.yml"
+        ).read_text(encoding="utf-8")
+        step_name = "Verify restored Windows ARM64 CMake build trees; quarantine invalid state"
+        step_start = workflow.index(f"- name: {step_name}")
+        next_step = workflow.find("\n      - name:", step_start)
+        step = workflow[step_start:next_step if next_step >= 0 else len(workflow)]
+        condition = next(
+            line.strip() for line in step.splitlines()
+            if line.strip().startswith("if:")
+        )
+        self.assertNotIn("cache-hit", condition)
+        self.assertIn(
+            "steps.native_build_checkpoint_key.outputs.enabled == 'true'",
+            condition,
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -324,7 +324,12 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
         workflow = (
             ROOT / ".github/workflows/windows-x64-installer.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn(r"\$TimeoutSeconds\r?$", workflow)
+        self.assertIn('.Replace("`r`n", "`n")', workflow)
+        self.assertIn("$sourceText.Contains($warningSource)", workflow)
+        self.assertIn(
+            "$sourceText.Replace($warningSource, $warningReplacement)",
+            workflow,
+        )
         self.assertIn(
             "[ValidateRange(1, 21600)][int]$TimeoutSeconds = 17400",
             workflow,
@@ -335,7 +340,7 @@ if __name__ == "__main__":
 
 
 class WindowsBuildTreeCheckpointCacheMissContractTests(unittest.TestCase):
-    def test_checkpoint_verification_skips_only_a_true_cache_miss(self):
+    def test_checkpoint_verification_runs_on_cold_cache(self):
         import yaml
         from pathlib import Path
 
@@ -367,9 +372,11 @@ class WindowsBuildTreeCheckpointCacheMissContractTests(unittest.TestCase):
                     self.assertLess(restore_index, verify_index, job_name)
                     cache_id = restore.get("id")
                     self.assertTrue(cache_id, job_name)
+                    condition = str(verify.get("if", ""))
+                    self.assertNotIn("cache-hit", condition.lower(), job_name)
                     self.assertIn(
-                        f"steps.{cache_id}.outputs.cache-hit != ''",
-                        str(verify.get("if", "")),
+                        "steps.native_build_checkpoint_key.outputs.enabled == 'true'",
+                        condition,
                         job_name,
                     )
                     pairs.append(job_name)

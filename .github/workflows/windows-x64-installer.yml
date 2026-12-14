@@ -850,36 +850,30 @@ jobs:
             throw "Refusing to overwrite runner-local CUDA build helper: $runnerScript"
           }
 
-          $sourceText = [System.IO.File]::ReadAllText($sourceScript)
-          $timeoutPattern = '\[ValidateRange\(1, 3600\)\]\[int\]\$TimeoutSeconds = 840'
-          if ([regex]::Matches($sourceText, $timeoutPattern).Count -ne 1) {
+          $sourceText = [System.IO.File]::ReadAllText($sourceScript).Replace("`r`n", "`n")
+          $timeoutSource = '[ValidateRange(1, 3600)][int]$TimeoutSeconds = 840'
+          $timeoutReplacement = '[ValidateRange(1, 21600)][int]$TimeoutSeconds = 17400'
+          $timeoutFirst = $sourceText.IndexOf($timeoutSource, [System.StringComparison]::Ordinal)
+          $timeoutLast = $sourceText.LastIndexOf($timeoutSource, [System.StringComparison]::Ordinal)
+          if ($timeoutFirst -lt 0 -or $timeoutFirst -ne $timeoutLast) {
             throw 'Expected exactly one original bounded native-process timeout declaration.'
           }
-          $sourceText = [regex]::Replace(
-            $sourceText,
-            $timeoutPattern,
-            '[ValidateRange(1, 21600)][int]$TimeoutSeconds = 17400'
-          )
+          $sourceText = $sourceText.Replace($timeoutSource, $timeoutReplacement)
 
-          $warningPattern = '(?m)^[ \t]*Write-Warning \([ \t]*\r?\n[ \t]*\"Native process exceeded its \{0\}-second execution budget\. \" \+[ \t]*\r?\n[ \t]*\"Terminating its complete process tree while preserving the CMake build directory\.\"[ \t]*\r?\n[ \t]*\) -f \$TimeoutSeconds\r?$'
-          if ([regex]::Matches($sourceText, $warningPattern).Count -ne 1) {
-            throw 'Expected exactly one malformed native-process timeout warning expression.'
+          $warningSource = '      Write-Warning (' + "`n" +
+            '        "Native process exceeded its {0}-second execution budget. " +' + "`n" +
+            '        "Terminating its complete process tree while preserving the CMake build directory."' + "`n" +
+            '      ) -f $TimeoutSeconds'
+          $warningReplacement = '      Write-Warning "Native process exceeded its $TimeoutSeconds-second execution budget. Terminating its complete process tree while preserving the CMake build directory."'
+          if (-not $sourceText.Contains($warningSource)) {
+            throw 'Expected the original native-process timeout warning block exactly once.'
           }
-          $warningReplacement = [System.Text.RegularExpressions.MatchEvaluator]{
-            param($match)
-            '      Write-Warning "Native process exceeded its $TimeoutSeconds-second execution budget. Terminating its complete process tree while preserving the CMake build directory."'
+          $sourceText = $sourceText.Replace($warningSource, $warningReplacement)
+          if ($sourceText.Contains($warningSource)) {
+            throw 'The original native-process timeout warning block remains after replacement.'
           }
-          $sourceText = [regex]::Replace(
-            $sourceText,
-            $warningPattern,
-            $warningReplacement
-          )
-
-          if ($sourceText -notmatch '\[ValidateRange\(1, 21600\)\]\[int\]\$TimeoutSeconds = 17400') {
-            throw 'Runner-local native-process timeout patch was not applied.'
-          }
-          if ($sourceText -match '\) -f \$TimeoutSeconds') {
-            throw 'Malformed Write-Warning format binding remains in runner-local helper.'
+          if (-not $sourceText.Contains($timeoutReplacement)) {
+            throw 'The extended native-process timeout was not applied.'
           }
 
           [System.IO.File]::WriteAllText(
@@ -917,6 +911,7 @@ jobs:
           $workerHash = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host 'WINDOWS_WORKER_BUILD_COMPLETE=x64/cuda'
           Write-Host "WINDOWS_WORKER_SHA256=$workerHash"
+
       - name: Create completed Windows x64 cuda worker artifact
         id: worker_x64_cuda_create
         if: ${{ !cancelled() && steps.worker_x64_cuda_build.outcome == 'success' }}

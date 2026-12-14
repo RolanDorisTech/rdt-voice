@@ -153,6 +153,16 @@ def verify_inventory(backend_dir: pathlib.Path, *, phase: str = 'installed') -> 
     return root
 
 
+_LDD_PRIVATE_DEPENDENCY = re.compile(
+    r"^\s*(\S+)\s+=>\s+(.+?)\s+\((0x[0-9a-fA-F]+)\)\s*$"
+)
+
+
+def _parse_ldd_dependency(line):
+    """Parse ldd mappings without truncating installation paths containing spaces."""
+    return _LDD_PRIVATE_DEPENDENCY.match(line)
+
+
 def verify_runtime(root: pathlib.Path) -> None:
     lib_dir = root / "lib"
     if lib_dir.is_symlink() or not lib_dir.is_dir():
@@ -198,7 +208,7 @@ def verify_runtime(root: pathlib.Path) -> None:
 
         private_count = 0
         for line in result.stdout.splitlines():
-            match = private_dependency.match(line)
+            match = _parse_ldd_dependency(line)
             if not match:
                 continue
             try:

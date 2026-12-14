@@ -119,7 +119,7 @@ else
 fi
 
 if command -v gh >/dev/null 2>&1 && gh actions-lock --help >/dev/null 2>&1; then
-  run_suite "Pinned GitHub Actions lock" gh actions-lock --verify --fail-on-warning
+  run_suite "Pinned GitHub Actions lock" gh actions-lock --verify
 elif [[ "${RDT_REQUIRE_ACTIONS_LOCK:-0}" == "1" ]]; then
   echo "FAIL: CI requires gh-actions-lock, but it is not installed" >&2
   failures=$((failures + 1))

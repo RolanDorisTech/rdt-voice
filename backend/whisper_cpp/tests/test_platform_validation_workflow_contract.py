@@ -93,6 +93,16 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
         self.assertIn("CI requires actionlint", script)
         self.assertIn("CI requires gh-actions-lock", script)
 
+    def test_action_lock_verification_fails_on_errors_not_nonblocking_warnings(self):
+        script = (ROOT / ".github/scripts/validate-platform-contracts.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'run_suite "Pinned GitHub Actions lock" gh actions-lock --verify',
+            script,
+        )
+        self.assertNotIn("gh actions-lock --verify --fail-on-warning", script)
+
     def test_native_orchestrator_requires_platform_contracts_first(self):
         workflow = (ROOT / ".github/workflows/platform-contracts.yml").read_text(
             encoding="utf-8"

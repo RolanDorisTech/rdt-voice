@@ -9,6 +9,7 @@ import os
 import pathlib
 import platform
 import shutil
+import shlex
 import subprocess
 import sys
 from typing import Any
@@ -51,6 +52,23 @@ def _run(argv: list[str], label: str, *, allow_nonzero: bool = False) -> str:
             f"could not establish {label} (exit={result.returncode}): {output[-1200:]}"
         )
     return output
+
+
+def _resolved_compiler_version(specification: str, label: str) -> str:
+    tokens = shlex.split(specification)
+    if not tokens:
+        raise SystemExit(f"{label} command is empty")
+    executable = shutil.which(tokens[0])
+    if executable is None:
+        candidate = pathlib.Path(tokens[0]).expanduser()
+        if candidate.is_file():
+            executable = str(candidate)
+    if executable is None:
+        raise SystemExit(f"required compiler is unavailable: {tokens[0]} ({label})")
+    resolved = pathlib.Path(executable).resolve(strict=True)
+    if not resolved.is_file():
+        raise SystemExit(f"resolved compiler is not a regular file: {resolved}")
+    return _run([str(resolved), "--version"], label).splitlines()[0]
 
 
 def _sha256(path: pathlib.Path) -> str:
@@ -200,8 +218,8 @@ def main() -> int:
         ),
     }
     if args.platform == "linux":
-        toolchain["cc"] = _run([os.environ.get("CC", "cc"), "--version"], "C compiler version").splitlines()[0]
-        toolchain["cxx"] = _run([os.environ.get("CXX", "c++"), "--version"], "C++ compiler version").splitlines()[0]
+        toolchain["cc"] = _resolved_compiler_version(os.environ.get("CC", "cc"), "C compiler version")
+        toolchain["cxx"] = _resolved_compiler_version(os.environ.get("CXX", "c++"), "C++ compiler version")
         toolchain["linker"] = _run(["ld", "--version"], "linker version").splitlines()[0]
     else:
         msvc_version, msvc_installation, msvc_compiler = _msvc_identity(args.architecture)

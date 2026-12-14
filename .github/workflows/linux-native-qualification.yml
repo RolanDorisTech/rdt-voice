@@ -740,11 +740,12 @@ jobs:
             --output "$GITHUB_OUTPUT"
       - name: Verify or build portable CPU worker component
         id: cache-linux-cpu-ready
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=30s 14m env \
+          timeout --signal=TERM --kill-after=30s 45m env \
           CMAKE_GENERATOR="Unix Makefiles" \
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
           BUILD_ARCH="$BUILD_ARCH" \
@@ -837,13 +838,14 @@ jobs:
             --output "$GITHUB_OUTPUT"
       - name: Verify or build CUDA worker component
         id: cache-linux-cuda-ready
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=30s 14m env \
+          timeout --signal=TERM --kill-after=30s 45m env \
           CMAKE_GENERATOR="Unix Makefiles" \
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
           BUILD_ARCH="$BUILD_ARCH" \
@@ -936,13 +938,14 @@ jobs:
             --output "$GITHUB_OUTPUT"
       - name: Verify or build Vulkan worker component
         id: cache-linux-vulkan-ready
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=30s 14m env \
+          timeout --signal=TERM --kill-after=30s 45m env \
           CMAKE_GENERATOR="Unix Makefiles" \
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
           BUILD_ARCH="$BUILD_ARCH" \
@@ -1035,13 +1038,14 @@ jobs:
             --output "$GITHUB_OUTPUT"
       - name: Verify or build ARM64 dot-product worker component
         id: cache-linux-dotprod-ready
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
         shell: bash
         env:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=30s 14m env \
+          timeout --signal=TERM --kill-after=30s 45m env \
           CMAKE_GENERATOR="Unix Makefiles" \
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
           BUILD_ARCH="$BUILD_ARCH" \

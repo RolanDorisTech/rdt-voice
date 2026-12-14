@@ -514,15 +514,41 @@ def current_workflow_path(architecture: str) -> str:
     expected_path = WORKFLOW_FILES[architecture]
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     ref = os.environ.get("GITHUB_REF", "")
-    workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
+    commit_sha = os.environ.get("GITHUB_SHA", "")
+    workflow_path = os.environ.get("RDT_WORKFLOW_FILE_PATH", "")
+    workflow_repository = os.environ.get("RDT_WORKFLOW_REPOSITORY", "")
+    workflow_ref = os.environ.get("RDT_WORKFLOW_REF", "")
+    workflow_sha = os.environ.get("RDT_WORKFLOW_SHA", "")
     expected_ref = f"{repository}/{expected_path}@{ref}"
-    if not repository or not ref.startswith("refs/") or not workflow_ref:
-        raise SystemExit("GitHub repository, ref and workflow provenance are required")
-    if workflow_ref != expected_ref:
+
+    if (
+        not repository
+        or not ref.startswith("refs/")
+        or not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
+        or not workflow_path
+        or not workflow_repository
+        or not workflow_ref
+        or not workflow_sha
+    ):
         raise SystemExit(
-            f"GitHub workflow provenance does not match target {architecture}: {expected_path}"
+            "GitHub repository, ref, commit and called-job workflow provenance are required"
         )
+
+    if (
+        workflow_path != expected_path
+        or workflow_repository.casefold() != repository.casefold()
+        or workflow_ref.casefold() != expected_ref.casefold()
+        or workflow_sha.casefold() != commit_sha.casefold()
+    ):
+        raise SystemExit(
+            f"GitHub called-job workflow provenance does not match target "
+            f"{architecture}: {expected_path}"
+        )
+
     return expected_path
+
+
+
 
 
 def capture_origin(architecture: str) -> dict[str, str]:

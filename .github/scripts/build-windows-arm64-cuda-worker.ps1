@@ -250,6 +250,7 @@ $configureArgs = @(
   '-G', 'Ninja',
   "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninjaPath",
   "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchainPath",
+  '-DCMAKE_SYSTEM_NAME:STRING=Windows',
   '-DCMAKE_SYSTEM_PROCESSOR:STRING=ARM64',
   "-DWHISPER_CPP_SOURCE=$whisperPath",
   "-DRDT_WHISPER_CPP_COMMIT=$sourceCommit",

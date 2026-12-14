@@ -602,6 +602,10 @@ jobs:
         continue-on-error: true
         env: &id001
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cpu-inputs.json'\n\
@@ -730,6 +734,10 @@ jobs:
         continue-on-error: true
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -769,6 +777,10 @@ jobs:
         continue-on-error: true
         env: &id002
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cuda-inputs.json'\n\
@@ -897,6 +909,10 @@ jobs:
         continue-on-error: true
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -936,6 +952,10 @@ jobs:
         continue-on-error: true
         env: &id003
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-vulkan-inputs.json'\n\
@@ -1066,6 +1086,10 @@ jobs:
         continue-on-error: true
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1180,6 +1204,10 @@ jobs:
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.worker_readiness.outcome == 'success' }}
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$arch = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()\n\

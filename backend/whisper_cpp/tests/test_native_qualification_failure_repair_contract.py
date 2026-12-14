@@ -1,0 +1,141 @@
+"""Regression contracts for the December 2026 four-target native CI failures."""
+import importlib.util
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def load_module(name, path):
+    path = Path(path).resolve()
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load {path}")
+    module = importlib.util.module_from_spec(spec)
+    scripts_directory = str(path.parent)
+    sys.path.insert(0, scripts_directory)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    finally:
+        sys.path.remove(scripts_directory)
+    return module
+
+
+
+
+class NativeQualificationFailureRepairTests(unittest.TestCase):
+    def test_windows_worker_steps_receive_called_job_workflow_identity(self):
+        fields = {
+            "RDT_WORKFLOW_FILE_PATH": "${{ job.workflow_file_path }}",
+            "RDT_WORKFLOW_REPOSITORY": "${{ job.workflow_repository }}",
+            "RDT_WORKFLOW_REF": "${{ job.workflow_ref }}",
+            "RDT_WORKFLOW_SHA": "${{ job.workflow_sha }}",
+        }
+        for filename in ("windows-x64-installer.yml", "windows-arm64-installer.yml"):
+            document = yaml.safe_load(
+                (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+            )
+            steps = document["jobs"]["package"]["steps"]
+            helper_steps = [
+                step for step in steps
+                if "windows_native_worker_component_artifact.py"
+                in str(step.get("run", ""))
+            ]
+            self.assertGreaterEqual(len(helper_steps), 7, filename)
+            for step in helper_steps:
+                env = step.get("env") or {}
+                for name, expression in fields.items():
+                    self.assertEqual(expression, env.get(name), f"{filename}/{step.get('name')}")
+
+    def test_windows_provenance_requires_exact_called_job_identity(self):
+        helper = load_module(
+            "rdt_windows_worker_provenance_test",
+            ROOT / "rdt_connect/scripts/windows_native_worker_component_artifact.py",
+        )
+        repository = "RolanDorisTech/rdt-voice"
+        ref = "refs/heads/qualification-test"
+        commit = "a" * 40
+        expected = ".github/workflows/windows-x64-installer.yml"
+        valid = {
+            "GITHUB_REPOSITORY": repository,
+            "GITHUB_REF": ref,
+            "GITHUB_SHA": commit,
+            "RDT_WORKFLOW_FILE_PATH": expected,
+            "RDT_WORKFLOW_REPOSITORY": repository,
+            "RDT_WORKFLOW_REF": f"{repository}/{expected}@{ref}",
+            "RDT_WORKFLOW_SHA": commit,
+        }
+        with patch.dict(os.environ, valid, clear=True):
+            self.assertEqual(expected, helper.current_workflow_path("x64"))
+
+        invalid_cases = (
+            ("RDT_WORKFLOW_FILE_PATH", ".github/workflows/windows-linux-native-qualification.yml"),
+            ("RDT_WORKFLOW_REPOSITORY", "another-owner/another-repo"),
+            ("RDT_WORKFLOW_REF", f"{repository}/.github/workflows/unapproved.yml@{ref}"),
+            ("RDT_WORKFLOW_SHA", "b" * 40),
+        )
+        for key, value in invalid_cases:
+            with self.subTest(field=key):
+                invalid = dict(valid)
+                invalid[key] = value
+                with patch.dict(os.environ, invalid, clear=True):
+                    with self.assertRaises(SystemExit):
+                        helper.current_workflow_path("x64")
+
+    def test_arm64_cuda_caches_windows_system_name(self):
+        source = (ROOT / ".github/scripts/build-windows-arm64-cuda-worker.ps1").read_text()
+        self.assertIn("'-DCMAKE_SYSTEM_NAME:STRING=Windows',", source)
+        self.assertIn("'-DCMAKE_SYSTEM_PROCESSOR:STRING=ARM64',", source)
+
+    def test_linux_compiler_identity_resolves_symlink_before_version(self):
+        helper = load_module(
+            "rdt_linux_backend_environment_test",
+            ROOT / "rdt_connect/scripts/native_backend_bundle_environment.py",
+        )
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real = root / "gcc-real"
+            alias = root / "cc"
+            real.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            real.chmod(0o755)
+            alias.symlink_to(real)
+            with patch.object(helper.shutil, "which", return_value=str(alias)):
+                with patch.object(helper, "_run", return_value="gcc-real 13.2") as run:
+                    result = helper._resolved_compiler_version("cc", "C compiler version")
+            self.assertEqual("gcc-real 13.2", result)
+            run.assert_called_once_with([str(real.resolve()), "--version"], "C compiler version")
+
+    def test_linux_components_can_fail_independently_and_checkpoint(self):
+        document = yaml.safe_load(
+            (ROOT / ".github/workflows/linux-native-qualification.yml").read_text()
+        )
+        job = document["jobs"]["linux-native-qualification"]
+        workers = [
+            step for step in job["steps"]
+            if step.get("name", "").startswith("Verify or build ")
+            and "worker component" in step.get("name", "")
+        ]
+        self.assertEqual(4, len(workers))
+        for step in workers:
+            self.assertIs(True, step.get("continue-on-error"), step.get("name"))
+            self.assertIn("45m", step.get("run", ""), step.get("name"))
+        stamp = next(
+            step for step in job["steps"]
+            if step.get("name") == "Stamp Linux CUDA CMake checkpoint after interrupted work"
+        )
+        self.assertIn("always()", stamp["if"])
+        self.assertIn("steps.cache-linux-cuda-ready.outcome == 'failure'", stamp["if"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

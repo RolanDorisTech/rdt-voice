@@ -1,27 +1,27 @@
-[CmdletBinding(DefaultParameterSetName = 'Extract')]
 param(
-    [Parameter(Mandatory, ParameterSetName = 'Extract')]
-    [ValidateNotNullOrEmpty()]
     [string]$ArchiveDirectory,
-
-    [Parameter(Mandatory, ParameterSetName = 'Extract')]
-    [ValidateNotNullOrEmpty()]
     [string]$DestinationDirectory,
-
-    [Parameter(ParameterSetName = 'Extract')]
-    [ValidateRange(1, 1000000)]
     [int]$MaximumEntries = 100000,
-
-    [Parameter(ParameterSetName = 'Extract')]
-    [ValidateRange(1, 256)]
     [int]$MaximumPathDepth = 64,
-
-    [Parameter(ParameterSetName = 'Extract')]
-    [ValidateRange(1, 1099511627776)]
     [long]$MaximumExpandedBytes = 8589934592
 )
-
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($ArchiveDirectory)) {
+    throw 'ArchiveDirectory is required.'
+}
+if ([string]::IsNullOrWhiteSpace($DestinationDirectory)) {
+    throw 'DestinationDirectory is required.'
+}
+if ($MaximumEntries -lt 1 -or $MaximumEntries -gt 1000000) {
+    throw 'MaximumEntries must be between 1 and 1000000.'
+}
+if ($MaximumPathDepth -lt 1 -or $MaximumPathDepth -gt 256) {
+    throw 'MaximumPathDepth must be between 1 and 256.'
+}
+if ($MaximumExpandedBytes -lt 1 -or $MaximumExpandedBytes -gt 1099511627776) {
+    throw 'MaximumExpandedBytes must be between 1 and 1099511627776.'
+}
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 

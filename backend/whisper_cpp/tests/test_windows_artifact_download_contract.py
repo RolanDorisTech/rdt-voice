@@ -256,7 +256,7 @@ def test_extractor_braces_variable_before_colon():
     assert "$MaximumPathDepth:" not in source
 
 
-def test_extractor_declares_one_explicit_parameter_set():
+def test_extractor_uses_plain_script_parameters_with_explicit_bounds():
     from pathlib import Path
 
     helper = (
@@ -264,7 +264,24 @@ def test_extractor_declares_one_explicit_parameter_set():
         / ".github/scripts/extract-verified-actions-artifact.ps1"
     )
     source = helper.read_text(encoding="utf-8")
-    parameter_block = source.split("param(", 1)[1].split("\\n)", 1)[0]
+    parameter_block = source.split("param(", 1)[1].split("\n)", 1)[0]
 
-    assert "[CmdletBinding(DefaultParameterSetName = 'Extract')]" in source
-    assert parameter_block.count("ParameterSetName = 'Extract'") == 5
+    assert "[CmdletBinding(" not in source
+    assert "[Parameter(" not in parameter_block
+    for declaration in (
+        "[string]$ArchiveDirectory",
+        "[string]$DestinationDirectory",
+        "[int]$MaximumEntries = 100000",
+        "[int]$MaximumPathDepth = 64",
+        "[long]$MaximumExpandedBytes = 8589934592",
+    ):
+        assert declaration in parameter_block
+
+    for validation in (
+        "ArchiveDirectory is required.",
+        "DestinationDirectory is required.",
+        "MaximumEntries must be between 1 and 1000000.",
+        "MaximumPathDepth must be between 1 and 256.",
+        "MaximumExpandedBytes must be between 1 and 1099511627776.",
+    ):
+        assert validation in source

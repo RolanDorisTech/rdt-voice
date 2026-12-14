@@ -8,14 +8,60 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-def _hardware_class_key(vendor_id: Any, device_id: Any) -> str | None:
-    if vendor_id is None or device_id is None:
+_PCI_VENDOR_NAMES = {
+    "10de": "NVIDIA",
+    "1002": "AMD",
+    "8086": "Intel",
+}
+
+
+def _normalize_pci_id(value: Any) -> str | None:
+    """Normalize a PCI vendor/device ID to four lowercase hexadecimal digits.
+
+    Linux sysfs, DXGI and Vulkan-derived OS inventory values are kept in the
+    PCI ID namespace. Unknown vendors are valid and must not be filtered.
+    """
+    if value is None or isinstance(value, bool):
         return None
-    vendor = str(vendor_id).strip().lower()
-    device = str(device_id).strip().lower()
-    if not vendor or not device:
+    if isinstance(value, int):
+        if not 0 <= value <= 0xFFFF:
+            return None
+        return f"{value:04x}"
+
+    token = str(value).strip().lower()
+    if token.startswith("0x"):
+        token = token[2:]
+    if not 1 <= len(token) <= 4:
+        return None
+    if any(character not in "0123456789abcdef" for character in token):
+        return None
+    return token.zfill(4)
+
+
+def _hardware_class_key(vendor_id: Any, device_id: Any) -> str | None:
+    vendor = _normalize_pci_id(vendor_id)
+    device = _normalize_pci_id(device_id)
+    if vendor is None or device is None:
         return None
     return f"pci:{vendor}:{device}"
+
+
+def _pci_identity_fields(vendor_id: Any, device_id: Any) -> dict[str, Any]:
+    """Return normalized, vendor-neutral PCI identity for a GPU candidate."""
+    vendor = _normalize_pci_id(vendor_id)
+    device = _normalize_pci_id(device_id)
+    if vendor is None:
+        vendor_name = "Unknown PCI vendor"
+    else:
+        vendor_name = _PCI_VENDOR_NAMES.get(
+            vendor, f"Other PCI vendor 0x{vendor}"
+        )
+    return {
+        "vendor_id": vendor,
+        "device_id": device,
+        "vendor_name": vendor_name,
+        "hardware_class": _hardware_class_key(vendor, device),
+    }
 
 
 def _provider_from_worker(path: Path) -> str:
@@ -210,9 +256,7 @@ def discover_hardware_candidates(
                             "fallback_usable": True,
                             "driver": getattr(matched_device, "driver", None),
                             "driver_version": getattr(matched_device, "driver_version", None),
-                            "vendor_id": getattr(matched_device, "vendor_id", None),
-                            "device_id": getattr(matched_device, "device_id", None),
-                            "hardware_class": _hardware_class_key(
+                            **_pci_identity_fields(
                                 getattr(matched_device, "vendor_id", None),
                                 getattr(matched_device, "device_id", None),
                             ),
@@ -240,9 +284,7 @@ def discover_hardware_candidates(
                             "fallback_usable": True,
                             "dxgi_adapter_luid": adapter.adapter_luid,
                             "hardware_signature": adapter.hardware_signature,
-                            "vendor_id": vendor_id,
-                            "device_id": device_id,
-                            "hardware_class": _hardware_class_key(vendor_id, device_id),
+                            **_pci_identity_fields(vendor_id, device_id),
                             "dedicated_memory_bytes": (
                                 max(
                                     int(getattr(adapter, "dedicated_memory_bytes", 0) or 0),

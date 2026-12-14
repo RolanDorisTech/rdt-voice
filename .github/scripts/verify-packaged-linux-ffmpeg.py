@@ -163,6 +163,33 @@ def _parse_ldd_dependency(line):
     return _LDD_PRIVATE_DEPENDENCY.match(line)
 
 
+_SYSTEM_RUNTIME_DEPENDENCIES = frozenset({"libc.so.6", "libm.so.6"})
+_SYSTEM_LIBRARY_ROOTS = tuple(
+    pathlib.Path(path) for path in ("/lib", "/usr/lib", "/lib64", "/usr/lib64")
+)
+
+
+def _is_allowed_system_runtime_dependency(name: str, path: str, roots=None) -> bool:
+    """Allow only glibc ABI libraries resolved within standard OS library roots."""
+    if name not in _SYSTEM_RUNTIME_DEPENDENCIES:
+        return False
+    try:
+        resolved = pathlib.Path(path).resolve(strict=True)
+        if not resolved.is_file():
+            return False
+    except (OSError, RuntimeError):
+        return False
+
+    for root in (_SYSTEM_LIBRARY_ROOTS if roots is None else roots):
+        try:
+            resolved_root = pathlib.Path(root).resolve(strict=True)
+            resolved.relative_to(resolved_root)
+            return True
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return False
+
+
 def verify_runtime(root: pathlib.Path) -> None:
     lib_dir = root / "lib"
     if lib_dir.is_symlink() or not lib_dir.is_dir():
@@ -177,7 +204,7 @@ def verify_runtime(root: pathlib.Path) -> None:
     if not readelf.is_file() or not ldd.is_file():
         raise VerificationError("readelf or ldd missing; install binutils in test container")
 
-    private_dependency = re.compile(r"^\s*(lib(?:av|sw|postproc)[^\s]*)\s+=>\s+(\S+)")
+    private_dependency = re.compile(r"^lib(?:av|sw|postproc)[^\s]*$")
 
     for name in ("ffmpeg", "ffprobe"):
         binary = root / "bin" / name
@@ -211,13 +238,21 @@ def verify_runtime(root: pathlib.Path) -> None:
             match = _parse_ldd_dependency(line)
             if not match:
                 continue
+
+            dependency_name = match.group(1)
+            dependency_path = match.group(2)
             try:
-                pathlib.Path(match.group(2)).resolve(strict=True).relative_to(lib_root)
+                resolved_dependency = pathlib.Path(dependency_path).resolve(strict=True)
+                resolved_dependency.relative_to(lib_root)
             except (OSError, RuntimeError, ValueError) as exc:
+                if _is_allowed_system_runtime_dependency(dependency_name, dependency_path):
+                    continue
                 raise VerificationError(
-                    f"{name} resolves {match.group(1)} outside private FFmpeg lib"
+                    f"{name} resolves {dependency_name} outside private FFmpeg lib"
                 ) from exc
-            private_count += 1
+
+            if private_dependency.fullmatch(dependency_name):
+                private_count += 1
 
         if private_count == 0:
             raise VerificationError(f"{name} has no private libav/libsw dependencies")

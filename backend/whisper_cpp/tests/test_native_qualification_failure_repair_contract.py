@@ -91,6 +91,37 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         helper.current_workflow_path("x64")
 
+    def test_contract_job_installs_ffmpeg_from_ubuntu_sources_only(self):
+        document = yaml.safe_load(
+            (ROOT / ".github/workflows/platform-contracts.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        job = document["jobs"]["contracts"]
+        self.assertEqual("ubuntu-24.04", job["runs-on"])
+        step = next(
+            item for item in job["steps"]
+            if item.get("name") == "Install native test utility"
+        )
+        self.assertEqual("bash", step.get("shell"))
+        script = step["run"]
+        self.assertIn(
+            "-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources",
+            script,
+        )
+        self.assertIn("-o Dir::Etc::sourceparts=-", script)
+        self.assertIn('sudo apt-get "${apt_options[@]}" update', script)
+        self.assertIn(
+            'sudo apt-get "${apt_options[@]}" install --yes '
+            "--no-install-recommends ffmpeg",
+            script,
+        )
+        self.assertIn("command -v ffmpeg", script)
+        self.assertIn("ffmpeg -version", script)
+        self.assertNotIn("Acquire::AllowInsecureRepositories", script)
+        self.assertNotIn("allow-unauthenticated", script)
+        self.assertNotIn("trusted=yes", script)
+
     def test_arm64_cuda_caches_windows_system_name(self):
         source = (ROOT / ".github/scripts/build-windows-arm64-cuda-worker.ps1").read_text()
         self.assertIn("'-DCMAKE_SYSTEM_NAME:STRING=Windows',", source)

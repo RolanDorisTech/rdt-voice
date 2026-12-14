@@ -207,21 +207,38 @@ jobs:
             --job-name package --job-step-name 'Upload reusable native backend bundle'
           if ($LASTEXITCODE -ne 0) { throw 'Windows x64 backend bundle candidate discovery failed unexpectedly.' }
 
+      - name: Test bounded artifact ZIP extraction
+        shell: pwsh
+        run: .github/scripts/test-extract-verified-actions-artifact.ps1
+
       - name: Download reusable Windows x64 backend bundle
         id: backend-bundle-download
         if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' }}
         continue-on-error: true
-        uses: actions/download-artifact@v7.0.0
+        uses: actions/download-artifact@v8.0.2
         with:
           artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}
-          path: ${{ runner.temp }}/rdt-backend-bundle/candidate
+          path: ${{ runner.temp }}/rdt-backend-bundle/candidate-raw
+          skip-decompress: true
+          digest-mismatch: error
           run-id: ${{ steps.backend-bundle-candidate.outputs.run_id }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
 
+      - name: Extract digest-verified Windows x64 backend bundle archive
+        id: extract-x64-backend-bundle-artifact
+        if: steps.backend-bundle-download.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .github/scripts/extract-verified-actions-artifact.ps1 `
+            -ArchiveDirectory (Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle/candidate-raw') `
+            -DestinationDirectory (Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle/candidate')
+
       - name: Verify and stage reusable Windows x64 backend bundle
         id: backend-bundle-stage
-        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' }}
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.extract-x64-backend-bundle-artifact.outcome == 'success' }}
         continue-on-error: true
         shell: pwsh
         run: |
@@ -590,7 +607,7 @@ jobs:
         env:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         continue-on-error: true
-        if: ${{ steps.native_build_checkpoint_key.outputs.enabled == 'true' }}
+        if: ${{ (steps.native_build_checkpoint_key.outputs.enabled == 'true') && steps.native_build_checkpoint_restore.outputs.cache-hit != '' }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n& python rdt_connect/scripts/native_build_checkpoint.py verify --repo-root\
           \ $env:GITHUB_WORKSPACE --architecture x64 --source (Join-Path $env:RUNNER_TEMP 'whisper.cpp') --components\
@@ -844,7 +861,7 @@ jobs:
             '[ValidateRange(1, 21600)][int]$TimeoutSeconds = 17400'
           )
 
-          $warningPattern = '(?m)^[ \t]*Write-Warning \([ \t]*\r?\n[ \t]*"Native process exceeded its \{0\}-second execution budget\. " \+[ \t]*\r?\n[ \t]*"Terminating its complete process tree while preserving the CMake build directory\."[ \t]*\r?\n[ \t]*\) -f \$TimeoutSeconds[ \t]*$'
+          $warningPattern = '(?m)^[ \t]*Write-Warning \([ \t]*\r?\n[ \t]*\"Native process exceeded its \{0\}-second execution budget\. \" \+[ \t]*\r?\n[ \t]*\"Terminating its complete process tree while preserving the CMake build directory\.\"[ \t]*\r?\n[ \t]*\) -f \$TimeoutSeconds\r?$'
           if ([regex]::Matches($sourceText, $warningPattern).Count -ne 1) {
             throw 'Expected exactly one malformed native-process timeout warning expression.'
           }

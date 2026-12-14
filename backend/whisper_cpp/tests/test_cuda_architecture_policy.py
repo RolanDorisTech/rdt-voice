@@ -1,4 +1,6 @@
 from pathlib import Path
+import contextlib
+import io
 import subprocess
 import sys
 import unittest
@@ -157,7 +159,8 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
                 stderr="warning: diagnostic mentions compute_90\n",
             ),
         ]
-        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+        stderr_capture = io.StringIO()
+        with contextlib.redirect_stderr(stderr_capture), patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
             with self.assertRaisesRegex(
                 ValueError,
                 "configured SASS targets are not supported by this nvcc: 86",
@@ -165,6 +168,8 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
                 validate_cuda_architectures_against_nvcc(
                     "75-real;86-real;75-virtual", "nvcc"
                 )
+        self.assertIn('warning: diagnostic mentions sm_86', stderr_capture.getvalue())
+        self.assertIn('warning: diagnostic mentions compute_90', stderr_capture.getvalue())
 
     def test_nvcc_stderr_cannot_satisfy_missing_ptx_target(self):
         outputs = [
@@ -181,7 +186,8 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
                 stderr="warning: diagnostic mentions compute_90\n",
             ),
         ]
-        with patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
+        stderr_capture = io.StringIO()
+        with contextlib.redirect_stderr(stderr_capture), patch("cuda_architecture_policy.subprocess.run", side_effect=outputs):
             with self.assertRaisesRegex(
                 ValueError,
                 "configured PTX targets are not supported by this nvcc: 90",
@@ -189,6 +195,7 @@ class CudaArchitecturePolicyTests(unittest.TestCase):
                 validate_cuda_architectures_against_nvcc(
                     "75-real;90-virtual", "nvcc"
                 )
+        self.assertIn('warning: diagnostic mentions compute_90', stderr_capture.getvalue())
 
     def test_nvcc_list_gpu_code_rejects_architecture_specific_sass_variant(self):
         outputs = [

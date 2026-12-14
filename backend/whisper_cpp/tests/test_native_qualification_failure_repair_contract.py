@@ -37,13 +37,13 @@ def load_module(name, path):
 
 class NativeQualificationFailureRepairTests(unittest.TestCase):
     def test_windows_worker_steps_receive_called_job_workflow_identity(self):
-        fields = {
-            "RDT_WORKFLOW_FILE_PATH": "${{ job.workflow_file_path }}",
-            "RDT_WORKFLOW_REPOSITORY": "${{ job.workflow_repository }}",
-            "RDT_WORKFLOW_REF": "${{ job.workflow_ref }}",
-            "RDT_WORKFLOW_SHA": "${{ job.workflow_sha }}",
-        }
         for filename in ("windows-x64-installer.yml", "windows-arm64-installer.yml"):
+            fields = {
+                "RDT_WORKFLOW_FILE_PATH": f".github/workflows/{filename}",
+                "RDT_WORKFLOW_REPOSITORY": "${{ github.repository }}",
+                "RDT_WORKFLOW_REF": "${{ github.workflow_ref }}",
+                "RDT_WORKFLOW_SHA": "${{ github.workflow_sha }}",
+            }
             document = yaml.safe_load(
                 (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
             )
@@ -56,8 +56,11 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
             self.assertGreaterEqual(len(helper_steps), 7, filename)
             for step in helper_steps:
                 env = step.get("env") or {}
-                for name, expression in fields.items():
-                    self.assertEqual(expression, env.get(name), f"{filename}/{step.get('name')}")
+                for name, expected in fields.items():
+                    self.assertEqual(
+                        expected, env.get(name),
+                        f"{filename}/{step.get('name')}",
+                    )
 
     def test_windows_provenance_requires_exact_called_job_identity(self):
         helper = load_module(
@@ -185,8 +188,27 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
                 "RDT_APT_GET_BIN": str(fake_apt),
                 "RDT_APT_CAPTURE_DIR": str(capture),
             })
+            bash_executable = "bash"
+            if os.name == "nt":
+                git_bash_candidates = []
+                for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+                    root = os.environ.get(variable)
+                    if root:
+                        git_bash_candidates.append(
+                            Path(root) / "Git" / "bin" / "bash.exe"
+                        )
+                git_bash = next(
+                    (candidate for candidate in git_bash_candidates if candidate.is_file()),
+                    None,
+                )
+                if git_bash is None:
+                    self.fail(
+                        "Git for Windows Bash is required; refusing to invoke WSL bash.exe."
+                    )
+                bash_executable = str(git_bash)
+
             result = subprocess.run(
-                ["bash", str(helper), "update"],
+                [bash_executable, str(helper), "update"],
                 check=False,
                 text=True,
                 stdout=subprocess.PIPE,
@@ -277,9 +299,19 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
             and "worker component" in step.get("name", "")
         ]
         self.assertEqual(4, len(workers))
+        self.assertEqual(
+            1, sum("CUDA" in step.get("name", "") for step in workers)
+        )
         for step in workers:
-            self.assertIs(True, step.get("continue-on-error"), step.get("name"))
-            self.assertIn("45m", step.get("run", ""), step.get("name"))
+            name = step.get("name", "")
+            self.assertIs(True, step.get("continue-on-error"), name)
+            timeout = re.search(
+                r"timeout --signal=TERM --kill-after=30s (\d+)m env",
+                step.get("run", ""),
+            )
+            self.assertIsNotNone(timeout, name)
+            expected_minutes = "300" if "CUDA" in name else "45"
+            self.assertEqual(expected_minutes, timeout.group(1), name)
         stamp = next(
             step for step in job["steps"]
             if step.get("name") == "Stamp Linux CUDA CMake checkpoint after interrupted work"
@@ -288,5 +320,57 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
         self.assertIn("steps.cache-linux-cuda-ready.outcome == 'failure'", stamp["if"])
 
 
+    def test_windows_cuda_timeout_patch_accepts_crlf_helper_source(self):
+        workflow = (
+            ROOT / ".github/workflows/windows-x64-installer.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn(r"\$TimeoutSeconds\r?$", workflow)
+        self.assertIn(
+            "[ValidateRange(1, 21600)][int]$TimeoutSeconds = 17400",
+            workflow,
+        )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class WindowsBuildTreeCheckpointCacheMissContractTests(unittest.TestCase):
+    def test_checkpoint_verification_skips_only_a_true_cache_miss(self):
+        import yaml
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[3]
+        for filename in (
+            ".github/workflows/windows-x64-installer.yml",
+            ".github/workflows/windows-arm64-installer.yml",
+        ):
+            with self.subTest(workflow=filename):
+                document = yaml.safe_load((root / filename).read_text())
+                pairs = []
+                for job_name, job in document.get("jobs", {}).items():
+                    steps = job.get("steps", [])
+                    restores = [
+                        (i, step) for i, step in enumerate(steps)
+                        if step.get("uses", "").startswith("actions/cache/restore@")
+                        and "resumable" in step.get("name", "").lower()
+                        and "build trees" in step.get("name", "").lower()
+                    ]
+                    if len(restores) != 1:
+                        continue
+                    restore_index, restore = restores[0]
+                    verifiers = [
+                        (i, step) for i, step in enumerate(steps)
+                        if "native_build_checkpoint.py verify" in step.get("run", "")
+                    ]
+                    self.assertEqual(1, len(verifiers), job_name)
+                    verify_index, verify = verifiers[0]
+                    self.assertLess(restore_index, verify_index, job_name)
+                    cache_id = restore.get("id")
+                    self.assertTrue(cache_id, job_name)
+                    self.assertIn(
+                        f"steps.{cache_id}.outputs.cache-hit != ''",
+                        str(verify.get("if", "")),
+                        job_name,
+                    )
+                    pairs.append(job_name)
+                self.assertEqual(1, len(pairs), filename)

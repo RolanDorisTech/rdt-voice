@@ -21,11 +21,11 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("runs-on: windows-2022", self.workflow)
         self.assertIn("needs: [signing-preflight, build-cuda-arm64-worker]", self.workflow)
         self.assertIn("needs: [signing-preflight, build-cuda-arm64-worker]", self.workflow)
-        self.assertIn("uses: actions/download-artifact@v7.0.0", self.workflow)
+        self.assertIn("uses: actions/download-artifact@v8.0.2", self.workflow)
         self.assertIn("artifact-ids: ${{ steps.find-cuda-worker.outputs.artifact_id }}", self.workflow)
         self.assertIn("rdt-windows-arm64-cuda-worker", self.workflow)
         self.assertNotIn("gh run download", self.workflow)
-        self.assertIn("actions/download-artifact@v7.0.0", self.workflow)
+        self.assertIn("actions/download-artifact@v8.0.2", self.workflow)
         self.assertIn("actions/upload-artifact@v7.0.2", self.workflow)
         self.assertIn("run-id: ${{ steps.find-cuda-worker.outputs.run_id }}", self.workflow)
         self.assertIn("github-token: ${{ github.token }}", self.workflow)
@@ -169,10 +169,10 @@ class WindowsArm64CudaArtifactHandoffContractTests(unittest.TestCase):
         self.assertIsNotNone(package_job_match, "ARM64 package job missing")
         package_job = package_job_match.group("body")
         self.assertIn("uses: actions/checkout@v7.0.1", package_job)
-        self.assertIn("uses: actions/download-artifact@v7.0.0", package_job)
+        self.assertIn("uses: actions/download-artifact@v8.0.2", package_job)
         self.assertLess(
             package_job.index("uses: actions/checkout@v7.0.1"),
-            package_job.index("uses: actions/download-artifact@v7.0.0"),
+            package_job.index("uses: actions/download-artifact@v8.0.2"),
         )
         workflow = Path(".github/workflows/windows-arm64-installer.yml").read_text(
             encoding="utf-8"
@@ -180,7 +180,7 @@ class WindowsArm64CudaArtifactHandoffContractTests(unittest.TestCase):
         package_match = re.search(r"(?ms)^  package:\s*\n(?P<package>.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)", workflow)
         self.assertIsNotNone(package_match)
         package = package_match.group("package")
-        self.assertIn("uses: actions/download-artifact@v7.0.0", package)
+        self.assertIn("uses: actions/download-artifact@v8.0.2", package)
         self.assertIn("artifact-ids: ${{ needs.build-cuda-arm64-worker.outputs.worker_artifact_id }}", package)
         self.assertIn("RDT_PREBUILT_CUDA_WORKER=$worker", package)
         self.assertIn("RDT_PREBUILT_CUDA_WORKER_MANIFEST=$manifest", package)
@@ -249,7 +249,7 @@ class WindowsArm64CudaCrossRunReuseContractTests(unittest.TestCase):
             "prepare-windows-arm64-cuda-worker-inputs.ps1",
             "RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}",
             "windows_arm64_cuda_worker_artifact.py select",
-            "actions/download-artifact@v7.0.0",
+            "actions/download-artifact@v8.0.2",
             "artifact-ids: ${{ steps.find-cuda-worker.outputs.artifact_id }}",
             "id: verify-cuda-worker",
             "$helper verify",
@@ -271,7 +271,7 @@ class WindowsArm64CudaCrossRunReuseContractTests(unittest.TestCase):
         self.assertIn("--source-attempt", build)
         self.assertLess(build.index("$helper verify"),
                         build.index("if: steps.stage-cuda-worker.outcome != 'success'"))
-        self.assertLess(build.index("actions/download-artifact@v7.0.0"),
+        self.assertLess(build.index("actions/download-artifact@v8.0.2"),
                         build.index("$helper verify"))
 
     def test_reusable_workflow_caller_grants_only_required_artifact_read_scope(self):

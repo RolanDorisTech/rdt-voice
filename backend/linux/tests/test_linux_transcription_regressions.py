@@ -40,7 +40,7 @@ STATE_ROOT = Path(TEST_STATE.name)
 os.environ["RDT_DATA_ROOT"] = str(STATE_ROOT / "recordings")
 os.environ["RDT_TOKEN_FILE"] = str(STATE_ROOT / "server-token")
 os.environ["RDT_AUTH_DB"] = str(STATE_ROOT / "auth.sqlite3")
-os.environ["RDT_AUTH"] = "off"
+os.environ["RDT_AUTH"] = "on"
 os.environ["RDT_TAILSCALE_AUTH"] = "off"
 
 sys.path.insert(0, str(ROOT / "backend" / "whisper_cpp"))
@@ -55,6 +55,9 @@ engine_module = importlib.import_module("engine")
 
 
 class LinuxModelIdCompatibilityTests(unittest.TestCase):
+    def test_regression_environment_keeps_authentication_enabled(self):
+        self.assertTrue(server.AUTH_ENABLED)
+
     def test_existing_desktop_model_ids_map_to_verified_linux_logical_ids(self):
         expected = {
             "mlx-community/whisper-tiny-mlx": "tiny",
@@ -202,7 +205,7 @@ class LinuxTranscriptionRouteTests(unittest.TestCase):
              mock.patch.object(server.tempfile, "NamedTemporaryFile", side_effect=tracked_named_tempfile):
             result = server._transcribe_sync(
                 file=upload, model="whisper-1", audio_cache_dir=str(server.ALLOWED_ROOT),
-                language="en", job_id="route-regression-test", authorization=None,
+                language="en", job_id="route-regression-test", authorization=f"Bearer {server.TOKEN}",
                 host="localhost:8888", origin=None, tailscale_user_login=None,
             )
 
@@ -257,7 +260,7 @@ class LinuxTranscriptionRouteTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as caught:
                     server._transcribe_sync(
                         file=upload, model="whisper-1", audio_cache_dir=str(server.ALLOWED_ROOT),
-                        language="auto", job_id="decoded-duration-limit-test", authorization=None,
+                        language="auto", job_id="decoded-duration-limit-test", authorization=f"Bearer {server.TOKEN}",
                         host="localhost:8888", origin=None, tailscale_user_login=None,
                     )
             self.assertEqual(caught.exception.status_code, 413)
@@ -290,7 +293,7 @@ class LinuxTranscriptionRouteTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as caught:
                     server._transcribe_sync(
                         file=upload, model="whisper-1", audio_cache_dir=str(server.ALLOWED_ROOT),
-                        language="auto", job_id="invalid-audio-regression-test", authorization=None,
+                        language="auto", job_id="invalid-audio-regression-test", authorization=f"Bearer {server.TOKEN}",
                         host="localhost:8888", origin=None, tailscale_user_login=None,
                     )
             self.assertEqual(caught.exception.status_code, 415)
@@ -404,7 +407,10 @@ class UploadGateAndRetentionTests(unittest.TestCase):
                 async def post_one(job_id):
                     return await client.post(
                         "/v1/audio/transcriptions",
-                        headers={"host": "localhost:8888"},
+                        headers={
+                            "host": "localhost:8888",
+                            "authorization": f"Bearer {server.TOKEN}",
+                        },
                         data={"model": "whisper-1", "language": "auto", "job_id": job_id},
                         files={"file": ("request.wav", b"synthetic upload fixture" * 20, "audio/wav")},
                     )

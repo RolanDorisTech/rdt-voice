@@ -1,12 +1,15 @@
 """Regression contracts for the December 2026 four-target native CI failures."""
 import importlib.util
 import os
+import subprocess
+import re
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
 
 import yaml
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -91,7 +94,7 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         helper.current_workflow_path("x64")
 
-    def test_contract_job_installs_ffmpeg_from_ubuntu_sources_only(self):
+    def test_contract_job_installs_ffmpeg_via_shared_ubuntu_apt_wrapper(self):
         document = yaml.safe_load(
             (ROOT / ".github/workflows/platform-contracts.yml").read_text(
                 encoding="utf-8"
@@ -105,22 +108,139 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
         )
         self.assertEqual("bash", step.get("shell"))
         script = step["run"]
+        self.assertIn("sudo bash .github/scripts/ubuntu-apt.sh update", script)
         self.assertIn(
-            "-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources",
-            script,
-        )
-        self.assertIn("-o Dir::Etc::sourceparts=-", script)
-        self.assertIn('sudo apt-get "${apt_options[@]}" update', script)
-        self.assertIn(
-            'sudo apt-get "${apt_options[@]}" install --yes '
-            "--no-install-recommends ffmpeg",
+            "sudo bash .github/scripts/ubuntu-apt.sh "
+            "install --yes --no-install-recommends ffmpeg",
             script,
         )
         self.assertIn("command -v ffmpeg", script)
         self.assertIn("ffmpeg -version", script)
-        self.assertNotIn("Acquire::AllowInsecureRepositories", script)
-        self.assertNotIn("allow-unauthenticated", script)
-        self.assertNotIn("trusted=yes", script)
+
+    def test_shared_apt_wrapper_filters_microsoft_and_preserves_ubuntu_cuda_sources(self):
+        helper = ROOT / ".github/scripts/ubuntu-apt.sh"
+        self.assertTrue(helper.is_file())
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            apt_etc = root / "etc" / "apt"
+            parts = apt_etc / "sources.list.d"
+            tmp_root = root / "tmp"
+            capture = root / "capture"
+            parts.mkdir(parents=True)
+            tmp_root.mkdir()
+            capture.mkdir()
+
+            main_source = apt_etc / "sources.list"
+            main_source.write_text(
+                "deb https://archive.ubuntu.com/ubuntu noble main\n"
+                "deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n",
+                encoding="utf-8",
+            )
+            (parts / "ubuntu.sources").write_text(
+                "Types: deb\n"
+                "URIs: https://archive.ubuntu.com/ubuntu\n"
+                "Suites: noble noble-updates\n"
+                "Components: main universe\n"
+                "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n",
+                encoding="utf-8",
+            )
+            (parts / "microsoft-prod.list").write_text(
+                "deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n",
+                encoding="utf-8",
+            )
+            (parts / "vendor.sources").write_text(
+                "Types: deb\n"
+                "URIs: https://packages.microsoft.com/ubuntu/24.04/prod\n"
+                "Suites: noble\n"
+                "Components: main\n"
+                "Signed-By: /usr/share/keyrings/microsoft.gpg\n\n"
+                "Types: deb\n"
+                "URIs: https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/\n"
+                "Suites: /\n"
+                "Signed-By: /usr/share/keyrings/cuda-archive-keyring.gpg\n",
+                encoding="utf-8",
+            )
+
+            fake_apt = root / "fake-apt-get"
+            fake_apt.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                "printf '%s\\n' \"$@\" > \"$RDT_APT_CAPTURE_DIR/args.txt\"\n"
+                "for argument in \"$@\"; do\n"
+                "  case \"$argument\" in\n"
+                "    Dir::Etc::sourcelist=*)\n"
+                "      cp \"${argument#*=}\" \"$RDT_APT_CAPTURE_DIR/sources.list\" ;;\n"
+                "    Dir::Etc::sourceparts=*)\n"
+                "      cp -R \"${argument#*=}\" \"$RDT_APT_CAPTURE_DIR/sources.list.d\" ;;\n"
+                "  esac\n"
+                "done\n",
+                encoding="utf-8",
+            )
+            fake_apt.chmod(0o755)
+
+            environment = os.environ.copy()
+            environment.update({
+                "RDT_APT_ETC_DIR": str(apt_etc),
+                "RDT_APT_TMP_ROOT": str(tmp_root),
+                "RDT_APT_GET_BIN": str(fake_apt),
+                "RDT_APT_CAPTURE_DIR": str(capture),
+            })
+            result = subprocess.run(
+                ["bash", str(helper), "update"],
+                check=False,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=environment,
+            )
+            self.assertEqual(0, result.returncode, result.stdout)
+
+            arguments = (capture / "args.txt").read_text(encoding="utf-8")
+            filtered_main = (capture / "sources.list").read_text(encoding="utf-8")
+            filtered_parts = capture / "sources.list.d"
+            filtered_text = "\n".join(
+                item.read_text(encoding="utf-8")
+                for item in filtered_parts.iterdir()
+                if item.is_file()
+            )
+
+            self.assertIn("update", arguments)
+            self.assertIn("Dir::Etc::sourcelist=", arguments)
+            self.assertIn("Dir::Etc::sourceparts=", arguments)
+            self.assertIn("Acquire::Retries=3", arguments)
+            self.assertIn("archive.ubuntu.com", filtered_main)
+            self.assertIn("archive.ubuntu.com", filtered_text)
+            self.assertIn("developer.download.nvidia.com", filtered_text)
+            self.assertNotIn("packages.microsoft.com", filtered_main + filtered_text)
+
+            # Filtering is temporary: do not mutate or disable runner source files.
+            self.assertIn("packages.microsoft.com", main_source.read_text(encoding="utf-8"))
+            self.assertIn("packages.microsoft.com", (parts / "microsoft-prod.list").read_text(encoding="utf-8"))
+            self.assertIn("developer.download.nvidia.com", (parts / "vendor.sources").read_text(encoding="utf-8"))
+
+    def test_all_active_ubuntu_workflows_use_shared_apt_wrapper(self):
+        workflows = (
+            ".github/workflows/platform-contracts.yml",
+            ".github/workflows/linux-native-qualification.yml",
+            ".github/workflows/linux-port-check.yml",
+        )
+        raw_apt = re.compile(
+            r"(?m)^[ \t]*(?:sudo[ \t]+)?apt-get[ \t]+(?:update|install)\b"
+        )
+        for filename in workflows:
+            source = (ROOT / filename).read_text(encoding="utf-8")
+            self.assertIn(".github/scripts/ubuntu-apt.sh", source, filename)
+            self.assertIsNone(raw_apt.search(source), filename)
+
+    def test_ci_actionlint_ignores_only_documented_job_workflow_schema_gap(self):
+        validator = (
+            ROOT / ".github/scripts/validate-platform-contracts.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            '-ignore \'property "workflow_(ref|sha|repository|file_path)" '
+            'is not defined in object type\'',
+            validator,
+        )
 
     def test_arm64_cuda_caches_windows_system_name(self):
         source = (ROOT / ".github/scripts/build-windows-arm64-cuda-worker.ps1").read_text()

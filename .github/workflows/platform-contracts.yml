@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - ".github/scripts/validate-platform-contracts.sh"
+      - ".github/scripts/ubuntu-apt.sh"
       - ".github/workflows/platform-contracts.yml"
       - ".github/workflows/**"
       - ".github/actions/**"
@@ -14,6 +15,7 @@ on:
   pull_request:
     paths:
       - ".github/scripts/validate-platform-contracts.sh"
+      - ".github/scripts/ubuntu-apt.sh"
       - ".github/workflows/platform-contracts.yml"
       - ".github/workflows/**"
       - ".github/actions/**"
@@ -56,13 +58,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s /etc/apt/sources.list.d/ubuntu.sources
-          apt_options=(
-            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
-            -o Dir::Etc::sourceparts=-
-          )
-          sudo apt-get "${apt_options[@]}" update
-          sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends ffmpeg
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install --yes --no-install-recommends ffmpeg
           command -v ffmpeg
           ffmpeg -version
 

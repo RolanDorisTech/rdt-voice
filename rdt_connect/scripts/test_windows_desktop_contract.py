@@ -244,7 +244,10 @@ class WindowsPackagingContractTests(unittest.TestCase):
 class WindowsVersionStampContractTests(unittest.TestCase):
     def test_platform_marker_files_use_reserved_namespaces(self) -> None:
         connect = ROOT / "rdt_connect" / "scripts"
-        self.assertEqual((connect / "build-id-sequence-windows.txt").read_text(encoding="utf-8").strip(), "2A05")
+        self.assertEqual((connect / "build-id-sequence-windows.txt").read_text(encoding="utf-8").strip(), "2A06")
+        arm64_workflow = (ROOT / ".github" / "workflows" / "windows-arm64-installer.yml").read_text(encoding="utf-8")
+        self.assertIn("node scripts/stamp-platform-build.cjs windows 2A06", arm64_workflow)
+        self.assertIn("'--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A06'", arm64_workflow)
         self.assertEqual((connect / "build-id-sequence-linux.txt").read_text(encoding="utf-8").strip(), "4L001")
         self.assertEqual((connect / "build-id-sequence.txt").read_text(encoding="utf-8").strip(), "1D54")
 

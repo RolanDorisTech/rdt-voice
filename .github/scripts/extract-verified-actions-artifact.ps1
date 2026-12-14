@@ -1,19 +1,22 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Extract')]
 param(
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Extract')]
     [ValidateNotNullOrEmpty()]
     [string]$ArchiveDirectory,
 
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Extract')]
     [ValidateNotNullOrEmpty()]
     [string]$DestinationDirectory,
 
+    [Parameter(ParameterSetName = 'Extract')]
     [ValidateRange(1, 1000000)]
     [int]$MaximumEntries = 100000,
 
+    [Parameter(ParameterSetName = 'Extract')]
     [ValidateRange(1, 256)]
     [int]$MaximumPathDepth = 64,
 
+    [Parameter(ParameterSetName = 'Extract')]
     [ValidateRange(1, 1099511627776)]
     [long]$MaximumExpandedBytes = 8589934592
 )

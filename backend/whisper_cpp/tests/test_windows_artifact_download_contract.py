@@ -254,3 +254,17 @@ def test_extractor_braces_variable_before_colon():
 
     assert "${MaximumPathDepth}:" in source
     assert "$MaximumPathDepth:" not in source
+
+
+def test_extractor_declares_one_explicit_parameter_set():
+    from pathlib import Path
+
+    helper = (
+        Path(__file__).resolve().parents[3]
+        / ".github/scripts/extract-verified-actions-artifact.ps1"
+    )
+    source = helper.read_text(encoding="utf-8")
+    parameter_block = source.split("param(", 1)[1].split("\\n)", 1)[0]
+
+    assert "[CmdletBinding(DefaultParameterSetName = 'Extract')]" in source
+    assert parameter_block.count("ParameterSetName = 'Extract'") == 5

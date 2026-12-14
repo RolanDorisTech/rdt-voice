@@ -607,7 +607,7 @@ jobs:
         env:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         continue-on-error: true
-        if: ${{ (steps.native_build_checkpoint_key.outputs.enabled == 'true') && steps.native_build_checkpoint_restore.outputs.cache-hit != '' }}
+        if: ${{ steps.native_build_checkpoint_key.outputs.enabled == 'true' }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n& python rdt_connect/scripts/native_build_checkpoint.py verify --repo-root\
           \ $env:GITHUB_WORKSPACE --architecture x64 --source (Join-Path $env:RUNNER_TEMP 'whisper.cpp') --components\

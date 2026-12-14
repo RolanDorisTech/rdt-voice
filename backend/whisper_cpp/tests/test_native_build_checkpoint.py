@@ -80,5 +80,37 @@ class NativeBuildCheckpointTests(unittest.TestCase):
         self.assertEqual(checkpoint.VARIANTS["ARM64"], ("cpu", "arm-dotprod", "vulkan"))
 
 
+    def test_windows_x64_checkpoint_verification_runs_on_cold_cache(self):
+        workflow = (
+            ROOT / ".github/workflows/windows-x64-installer.yml"
+        ).read_text(encoding="utf-8")
+
+        def step(name):
+            marker = f"      - name: {name}\n"
+            start = workflow.index(marker)
+            end = workflow.find("\n      - name: ", start + len(marker))
+            return workflow[start:end if end >= 0 else None]
+
+        verify_step = step(
+            "Verify restored Windows x64 CMake build trees; quarantine invalid state"
+        )
+        self.assertIn(
+            "        if: ${{ steps.native_build_checkpoint_key.outputs.enabled == 'true' }}",
+            verify_step,
+        )
+        self.assertNotIn(
+            "native_build_checkpoint_restore.outputs.cache-hit",
+            verify_step,
+        )
+
+        for component in ("cpu", "cuda", "vulkan"):
+            build_step = step(
+                f"Build Windows x64 {component} worker only when cache is unavailable"
+            )
+            self.assertIn(
+                "steps.native_build_checkpoint_verify.outcome == 'success'",
+                build_step,
+            )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

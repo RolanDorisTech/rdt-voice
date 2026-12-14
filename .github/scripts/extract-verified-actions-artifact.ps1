@@ -97,7 +97,7 @@ while ($checkPath -and $checkPath.StartsWith(
     if ($checkPath.Equals($runnerTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
         break
     }
-    $checkPath = Split-Path -LiteralPath $checkPath -Parent
+    $checkPath = [System.IO.Path]::GetDirectoryName($checkPath)
 }
 
 $zip = $null
@@ -267,7 +267,7 @@ try {
             continue
         }
 
-        $targetParent = Split-Path -LiteralPath $target -Parent
+        $targetParent = [System.IO.Path]::GetDirectoryName($target)
         [void][System.IO.Directory]::CreateDirectory($targetParent)
 
         $archiveEntry = $item.Entry

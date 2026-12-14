@@ -300,6 +300,10 @@ def test_extractor_uses_dotnet_parent_path_resolution():
         "$destinationParent = "
         "[System.IO.Path]::GetDirectoryName($destinationRoot)"
     ) in source
+    assert "Split-Path -LiteralPath" not in source
     assert (
-        "Split-Path -LiteralPath $destinationRoot -Parent"
-    ) not in source
+        "$checkPath = [System.IO.Path]::GetDirectoryName($checkPath)"
+    ) in source
+    assert (
+        "$targetParent = [System.IO.Path]::GetDirectoryName($target)"
+    ) in source

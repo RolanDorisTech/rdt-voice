@@ -236,9 +236,9 @@ def command_key(args: argparse.Namespace) -> int:
     try:
         identity, digest, _, dirs, _ = _load_inputs(args)
     except Exception as exc:
-        print(f"CHECKPOINT_CACHE_DISABLED: {exc}")
+        print(f"CHECKPOINT_CACHE_IDENTITY_FATAL: {exc}")
         _write_output(args.output, {"enabled": "false"})
-        return 0
+        return 2
     for directory in dirs.values():
         directory.mkdir(parents=True, exist_ok=True)
     prefix = f"rdt-windows-cmake-v1-{args.architecture.lower()}-{digest[:32]}"

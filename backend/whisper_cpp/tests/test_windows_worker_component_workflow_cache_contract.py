@@ -375,6 +375,98 @@ class WindowsWorkerComponentWorkflowCacheContractTests(unittest.TestCase):
                     f"{filename}/{step_id} must permit a clean build after cache failure",
                 )
 
+    def test_windows_x64_cuda_checkpoint_identity_and_long_build_window(self):
+        steps = self.load_workflow("windows-x64-installer.yml")
+        by_id = {step.get("id"): step for step in steps if step.get("id")}
+
+        for step_id in (
+            "native_build_checkpoint_key",
+            "native_build_checkpoint_verify",
+            "native_build_checkpoint_stamp",
+        ):
+            self.assertEqual(
+                by_id[step_id].get("env", {}).get("RDT_CUDA_ARCHITECTURES"),
+                "${{ vars.RDT_CUDA_ARCHITECTURES }}",
+                f"{step_id} must use the same explicit CUDA architecture identity as the build.",
+            )
+
+        build = by_id["worker_x64_cuda_build"]
+        self.assertNotIn("timeout-minutes", build)
+        self.assertTrue(build.get("continue-on-error"))
+        self.assertIn("prepare-windows-bundle-ci.ps1", build["run"])
+        self.assertIn("[ValidateRange(1, 21600)][int]$TimeoutSeconds = 17400", build["run"])
+        self.assertIn("Native process exceeded its $TimeoutSeconds-second execution budget.", build["run"])
+        self.assertIn("WINDOWS_CUDA_RUNNER_HELPER_SHA256", build["run"])
+        self.assertIn("& $runnerScript", build["run"])
+
+        original_builder = (
+            ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1"
+        ).read_text(encoding="utf-8")
+        self.assertIn("$TimeoutSeconds = 840", original_builder)
+
+    def test_checkpoint_identity_failure_is_fatal_before_component_builds(self):
+        helper = (
+            ROOT / "rdt_connect/scripts/native_build_checkpoint.py"
+        ).read_text(encoding="utf-8")
+        helper_lines = helper.splitlines()
+
+        key_start = next(
+            index for index, line in enumerate(helper_lines)
+            if line.startswith("def command_key(")
+        )
+        key_end = next(
+            index for index in range(key_start + 1, len(helper_lines))
+            if helper_lines[index].startswith("def command_verify(")
+        )
+        key_lines = helper_lines[key_start:key_end]
+
+        exception_start = next(
+            index for index, line in enumerate(key_lines)
+            if line.strip().startswith("except Exception as exc:")
+        )
+        success_start = next(
+            index for index in range(exception_start + 1, len(key_lines))
+            if key_lines[index].startswith("    for directory in dirs.values():")
+        )
+        failure_block = "\n".join(key_lines[exception_start:success_start])
+
+        self.assertIn("CHECKPOINT_CACHE_IDENTITY_FATAL", failure_block)
+        self.assertIn(
+            '_write_output(args.output, {"enabled": "false"})',
+            failure_block,
+        )
+        self.assertIn("return 2", failure_block)
+        self.assertNotIn("return 0", failure_block)
+
+        for filename in ("windows-x64-installer.yml", "windows-arm64-installer.yml"):
+            steps = self.load_workflow(filename)
+            by_id = {step.get("id"): step for step in steps if step.get("id")}
+
+            key_step = by_id["native_build_checkpoint_key"]
+            self.assertTrue(key_step.get("continue-on-error"))
+
+            build_steps = [
+                step for step in steps
+                if step.get("id", "").startswith("worker_")
+                and step.get("id", "").endswith("_build")
+            ]
+            self.assertTrue(build_steps, f"{filename} has no component build steps")
+
+            for step in build_steps:
+                condition = step.get("if", "")
+                self.assertIn(
+                    "steps.native_build_checkpoint_key.outcome == 'success'",
+                    condition,
+                )
+                self.assertIn(
+                    "steps.native_build_checkpoint_key.outputs.enabled == 'true'",
+                    condition,
+                )
+                self.assertIn(
+                    "steps.native_build_checkpoint_verify.outcome == 'success'",
+                    condition,
+                )
+
     def test_power_shell_native_processes_have_bounded_process_tree_termination(self):
         source = (ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1").read_text(encoding="utf-8")
         self.assertIn("$TimeoutSeconds = 840", source)

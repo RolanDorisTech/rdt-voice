@@ -340,26 +340,44 @@ class LinuxNativeBuildTreeWorkflowContractTests(unittest.TestCase):
         self.assertIn("CMAKE_GENERATOR: \"Unix Makefiles\"", self.workflow)
 
     def test_each_component_build_is_bounded_to_a_checkpointable_window(self) -> None:
-        for label in (
-            "Verify or build portable CPU worker component",
-            "Verify or build CUDA worker component",
-            "Verify or build Vulkan worker component",
-            "Verify or build ARM64 dot-product worker component",
-        ):
+        components = (
+            ("Verify or build portable CPU worker component", "45m"),
+            ("Verify or build CUDA worker component", "300m"),
+            ("Verify or build Vulkan worker component", "45m"),
+            ("Verify or build ARM64 dot-product worker component", "45m"),
+        )
+        workflow_lines = self.workflow.splitlines()
+
+        for label, window in components:
             with self.subTest(component=label):
-                block = self.workflow.split(f"      - name: {label}\n", 1)[1].split(
-                    "      - name:", 1
-                )[0]
-                self.assertIn(
-                    "timeout --signal=TERM --kill-after=30s 45m env " + chr(92),
-                    block,
+                header = f"      - name: {label}"
+                try:
+                    start = workflow_lines.index(header)
+                except ValueError:
+                    self.fail(f"Workflow step not found: {label}")
+
+                end = next(
+                    (
+                        index
+                        for index in range(start + 1, len(workflow_lines))
+                        if workflow_lines[index].startswith("      - name:")
+                    ),
+                    len(workflow_lines),
                 )
+                block = "\n".join(workflow_lines[start:end])
+
+                expected_timeout = (
+                    "timeout --signal=TERM --kill-after=30s "
+                    + window
+                    + " env "
+                    + chr(92)
+                )
+                self.assertIn(expected_timeout, block)
                 self.assertNotIn("timeout-minutes:", block)
                 self.assertIn(
                     'CMAKE_GENERATOR="Unix Makefiles" ' + chr(92),
                     block,
                 )
-
     def test_completed_worker_cache_format_remains_separate(self) -> None:
         helper = (
             ROOT / "rdt_connect/scripts/native_backend_component_cache.py"

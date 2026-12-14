@@ -555,6 +555,7 @@ jobs:
             ${{ steps.worker-component-keys.outputs.cpu_restore_prefix }}
       - name: Derive Linux CPU CMake build-tree checkpoint key
         id: linux-cpu-build-tree-key
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
@@ -599,6 +600,10 @@ jobs:
         continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
+        env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-cpu-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cpu-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cpu-build-tree-verify.outcome }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -653,6 +658,7 @@ jobs:
             ${{ steps.worker-component-keys.outputs.cuda_restore_prefix }}
       - name: Derive Linux CUDA CMake build-tree checkpoint key
         id: linux-cuda-build-tree-key
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
@@ -698,10 +704,13 @@ jobs:
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-cuda-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cuda-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cuda-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=30s 45m env \
+          timeout --signal=TERM --kill-after=30s 300m env \
           CMAKE_GENERATOR="Unix Makefiles" \
           WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
           BUILD_ARCH="$BUILD_ARCH" \
@@ -753,6 +762,7 @@ jobs:
             ${{ steps.worker-component-keys.outputs.vulkan_restore_prefix }}
       - name: Derive Linux VULKAN CMake build-tree checkpoint key
         id: linux-vulkan-build-tree-key
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
@@ -798,6 +808,9 @@ jobs:
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-vulkan-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-vulkan-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-vulkan-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
@@ -853,6 +866,7 @@ jobs:
             ${{ steps.worker-component-keys.outputs.dotprod_restore_prefix }}
       - name: Derive Linux DOTPROD CMake build-tree checkpoint key
         id: linux-dotprod-build-tree-key
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
         shell: bash
         env:
@@ -898,6 +912,9 @@ jobs:
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
         shell: bash
         env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-dotprod-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-dotprod-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-dotprod-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail

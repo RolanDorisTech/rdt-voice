@@ -600,6 +600,7 @@ def command_key(args: argparse.Namespace) -> int:
                 "worker_cache_hit": "false",
             },
         )
+        return 2
     return 0
 
 
@@ -620,6 +621,7 @@ def command_verify(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"LINUX_BUILD_TREE_CHECKPOINT_MISS: {exc}")
         _write_output(args.output, {"verified": "false"})
+        return 2
     return 0
 
 
@@ -634,9 +636,12 @@ def command_stamp(args: argparse.Namespace) -> int:
             f"{identity['component']}: {reason}"
         )
         _write_output(args.output, {"saved": "true" if saved else "false"})
+        if not saved:
+            return 2
     except Exception as exc:
         print(f"LINUX_BUILD_TREE_CHECKPOINT_NOT_STAMPED: {exc}")
         _write_output(args.output, {"saved": "false"})
+        return 2
     return 0
 
 

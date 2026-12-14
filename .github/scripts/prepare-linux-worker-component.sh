@@ -106,6 +106,19 @@ if [[ "$cache_hit" == true ]]; then
   echo "LINUX_WORKER_COMPONENT_REUSED=$COMPONENT"
 else
   echo "LINUX_WORKER_COMPONENT_CACHE_MISS=$COMPONENT"
+  if [[ "${RDT_LINUX_BUILD_TREE_KEY_OUTCOME:-}" != "success" ]]; then
+    echo "STOP: Linux $COMPONENT checkpoint identity did not succeed; refusing an uncheckpointed build." >&2
+    exit 2
+  fi
+  if [[ "${RDT_LINUX_BUILD_TREE_ENABLED:-}" != "true" ]]; then
+    echo "STOP: Linux $COMPONENT checkpoint identity is not enabled; refusing an uncheckpointed build." >&2
+    exit 2
+  fi
+  if [[ "${RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME:-}" != "success" ]]; then
+    echo "STOP: Linux $COMPONENT checkpoint verification did not succeed; refusing an uncheckpointed build." >&2
+    exit 2
+  fi
+  echo "LINUX_BUILD_TREE_CHECKPOINT_GATE=passed component=$COMPONENT"
   rm -rf -- "$CACHE_DIR"
   mkdir -p "$CACHE_DIR"
   if [[ -e "$WORKER" || -L "$WORKER" ]]; then

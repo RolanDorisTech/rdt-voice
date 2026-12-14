@@ -535,6 +535,7 @@ jobs:
 
       - name: Derive exact Windows ARM64 native CMake checkpoint identity
         id: native_build_checkpoint_key
+        continue-on-error: true
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: pwsh
         run: 'python rdt_connect/scripts/native_build_checkpoint.py key --repo-root $env:GITHUB_WORKSPACE --architecture
@@ -575,10 +576,10 @@ jobs:
         continue-on-error: true
         env: &id001
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
-          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-arm64-cpu-inputs.json'\n\
@@ -616,7 +617,7 @@ jobs:
         id: worker_arm64_cpu_build
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_cpu_inputs.outcome
           == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' && steps.worker_arm64_cpu_cache_verify.outcome
-          != 'success' }}
+          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -708,10 +709,10 @@ jobs:
         continue-on-error: true
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
-          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -751,10 +752,10 @@ jobs:
         continue-on-error: true
         env: &id002
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
-          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-arm64-dotprod-inputs.json'\n\
@@ -793,7 +794,7 @@ jobs:
         id: worker_arm64_dotprod_build
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_dotprod_inputs.outcome
           == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' && steps.worker_arm64_dotprod_cache_verify.outcome
-          != 'success' }}
+          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -886,10 +887,10 @@ jobs:
         continue-on-error: true
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
-          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -929,10 +930,10 @@ jobs:
         continue-on-error: true
         env: &id003
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
-          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-arm64-vulkan-inputs.json'\n\
@@ -971,7 +972,7 @@ jobs:
         id: worker_arm64_vulkan_build
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_vulkan_inputs.outcome
           == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_arm64_vulkan_cache_verify.outcome
-          != 'success' }}
+          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
         continue-on-error: true
         env: *id003
         shell: pwsh
@@ -1064,10 +1065,10 @@ jobs:
         continue-on-error: true
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
-          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1183,10 +1184,10 @@ jobs:
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.worker_readiness.outcome == 'success' }}
         env:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          RDT_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
-          RDT_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          RDT_WORKFLOW_REF: ${{ job.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
+          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$arch = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()\n\

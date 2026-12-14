@@ -77,7 +77,7 @@ if (Test-Path -LiteralPath $destinationRoot) {
     throw "Extraction destination already exists; refusing to overwrite: $destinationRoot"
 }
 
-$destinationParent = Split-Path -LiteralPath $destinationRoot -Parent
+$destinationParent = [System.IO.Path]::GetDirectoryName($destinationRoot)
 if (-not (Test-Path -LiteralPath $destinationParent -PathType Container)) {
     throw "Extraction destination parent does not exist: $destinationParent"
 }

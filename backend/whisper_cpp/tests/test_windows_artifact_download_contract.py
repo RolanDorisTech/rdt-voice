@@ -285,3 +285,21 @@ def test_extractor_uses_plain_script_parameters_with_explicit_bounds():
         "MaximumExpandedBytes must be between 1 and 1099511627776.",
     ):
         assert validation in source
+
+
+def test_extractor_uses_dotnet_parent_path_resolution():
+    from pathlib import Path
+
+    helper = (
+        Path(__file__).resolve().parents[3]
+        / ".github/scripts/extract-verified-actions-artifact.ps1"
+    )
+    source = helper.read_text(encoding="utf-8")
+
+    assert (
+        "$destinationParent = "
+        "[System.IO.Path]::GetDirectoryName($destinationRoot)"
+    ) in source
+    assert (
+        "Split-Path -LiteralPath $destinationRoot -Parent"
+    ) not in source

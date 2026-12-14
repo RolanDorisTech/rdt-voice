@@ -343,7 +343,7 @@ try {
         throw "NSIS_INSTALLER_EXIT_CODE_$installExit"
     }
 
-    $backendRoot = Join-Path $installRoot "resources\rdt_voice_backend"
+    $backendRoot = Join-Path $installRoot "rdt_voice_backend"
     $backendExe = Join-Path $backendRoot "rdt_voice_backend.exe"
     $cpuWorker = Join-Path $backendRoot "rdt_whisper_worker.exe"
     $cudaWorker = Join-Path $backendRoot "rdt_whisper_worker_cuda.exe"
@@ -351,8 +351,8 @@ try {
     $ffmpeg = Join-Path $backendRoot "ffmpeg.exe"
     $ffprobe = Join-Path $backendRoot "ffprobe.exe"
     $fixture = Join-Path $backendRoot "rdt_benchmark_fixture.wav"
-    $frontend = Join-Path $installRoot "resources\rdt_voice_web\index.html"
-    $notices = Join-Path $installRoot "resources\third_party_notices"
+    $frontend = Join-Path $installRoot "rdt_voice_web\index.html"
+    $notices = Join-Path $installRoot "third_party_notices"
 
     $requiredFiles = @(
         $backendExe, $cpuWorker, $cudaWorker, $vulkanWorker,
@@ -366,7 +366,9 @@ try {
 
         foreach ($diagnosticDirectory in @(
             $installRoot,
-            (Join-Path $installRoot "resources")
+            $backendRoot,
+            (Join-Path $installRoot "rdt_voice_web"),
+            $notices
         )) {
             if (Test-Path -LiteralPath $diagnosticDirectory -PathType Container) {
                 Write-Host "INSTALLED_RESOURCE_DIAGNOSTIC_DIRECTORY=$diagnosticDirectory"

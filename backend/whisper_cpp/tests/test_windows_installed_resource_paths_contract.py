@@ -7,30 +7,34 @@ QUALIFIER = ROOT / "rdt_connect/scripts/qualify-windows-installed-package.ps1"
 WINDOWS_CONFIG = ROOT / "rdt_connect/src-tauri/tauri.windows.conf.json"
 
 
-def test_windows_qualifier_matches_tauri_resource_directory():
+def test_windows_qualifier_matches_tauri_resource_destination_paths():
     script = QUALIFIER.read_text(encoding="utf-8")
     config = json.loads(WINDOWS_CONFIG.read_text(encoding="utf-8"))
     resources = config["bundle"]["resources"]
 
-    assert resources["resources/rdt_voice_backend"] == "rdt_voice_backend"
-    assert resources["resources/rdt_voice_web"] == "rdt_voice_web"
-    assert (
-        resources["resources/windows-third-party-notices"]
-        == "third_party_notices"
-    )
+    backend_destination = resources["resources/rdt_voice_backend"]
+    frontend_destination = resources["resources/rdt_voice_web"]
+    notices_destination = resources["resources/windows-third-party-notices"]
+
+    assert backend_destination == "rdt_voice_backend"
+    assert frontend_destination == "rdt_voice_web"
+    assert notices_destination == "third_party_notices"
 
     assert (
-        '$backendRoot = Join-Path $installRoot "resources\\rdt_voice_backend"'
+        f'$backendRoot = Join-Path $installRoot "{backend_destination}"'
         in script
     )
+    expected_frontend = (
+        f'$frontend = Join-Path $installRoot "{frontend_destination}'
+        + chr(92) + 'index.html"'
+    )
+    assert expected_frontend in script
     assert (
-        '$frontend = Join-Path $installRoot "resources\\rdt_voice_web\\index.html"'
+        f'$notices = Join-Path $installRoot "{notices_destination}"'
         in script
     )
-    assert (
-        '$notices = Join-Path $installRoot "resources\\third_party_notices"'
-        in script
-    )
+    assert '(Join-Path $installRoot "resources")' not in script
+
 
 def test_missing_frontend_failure_emits_installed_tree_diagnostics():
     script = QUALIFIER.read_text(encoding="utf-8")

@@ -145,11 +145,11 @@ class LinuxWorkflowPrivateFfmpegTests(unittest.TestCase):
         )
         self.assertIn("verify-packaged-linux-ffmpeg.py", workflow)
         self.assertIn("python3 python3-httpx procps binutils ca-certificates", workflow)
-        self.assertIn('apt-get install -y --no-install-recommends "$DEB"', workflow)
+        self.assertIn('bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"', workflow)
         self.assertIn("--phase preinstall --inventory-only", workflow)
         self.assertLess(
             workflow.index("--phase preinstall --inventory-only"),
-            workflow.index('apt-get install -y --no-install-recommends "$DEB"'),
+            workflow.index('bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"'),
         )
         self.assertNotIn('procps ffmpeg ca-certificates "$DEB"', workflow)
         self.assertIn("command -v ffmpeg", workflow)

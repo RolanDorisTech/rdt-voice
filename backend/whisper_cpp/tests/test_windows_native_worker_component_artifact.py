@@ -133,22 +133,41 @@ class WindowsNativeWorkerComponentArtifactTests(unittest.TestCase):
     def test_workflow_provenance_must_match_target_architecture(self) -> None:
         repository = "RolanDorisTech/rdt-voice"
         ref = "refs/heads/codex/r99-lf-linux-component-cache-20261211"
+        commit_sha = "a" * 40
+        x64_workflow = artifact.WORKFLOW_FILES["x64"]
         x64_environment = {
             "GITHUB_REPOSITORY": repository,
             "GITHUB_REF": ref,
-            "GITHUB_WORKFLOW_REF": f"{repository}/.github/workflows/windows-x64-installer.yml@{ref}",
+            "GITHUB_SHA": commit_sha,
+            "RDT_WORKFLOW_FILE_PATH": x64_workflow,
+            "RDT_WORKFLOW_REPOSITORY": repository,
+            "RDT_WORKFLOW_REF": f"{repository}/{x64_workflow}@{ref}",
+            "RDT_WORKFLOW_SHA": commit_sha,
         }
         with patch.dict("os.environ", x64_environment, clear=True):
             self.assertEqual(
                 artifact.current_workflow_path("x64"),
                 ".github/workflows/windows-x64-installer.yml",
             )
+            invalid_provenance = (
+                {"RDT_WORKFLOW_FILE_PATH": artifact.WORKFLOW_FILES["ARM64"]},
+                {"RDT_WORKFLOW_REPOSITORY": "OtherOrg/rdt-voice"},
+                {"RDT_WORKFLOW_REF": f"{repository}/{x64_workflow}@refs/heads/other"},
+                {"RDT_WORKFLOW_SHA": "b" * 40},
+            )
+            for override in invalid_provenance:
+                with self.subTest(override=override):
+                    with patch.dict("os.environ", override):
+                        with self.assertRaises(SystemExit):
+                            artifact.current_workflow_path("x64")
             with self.assertRaises(SystemExit):
                 artifact.current_workflow_path("ARM64")
 
+        arm64_workflow = artifact.WORKFLOW_FILES["ARM64"]
         arm64_environment = {
             **x64_environment,
-            "GITHUB_WORKFLOW_REF": f"{repository}/.github/workflows/windows-arm64-installer.yml@{ref}",
+            "RDT_WORKFLOW_FILE_PATH": arm64_workflow,
+            "RDT_WORKFLOW_REF": f"{repository}/{arm64_workflow}@{ref}",
         }
         with patch.dict("os.environ", arm64_environment, clear=True):
             self.assertEqual(
@@ -161,13 +180,18 @@ class WindowsNativeWorkerComponentArtifactTests(unittest.TestCase):
     def test_producer_origin_requires_positive_run_and_attempt(self) -> None:
         repository = "RolanDorisTech/rdt-voice"
         ref = "refs/heads/codex/r99-lf-linux-component-cache-20261211"
+        commit_sha = "a" * 40
+        workflow_path = artifact.WORKFLOW_FILES["x64"]
         environment = {
             "GITHUB_REPOSITORY": repository,
             "GITHUB_REF": ref,
-            "GITHUB_SHA": "a" * 40,
+            "GITHUB_SHA": commit_sha,
             "GITHUB_RUN_ID": "12345",
             "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_WORKFLOW_REF": f"{repository}/.github/workflows/windows-x64-installer.yml@{ref}",
+            "RDT_WORKFLOW_FILE_PATH": workflow_path,
+            "RDT_WORKFLOW_REPOSITORY": repository,
+            "RDT_WORKFLOW_REF": f"{repository}/{workflow_path}@{ref}",
+            "RDT_WORKFLOW_SHA": commit_sha,
         }
         with patch.dict("os.environ", environment, clear=True):
             origin = artifact.capture_origin("x64")

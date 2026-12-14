@@ -97,7 +97,7 @@ def test_deb_qualification_checks_real_symlink_types_and_targets():
 
     extraction = workflow.index('dpkg-deb -x "$DEB" "$PRE_INSTALL_ROOT"')
     preinstall = workflow.index("--phase preinstall --inventory-only")
-    apt_install = workflow.index('apt-get install -y --no-install-recommends "$DEB"')
+    apt_install = workflow.index('bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"')
     assert extraction < preinstall < apt_install
 
     prefix = "python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py "
@@ -163,7 +163,7 @@ def test_preinstall_and_installed_ffmpeg_verification_remain_strict():
     )
     preinstall = workflow.index("--phase preinstall --inventory-only")
     apt_install = workflow.index(
-        'apt-get install -y --no-install-recommends "$DEB"'
+        'bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"'
     )
 
     verifier_calls = [
@@ -297,7 +297,7 @@ class LinuxInstalledCpuInferenceFlowContractTests(_unittest.TestCase):
         install_step = workflow[start:next_step]
 
         self.assertIn(
-            'apt-get install -y --no-install-recommends "$DEB"',
+            'bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"',
             install_step,
         )
         self.assertIn(

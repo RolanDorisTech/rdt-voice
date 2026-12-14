@@ -88,16 +88,16 @@ else
 fi
 
 run_suite "Whisper / hardware / release contracts" \
-  "$VENV/bin/python" -m unittest discover -s backend/whisper_cpp/tests -p 'test_*.py' -q
+  "$VENV/bin/python" -m unittest discover -s backend/whisper_cpp/tests -p 'test_*.py' -v
 
 run_suite "Linux backend / packaging contracts" \
-  "$VENV/bin/python" -m unittest discover -s backend/linux/tests -p 'test_*.py' -q
+  "$VENV/bin/python" -m unittest discover -s backend/linux/tests -p 'test_*.py' -v
 
 run_suite "Windows backend / installer contracts" \
-  "$VENV/bin/python" -m unittest discover -s backend/windows/tests -p 'test_*.py' -q
+  "$VENV/bin/python" -m unittest discover -s backend/windows/tests -p 'test_*.py' -v
 
 run_suite "Connect / localization / desktop contracts" \
-  bash -c 'cd rdt_connect && exec "$1" -m unittest discover -s scripts -p "test_*.py" -q' _ "$VENV/bin/python"
+  bash -c 'cd rdt_connect && exec "$1" -m unittest discover -s scripts -p "test_*.py" -v' _ "$VENV/bin/python"
 
 run_suite "Platform build-stamping contract" \
   node rdt_connect/scripts/test-platform-build-stamping.cjs

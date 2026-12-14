@@ -351,7 +351,7 @@ class LinuxNativeBuildTreeWorkflowContractTests(unittest.TestCase):
                     "      - name:", 1
                 )[0]
                 self.assertIn(
-                    "timeout --signal=TERM --kill-after=30s 14m env " + chr(92),
+                    "timeout --signal=TERM --kill-after=30s 45m env " + chr(92),
                     block,
                 )
                 self.assertNotIn("timeout-minutes:", block)

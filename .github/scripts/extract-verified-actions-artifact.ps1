@@ -138,7 +138,7 @@ try {
 
         $segments = $relative.Split('/')
         if ($segments.Length -gt $MaximumPathDepth) {
-            throw "ZIP entry exceeds maximum directory depth $MaximumPathDepth: '$entryName'"
+            throw "ZIP entry exceeds maximum directory depth ${MaximumPathDepth}: '$entryName'"
         }
 
         foreach ($segment in $segments) {

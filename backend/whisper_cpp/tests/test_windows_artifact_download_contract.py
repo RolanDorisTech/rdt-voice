@@ -243,3 +243,14 @@ class WindowsArtifactDownloadContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_extractor_braces_variable_before_colon():
+    from pathlib import Path
+
+    source = Path(
+        ".github/scripts/extract-verified-actions-artifact.ps1"
+    ).read_text(encoding="utf-8")
+
+    assert "${MaximumPathDepth}:" in source
+    assert "$MaximumPathDepth:" not in source

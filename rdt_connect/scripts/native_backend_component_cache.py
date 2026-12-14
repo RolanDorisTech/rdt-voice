@@ -370,7 +370,7 @@ def _context(inputs: dict[str, Any], component: str, source_inventory: list[list
         "identity": identity,
         "fingerprint": fingerprint,
         "key_prefix": key_prefix,
-        "save_key": f"{key_prefix}-{run_id}-{attempt}",
+        "save_key": key_prefix,
         "restore_prefix": key_prefix + "-",
     }
 

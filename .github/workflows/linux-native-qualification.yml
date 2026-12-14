@@ -754,7 +754,7 @@ jobs:
               "$RUNNER_TEMP/rdt-linux-worker-cache/cpu"
       - name: Save reusable portable CPU worker component
         id: cache-linux-cpu-save
-        if: ${{ steps.cache-linux-cpu-ready.outcome == 'success' }}
+        if: ${{ steps.cache-linux-cpu-ready.outcome == 'success' && steps.cache-linux-cpu-restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
@@ -853,7 +853,7 @@ jobs:
               "$RUNNER_TEMP/rdt-linux-worker-cache/cuda"
       - name: Save reusable CUDA worker component
         id: cache-linux-cuda-save
-        if: ${{ steps.cache-linux-cuda-ready.outcome == 'success' }}
+        if: ${{ steps.cache-linux-cuda-ready.outcome == 'success' && steps.cache-linux-cuda-restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
@@ -952,7 +952,7 @@ jobs:
               "$RUNNER_TEMP/rdt-linux-worker-cache/vulkan"
       - name: Save reusable Vulkan worker component
         id: cache-linux-vulkan-save
-        if: ${{ steps.cache-linux-vulkan-ready.outcome == 'success' }}
+        if: ${{ steps.cache-linux-vulkan-ready.outcome == 'success' && steps.cache-linux-vulkan-restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
@@ -1051,7 +1051,7 @@ jobs:
               "$RUNNER_TEMP/rdt-linux-worker-cache/dotprod"
       - name: Save reusable ARM64 dot-product worker component
         id: cache-linux-dotprod-save
-        if: ${{ steps.cache-linux-dotprod-ready.outcome == 'success' && matrix.arch == 'ARM64' }}
+        if: ${{ steps.cache-linux-dotprod-ready.outcome == 'success' && steps.cache-linux-dotprod-restore.outputs.cache-hit != 'true' && matrix.arch == 'ARM64' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:

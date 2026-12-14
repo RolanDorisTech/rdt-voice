@@ -165,9 +165,8 @@ class WindowsWorkerComponentWorkflowCacheContractTests(unittest.TestCase):
                 self.assertEqual(restore["with"]["path"], recovery["with"]["path"])
                 self.assertIn("worker_key", restore["with"]["key"])
                 self.assertIn("worker_restore_prefix", restore["with"]["restore-keys"])
-                self.assertTrue(save["with"]["key"].endswith("-verified"))
-                self.assertTrue(recovery["with"]["key"].endswith("-recovery"))
-                self.assertNotEqual(restore["with"]["key"], save["with"]["key"])
+                self.assertEqual(restore["with"]["key"], save["with"]["key"])
+                self.assertTrue(recovery["with"]["key"].endswith("-recovery-${{ github.run_id }}-${{ github.run_attempt }}"))
                 self.assertNotEqual(save["with"]["key"], recovery["with"]["key"])
 
     def test_component_lifecycles_include_recovery_and_final_stage_verification(self):

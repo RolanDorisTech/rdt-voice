@@ -153,11 +153,11 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
                         linux.index("Build Linux Debian and signed AppImage artifacts"))
         self.assertLess(
             x64.index("generate-embedded-rdt-voice.py"),
-            x64.index("Prepare native Windows backend resources; preserve generated Dev13/R99 web tree"),
+            x64.index("prepare-windows-bundle.ps1"),
         )
         self.assertLess(
             arm64.index("generate-embedded-rdt-voice.py"),
-            arm64.index("Prepare native Windows backend resources; preserve generated Dev13/R99 web tree"),
+            arm64.index("prepare-windows-bundle.ps1"),
         )
         self.assertLess(x64.index("generate-embedded-rdt-voice.py"), x64.index("Build frontend"))
         self.assertLess(arm64.index("generate-embedded-rdt-voice.py"), arm64.index("Build frontend"))

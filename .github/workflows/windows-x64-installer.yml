@@ -693,12 +693,12 @@ jobs:
           \ -PathType Leaf)) {\n  throw 'Promoted worker cache does not contain its manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=x64/cpu'\n"
       - name: Save reusable Windows x64 cpu worker artifact
         id: worker_x64_cpu_cache_save
-        if: ${{ !cancelled() && steps.worker_x64_cpu_promote.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker_x64_cpu_promote.outcome == 'success'  && steps.worker_x64_cpu_cache_restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cpu
-          key: ${{ steps.worker_x64_cpu_inputs.outputs.worker_key }}-verified
+          key: ${{ steps.worker_x64_cpu_inputs.outputs.worker_key }}
       - name: Save recovered Windows x64 cpu cache under a distinct key
         id: worker_x64_cpu_cache_save_recovery
         if: ${{ !cancelled() && steps.worker_x64_cpu_cache_save.outcome != 'success' && steps.worker_x64_cpu_publish_verify.outcome == 'success' }}
@@ -706,7 +706,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cpu
-          key: ${{ steps.worker_x64_cpu_inputs.outputs.worker_key }}-recovery
+          key: ${{ steps.worker_x64_cpu_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage independently verified Windows x64 cpu worker for packaging
         id: worker_x64_cpu_stage
         if: ${{ !cancelled() && (steps.worker_x64_cpu_cache_verify.outcome == 'success' || steps.worker_x64_cpu_publish_verify.outcome
@@ -860,12 +860,12 @@ jobs:
           \ -PathType Leaf)) {\n  throw 'Promoted worker cache does not contain its manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=x64/cuda'\n"
       - name: Save reusable Windows x64 cuda worker artifact
         id: worker_x64_cuda_cache_save
-        if: ${{ !cancelled() && steps.worker_x64_cuda_promote.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker_x64_cuda_promote.outcome == 'success'  && steps.worker_x64_cuda_cache_restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cuda
-          key: ${{ steps.worker_x64_cuda_inputs.outputs.worker_key }}-verified
+          key: ${{ steps.worker_x64_cuda_inputs.outputs.worker_key }}
       - name: Save recovered Windows x64 cuda cache under a distinct key
         id: worker_x64_cuda_cache_save_recovery
         if: ${{ !cancelled() && steps.worker_x64_cuda_cache_save.outcome != 'success' && steps.worker_x64_cuda_publish_verify.outcome == 'success' }}
@@ -873,7 +873,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cuda
-          key: ${{ steps.worker_x64_cuda_inputs.outputs.worker_key }}-recovery
+          key: ${{ steps.worker_x64_cuda_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage independently verified Windows x64 cuda worker for packaging
         id: worker_x64_cuda_stage
         if: ${{ !cancelled() && (steps.worker_x64_cuda_cache_verify.outcome == 'success' || steps.worker_x64_cuda_publish_verify.outcome
@@ -1029,12 +1029,12 @@ jobs:
           \ manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=x64/vulkan'\n"
       - name: Save reusable Windows x64 vulkan worker artifact
         id: worker_x64_vulkan_cache_save
-        if: ${{ !cancelled() && steps.worker_x64_vulkan_promote.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_promote.outcome == 'success'  && steps.worker_x64_vulkan_cache_restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/vulkan
-          key: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_key }}-verified
+          key: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_key }}
       - name: Save recovered Windows x64 vulkan cache under a distinct key
         id: worker_x64_vulkan_cache_save_recovery
         if: ${{ !cancelled() && steps.worker_x64_vulkan_cache_save.outcome != 'success' && steps.worker_x64_vulkan_publish_verify.outcome == 'success' }}
@@ -1042,7 +1042,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/vulkan
-          key: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_key }}-recovery
+          key: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage independently verified Windows x64 vulkan worker for packaging
         id: worker_x64_vulkan_stage
         if: ${{ !cancelled() && (steps.worker_x64_vulkan_cache_verify.outcome == 'success' || steps.worker_x64_vulkan_publish_verify.outcome

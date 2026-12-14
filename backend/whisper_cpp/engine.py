@@ -1686,6 +1686,8 @@ class PersistentWhisperEngine:
                 if time.monotonic() >= request_deadline:
                     raise RuntimeError("worker_transcription_timeout")
                 if last_error is not None:
+                    if str(last_error) == "worker_out_of_memory":
+                        raise RuntimeError("worker_out_of_memory") from None
                     raise RuntimeError(str(last_error)) from None
                 raise RuntimeError("persistent_worker_no_healthy_candidate")
             finally:

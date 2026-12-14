@@ -175,6 +175,23 @@ jobs:
           restore-keys: |
             ${{ steps.cuda-checkpoint-key.outputs.cache_key_prefix }}-
 
+      - name: Validate ARM64 CUDA builder PowerShell syntax
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scriptPath = Join-Path $env:GITHUB_WORKSPACE '.github/scripts/build-windows-arm64-cuda-worker.ps1'
+          $tokens = $null
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            $scriptPath,
+            [ref]$tokens,
+            [ref]$parseErrors
+          )
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | ForEach-Object { Write-Host $_.ToString() }
+            throw 'Windows ARM64 CUDA worker builder has PowerShell syntax errors.'
+          }
+          Write-Host 'ARM64_CUDA_BUILDER_POWERSHELL_PARSE=passed'
       - name: Build ARM64 CUDA worker on x64 host when no compatible artifact is reusable
         if: steps.stage-cuda-worker.outcome != 'success'
         shell: pwsh
@@ -650,12 +667,12 @@ jobs:
           \ -PathType Leaf)) {\n  throw 'Promoted worker cache does not contain its manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=ARM64/cpu'\n"
       - name: Save reusable Windows ARM64 cpu worker artifact
         id: worker_arm64_cpu_cache_save
-        if: ${{ !cancelled() && steps.worker_arm64_cpu_promote.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker_arm64_cpu_promote.outcome == 'success'  && steps.worker_arm64_cpu_cache_restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/arm64/cpu
-          key: ${{ steps.worker_arm64_cpu_inputs.outputs.worker_key }}-verified
+          key: ${{ steps.worker_arm64_cpu_inputs.outputs.worker_key }}
       - name: Save recovered Windows arm64 cpu cache under a distinct key
         id: worker_arm64_cpu_cache_save_recovery
         if: ${{ !cancelled() && steps.worker_arm64_cpu_cache_save.outcome != 'success' && steps.worker_arm64_cpu_publish_verify.outcome == 'success' }}
@@ -663,7 +680,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/arm64/cpu
-          key: ${{ steps.worker_arm64_cpu_inputs.outputs.worker_key }}-recovery
+          key: ${{ steps.worker_arm64_cpu_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage independently verified Windows ARM64 cpu worker for packaging
         id: worker_arm64_cpu_stage
         if: ${{ !cancelled() && (steps.worker_arm64_cpu_cache_verify.outcome == 'success' || steps.worker_arm64_cpu_publish_verify.outcome
@@ -820,12 +837,12 @@ jobs:
           \ manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=ARM64/dotprod'\n"
       - name: Save reusable Windows ARM64 dotprod worker artifact
         id: worker_arm64_dotprod_cache_save
-        if: ${{ !cancelled() && steps.worker_arm64_dotprod_promote.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker_arm64_dotprod_promote.outcome == 'success'  && steps.worker_arm64_dotprod_cache_restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/arm64/dotprod
-          key: ${{ steps.worker_arm64_dotprod_inputs.outputs.worker_key }}-verified
+          key: ${{ steps.worker_arm64_dotprod_inputs.outputs.worker_key }}
       - name: Save recovered Windows arm64 dotprod cache under a distinct key
         id: worker_arm64_dotprod_cache_save_recovery
         if: ${{ !cancelled() && steps.worker_arm64_dotprod_cache_save.outcome != 'success' && steps.worker_arm64_dotprod_publish_verify.outcome == 'success' }}
@@ -833,7 +850,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/arm64/dotprod
-          key: ${{ steps.worker_arm64_dotprod_inputs.outputs.worker_key }}-recovery
+          key: ${{ steps.worker_arm64_dotprod_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage independently verified Windows ARM64 dotprod worker for packaging
         id: worker_arm64_dotprod_stage
         if: ${{ !cancelled() && (steps.worker_arm64_dotprod_cache_verify.outcome == 'success' || steps.worker_arm64_dotprod_publish_verify.outcome
@@ -990,12 +1007,12 @@ jobs:
           \ manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=ARM64/vulkan'\n"
       - name: Save reusable Windows ARM64 vulkan worker artifact
         id: worker_arm64_vulkan_cache_save
-        if: ${{ !cancelled() && steps.worker_arm64_vulkan_promote.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker_arm64_vulkan_promote.outcome == 'success'  && steps.worker_arm64_vulkan_cache_restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/arm64/vulkan
-          key: ${{ steps.worker_arm64_vulkan_inputs.outputs.worker_key }}-verified
+          key: ${{ steps.worker_arm64_vulkan_inputs.outputs.worker_key }}
       - name: Save recovered Windows arm64 vulkan cache under a distinct key
         id: worker_arm64_vulkan_cache_save_recovery
         if: ${{ !cancelled() && steps.worker_arm64_vulkan_cache_save.outcome != 'success' && steps.worker_arm64_vulkan_publish_verify.outcome == 'success' }}
@@ -1003,7 +1020,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ runner.temp }}/rdt-windows-worker-cache/arm64/vulkan
-          key: ${{ steps.worker_arm64_vulkan_inputs.outputs.worker_key }}-recovery
+          key: ${{ steps.worker_arm64_vulkan_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage independently verified Windows ARM64 vulkan worker for packaging
         id: worker_arm64_vulkan_stage
         if: ${{ !cancelled() && (steps.worker_arm64_vulkan_cache_verify.outcome == 'success' || steps.worker_arm64_vulkan_publish_verify.outcome

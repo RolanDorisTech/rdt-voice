@@ -274,7 +274,6 @@ $configureArgs = @(
   "-DCUDA_cublas_LIBRARY:FILEPATH=$cudaLib/cublas.lib",
   "-DCUDA_cublasLt_LIBRARY:FILEPATH=$cudaLib/cublasLt.lib"
 )
-)
 
 $checkpointHelper = Join-Path $repoRoot 'rdt_connect/scripts/windows_arm64_cuda_build_checkpoint.py'
 $checkpointManifestPath = Join-Path $env:RUNNER_TEMP 'rdt-arm64-cuda-ninja-checkpoint.json'

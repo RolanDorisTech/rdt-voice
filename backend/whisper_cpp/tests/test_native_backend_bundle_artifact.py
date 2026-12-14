@@ -512,11 +512,20 @@ class WindowsBackendBundleInputContractTests(unittest.TestCase):
             end = workflow.index("\n      - name:", start + len(title))
             step = workflow[start:end]
 
+            pythonpath_line = next(
+                (
+                    line.partition("PYTHONPATH:")[2].strip().strip("'")
+                    for line in step.splitlines()
+                    if "PYTHONPATH:" in line
+                ),
+                "",
+            )
+            self.assertTrue(pythonpath_line, workflow_name)
+            self.assertIn("rdt-test-deps", pythonpath_line, workflow_name)
+            normalized_pythonpath = pythonpath_line.replace("\\", "/").lower()
             self.assertIn(
-                "        env:\n"
-                "          PYTHONPATH: "
                 "${{ github.workspace }}/backend/whisper_cpp",
-                step,
+                normalized_pythonpath,
                 workflow_name,
             )
             self.assertIn(

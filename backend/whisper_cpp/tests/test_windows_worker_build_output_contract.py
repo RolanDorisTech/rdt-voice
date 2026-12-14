@@ -15,7 +15,9 @@ class WindowsWorkerBuildOutputContractTests(unittest.TestCase):
         self.assertIn("$startInfo.UseShellExecute = $false", self.source)
         self.assertIn("$startInfo.RedirectStandardOutput = $false", self.source)
         self.assertIn("$startInfo.RedirectStandardError = $false", self.source)
-        self.assertIn("$process.WaitForExit()", self.source)
+        self.assertIn("$timeoutMilliseconds = [int]($TimeoutSeconds * 1000)", self.source)
+        self.assertIn("$process.WaitForExit($timeoutMilliseconds)", self.source)
+        self.assertIn("$process.Kill($true)", self.source)
         self.assertIn("return [int]$process.ExitCode", self.source)
 
     def test_cmake_configure_and_build_do_not_leak_output_into_function_return(self):

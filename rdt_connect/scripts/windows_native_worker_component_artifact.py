@@ -604,18 +604,15 @@ def prepare_inputs(args: argparse.Namespace) -> int:
 def cache_keys(args: argparse.Namespace) -> int:
     doc = validate_inputs(read_json(args.inputs))
     inputs = doc["inputs"]
-    run_id = os.environ.get("GITHUB_RUN_ID", "")
-    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
-    if not run_id.isdigit() or not attempt.isdigit():
-        raise SystemExit("GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT are required for cache keys")
     prefix = (
         f"rdt-windows-worker-v{SCHEMA_VERSION}-"
         f"{inputs['architecture'].lower()}-{inputs['component']}-"
         f"{doc['input_fingerprint_sha256']}"
     )
     values = {
-        "worker_key": f"{prefix}-{run_id}-{attempt}",
+        "worker_key": prefix,
         "worker_restore_prefix": prefix + "-",
+        "enabled": "true",
     }
     output = args.github_output or os.environ.get("GITHUB_OUTPUT")
     if output:

@@ -43,10 +43,8 @@ def test_component_cache_save_keys_are_distinct_and_recoverable_by_prefix():
 
             assert "worker_key" in restore["with"]["key"]
             assert "worker_restore_prefix" in restore["with"]["restore-keys"]
-            assert save["with"]["key"].endswith("-verified")
-            assert recovery["with"]["key"].endswith("-recovery")
-
-            assert restore["with"]["key"] != save["with"]["key"]
+            assert restore["with"]["key"] == save["with"]["key"]
+            assert recovery["with"]["key"].endswith("-recovery-${{ github.run_id }}-${{ github.run_attempt }}")
             assert save["with"]["key"] != recovery["with"]["key"]
             assert f"/{architecture}/{component}" in restore["with"]["path"]
 

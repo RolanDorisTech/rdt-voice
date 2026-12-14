@@ -79,7 +79,8 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
             "- name: Stage pinned native ARM64 CUDA runtime"
         )
         runtime_end = self.workflow.index(
-            "- name: Prepare native Windows backend resources; preserve generated Dev13/R99 web tree", runtime_start
+            "- name: Package Windows ARM64 backend using verified prebuilt worker components",
+            runtime_start,
         )
         runtime_step = self.workflow[runtime_start:runtime_end]
         self.assertIn("stage_windows_arm64_cuda_redist.py", runtime_step)
@@ -138,8 +139,8 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
             "set(CMAKE_SYSTEM_PROCESSOR ARM64)",
             "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchainPath",
             "-DCMAKE_SYSTEM_PROCESSOR:STRING=ARM64",
-            r"(?m)^--[ \t]*CMAKE_SYSTEM_PROCESSOR:[ \t]*ARM64[ \t]*$",
-            r"(?m)^--[ \t]*GGML_SYSTEM_ARCH:[ \t]*ARM[ \t]*$",
+            "$cmakeCachePath = Join-Path $buildDir 'CMakeCache.txt'",
+            "CMAKE_SYSTEM_PROCESSOR = 'ARM64'",
             "ARM64_CMAKE_TARGET_ARCHITECTURE=ARM64",
         ):
             self.assertIn(value, self.cross_script)

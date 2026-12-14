@@ -9,19 +9,39 @@ param(
   [string]$PrebuiltCudaWorker = '',
   [string]$PrebuiltCudaWorkerManifest = '',
   [string]$CudaArchitectures = $env:RDT_CUDA_ARCHITECTURES,
-  [switch]$RequireGpuWorker
+  [switch]$RequireGpuWorker,
+  [switch]$WorkerOnly,
+  [string]$WorkerVariant = '',
+  [string]$WorkerOutputDirectory = '',
+  [string]$PrebuiltWorkerComponentsDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
 
 # RDT_CONNECT_EMBEDDED_VOICE_PREFLIGHT
 $RdtConnectScriptDir = $PSScriptRoot
-$RdtConnectRoot = Split-Path -Parent $RdtConnectScriptDir
-Push-Location $RdtConnectRoot
-try {
-    & node (Join-Path $RdtConnectScriptDir "prepare-embedded-rdt-voice.mjs")
-    if ($LASTEXITCODE -ne 0) { throw "Embedded RDT Voice preflight failed." }
-} finally {
-    Pop-Location
+if (-not $WorkerOnly) {
+  $RdtConnectRoot = Split-Path -Parent $RdtConnectScriptDir
+  Push-Location $RdtConnectRoot
+  try {
+      & node (Join-Path $RdtConnectScriptDir "prepare-embedded-rdt-voice.mjs")
+      if ($LASTEXITCODE -ne 0) { throw "Embedded RDT Voice preflight failed." }
+  } finally {
+      Pop-Location
+  }
+}
+
+if ($WorkerOnly) {
+  $validWorkerVariants = @('cpu', 'cuda', 'vulkan', 'dotprod')
+  if ([string]::IsNullOrWhiteSpace($WorkerVariant) -or
+      $validWorkerVariants -notcontains $WorkerVariant -or
+      [string]::IsNullOrWhiteSpace($WorkerOutputDirectory)) {
+    throw 'Worker-only mode requires one known -WorkerVariant and a -WorkerOutputDirectory.'
+  }
+  if ($RequireGpuWorker -or $PrebuiltCudaWorker -or $PrebuiltCudaWorkerManifest -or $PrebuiltWorkerComponentsDirectory) {
+    throw 'Worker-only mode does not accept full-bundle GPU requirements or prebuilt worker package inputs.'
+  }
+} elseif ($WorkerVariant -or $WorkerOutputDirectory) {
+  throw '-WorkerVariant and -WorkerOutputDirectory are valid only with -WorkerOnly.'
 }
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -36,37 +56,60 @@ if (-not $TargetArch) {
 $nativeMachine = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
 $expectedMachine = if ($TargetArch -eq 'ARM64') { 'Arm64' } else { 'X64' }
 if ($nativeMachine -ne $expectedMachine) { throw "A native $TargetArch build requires a native $TargetArch process. Current Python/PowerShell architecture is $nativeMachine." }
+if ($WorkerOnly) {
+  if ($WorkerVariant -eq 'dotprod' -and $TargetArch -ne 'ARM64') {
+    throw 'The dot-product worker is supported only for native Windows ARM64.'
+  }
+  if ($WorkerVariant -eq 'cuda' -and $TargetArch -eq 'ARM64') {
+    throw 'Windows ARM64 CUDA must use the existing verified x64-host cross-build artifact.'
+  }
+  $expectedCuda = $WorkerVariant -eq 'cuda'
+  $expectedVulkan = $WorkerVariant -eq 'vulkan'
+  if ([bool]$EnableCuda -ne $expectedCuda) {
+    throw 'Worker-only CUDA mode must enable CUDA only for the CUDA component.'
+  }
+  if ([bool]$EnableVulkan -ne $expectedVulkan) {
+    throw 'Worker-only Vulkan mode must enable Vulkan only for the Vulkan component.'
+  }
+}
 if (-not $Python) { $Python = (Get-Command py -ErrorAction SilentlyContinue).Source }
 if (-not $Python) { throw 'Python launcher/executable missing. Provide -Python with a native Python 3.13.16 executable.' }
 $pyInfo = & $Python -c 'import platform,sys; print("%d.%d.%d|%s" % (*sys.version_info[:3], platform.machine()))'
 if ($LASTEXITCODE -ne 0 -or -not $pyInfo.StartsWith('3.13.16|')) { throw "Requires Python 3.13.16 for reproducible qualification; found: $pyInfo" }
-if (-not $FfmpegDir -or -not (Test-Path (Join-Path $FfmpegDir 'ffmpeg.exe')) -or -not (Test-Path (Join-Path $FfmpegDir 'ffprobe.exe'))) {
-  throw 'Set RDT_FFMPEG_DIR to a verified native-architecture FFmpeg distribution containing ffmpeg.exe, ffprobe.exe, and its license notices. The script will not download or guess binaries.'
-}
-$noticesRoot = Join-Path $RepoRoot 'licenses/third-party'
-if (-not (Test-Path (Join-Path $noticesRoot 'opencc-js/NOTICE.md'))) { throw 'Required OpenCC-JS notice is missing.' }
-$directRequirements = Join-Path $RepoRoot 'backend/windows/requirements-windows.txt'
-$RequirementsLock = if ($TargetArch -eq 'ARM64') {
-  Join-Path $RepoRoot 'backend/windows/requirements-windows-arm64.txt'
-} else {
-  Join-Path $RepoRoot 'backend/windows/requirements-windows-x64.txt'
-}
-if (-not (Test-Path -LiteralPath $RequirementsLock -PathType Leaf)) {
-  throw "Required architecture-specific hash lock is missing: $RequirementsLock. Generate and qualify it on the target architecture; direct requirements are not a release-install fallback."
+if (-not $WorkerOnly) {
+  if (-not $FfmpegDir -or -not (Test-Path (Join-Path $FfmpegDir 'ffmpeg.exe')) -or -not (Test-Path (Join-Path $FfmpegDir 'ffprobe.exe'))) {
+    throw 'Set RDT_FFMPEG_DIR to a verified native-architecture FFmpeg distribution containing ffmpeg.exe, ffprobe.exe, and its license notices. The script will not download or guess binaries.'
+  }
+  $noticesRoot = Join-Path $RepoRoot 'licenses/third-party'
+  if (-not (Test-Path (Join-Path $noticesRoot 'opencc-js/NOTICE.md'))) { throw 'Required OpenCC-JS notice is missing.' }
+  $directRequirements = Join-Path $RepoRoot 'backend/windows/requirements-windows.txt'
+  $RequirementsLock = if ($TargetArch -eq 'ARM64') {
+    Join-Path $RepoRoot 'backend/windows/requirements-windows-arm64.txt'
+  } else {
+    Join-Path $RepoRoot 'backend/windows/requirements-windows-x64.txt'
+  }
+  if (-not (Test-Path -LiteralPath $RequirementsLock -PathType Leaf)) {
+    throw "Required architecture-specific hash lock is missing: $RequirementsLock. Generate and qualify it on the target architecture; direct requirements are not a release-install fallback."
+  }
 }
 
 $buildRoot = Join-Path $ProjectDir "build/windows-$TargetArch"
 $venv = Join-Path $buildRoot 'venv'
 $pythonExe = Join-Path $venv 'Scripts/python.exe'
-if (-not (Test-Path $pythonExe)) { & $Python -m venv $venv; if ($LASTEXITCODE -ne 0) { throw 'Could not create isolated native build venv.' } }
-$pythonVersion = & $pythonExe -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])'
-if ($pythonVersion -ne '3.13.16') { throw "Build venv has Python $pythonVersion, expected 3.13.16." }
+if ($WorkerOnly) {
+  # Native worker compilation uses the pinned interpreter, not the app venv.
+  $pythonExe = $Python
+} else {
+  if (-not (Test-Path $pythonExe)) { & $Python -m venv $venv; if ($LASTEXITCODE -ne 0) { throw 'Could not create isolated native build venv.' } }
+  $pythonVersion = & $pythonExe -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])'
+  if ($pythonVersion -ne '3.13.16') { throw "Build venv has Python $pythonVersion, expected 3.13.16." }
 
-& $pythonExe (Join-Path $RepoRoot 'backend/windows/scripts/validate_windows_requirements_lock.py') --lock $RequirementsLock --target-arch $TargetArch --direct-requirements $directRequirements
-if ($LASTEXITCODE -ne 0) { throw "Architecture-specific dependency lock validation failed for $TargetArch." }
+  & $pythonExe (Join-Path $RepoRoot 'backend/windows/scripts/validate_windows_requirements_lock.py') --lock $RequirementsLock --target-arch $TargetArch --direct-requirements $directRequirements
+  if ($LASTEXITCODE -ne 0) { throw "Architecture-specific dependency lock validation failed for $TargetArch." }
 
-& $pythonExe -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r $RequirementsLock
-if ($LASTEXITCODE -ne 0) { throw "Hash-verified binary-wheel dependency installation failed for $TargetArch." }
+  & $pythonExe -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r $RequirementsLock
+  if ($LASTEXITCODE -ne 0) { throw "Hash-verified binary-wheel dependency installation failed for $TargetArch." }
+}
 
 if (-not $WhisperCppSource) {
   $WhisperCppSource = Join-Path $buildRoot 'whisper.cpp'
@@ -147,7 +190,8 @@ function Get-PeMachine([string]$Path) {
 function Invoke-NativeVisibleProcess {
   param(
     [Parameter(Mandatory)][object]$FilePath,
-    [Parameter(Mandatory)][string[]]$ArgumentList
+    [Parameter(Mandatory)][string[]]$ArgumentList,
+    [ValidateRange(1, 3600)][int]$TimeoutSeconds = 840
   )
 
   if ($FilePath -is [System.Array]) {
@@ -244,7 +288,28 @@ function Invoke-NativeVisibleProcess {
     if (-not $process.Start()) {
       throw "Could not start native build process: $FilePath"
     }
-    $process.WaitForExit()
+    $timeoutMilliseconds = [int]($TimeoutSeconds * 1000)
+    if (-not $process.WaitForExit($timeoutMilliseconds)) {
+      Write-Warning (
+        "Native process exceeded its {0}-second execution budget. " +
+        "Terminating its complete process tree while preserving the CMake build directory."
+      ) -f $TimeoutSeconds
+      try {
+        $process.Kill($true)
+      } catch {
+        throw (
+          "Native process timed out after {0} seconds, and its process tree " +
+          "could not be terminated safely: {1}"
+        ) -f $TimeoutSeconds, $_.Exception.Message
+      }
+      if (-not $process.WaitForExit(30000)) {
+        throw "Timed-out native process did not exit within the 30-second termination grace period."
+      }
+      throw (
+        "Native process exceeded its {0}-second execution budget. " +
+        "Its process tree was terminated; the CMake build directory was preserved for checkpointing."
+      ) -f $TimeoutSeconds
+    }
     return [int]$process.ExitCode
   } finally {
     $process.Dispose()
@@ -368,16 +433,118 @@ function Build-WorkerVariant {
   return [string]$exe
 }
 
-# The portable CPU worker is mandatory; optimized workers are additive.
+$verifiedPrebuiltWorkerPaths = @{}
+if ($PrebuiltWorkerComponentsDirectory) {
+  if ($WorkerOnly) {
+    throw 'Prebuilt worker component directories are valid only during full backend packaging.'
+  }
+  $prebuiltRoot = [System.IO.Path]::GetFullPath($PrebuiltWorkerComponentsDirectory)
+  if (-not (Test-Path -LiteralPath $prebuiltRoot -PathType Container)) {
+    throw "Prebuilt worker component directory is missing: $prebuiltRoot"
+  }
+  $prebuiltRootItem = Get-Item -LiteralPath $prebuiltRoot
+  if ($prebuiltRootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "Prebuilt worker component directory must not be a reparse point: $prebuiltRoot"
+  }
+  if (-not $env:RUNNER_TEMP) {
+    throw 'RUNNER_TEMP is required to verify prebuilt worker components.'
+  }
+
+  $requiredPrebuiltComponents = if ($TargetArch -eq 'ARM64') {
+    @('cpu', 'dotprod', 'vulkan')
+  } else {
+    @('cpu', 'cuda', 'vulkan')
+  }
+  $prebuiltWorkerNames = @{
+    cpu = 'rdt_whisper_worker.exe'
+    cuda = 'rdt_whisper_worker_cuda.exe'
+    vulkan = 'rdt_whisper_worker_vulkan.exe'
+    dotprod = 'rdt_whisper_worker_dotprod.exe'
+  }
+  $componentArtifactHelper = Join-Path $RepoRoot 'rdt_connect/scripts/windows_native_worker_component_artifact.py'
+
+  foreach ($component in $requiredPrebuiltComponents) {
+    $cacheDirectory = Join-Path $prebuiltRoot $component
+    $inputsManifest = Join-Path $cacheDirectory 'inputs.json'
+    if (-not (Test-Path -LiteralPath $cacheDirectory -PathType Container) -or
+        -not (Test-Path -LiteralPath $inputsManifest -PathType Leaf)) {
+      throw "Required verified prebuilt worker component is incomplete: $component"
+    }
+
+    $verifiedDirectory = Join-Path $env:RUNNER_TEMP (
+      "rdt-verified-$TargetArch-$component-" + [guid]::NewGuid().ToString('N')
+    )
+    & $pythonExe $componentArtifactHelper verify `
+      --repo-root $RepoRoot `
+      --inputs $inputsManifest `
+      --cache-dir $cacheDirectory `
+      --destination $verifiedDirectory `
+      --expected-architecture $TargetArch `
+      --expected-component $component
+    if ($LASTEXITCODE -ne 0) {
+      throw "Prebuilt Windows $TargetArch $component worker failed provenance, source, PE or SHA-256 verification."
+    }
+
+    $workerPath = Join-Path $verifiedDirectory $prebuiltWorkerNames[$component]
+    if (-not (Test-Path -LiteralPath $workerPath -PathType Leaf)) {
+      throw "Verified prebuilt worker output is missing: $workerPath"
+    }
+    $verifiedPrebuiltWorkerPaths[$component] = $workerPath
+    $workerHash = (Get-FileHash -LiteralPath $workerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Host "WINDOWS_PREBUILT_WORKER_COMPONENT=$component"
+    Write-Host "WINDOWS_PREBUILT_WORKER_SHA256=$workerHash"
+  }
+}
+
 $workers = @()
+if ($WorkerOnly) {
+  # Independent matrix jobs compile exactly one worker component each.
+  switch ($WorkerVariant) {
+    'cpu' {
+      $workers += [pscustomobject]@{
+        Path = (Build-WorkerVariant -Variant 'cpu' -Cuda 'OFF' -Vulkan 'OFF')
+        Name = 'rdt_whisper_worker.exe'
+      }
+    }
+    'dotprod' {
+      Write-Host 'Building isolated ARM64 dot-product worker.'
+      $workers += [pscustomobject]@{
+        Path = (Build-WorkerVariant -Variant 'arm-dotprod' -Cuda 'OFF' -Vulkan 'OFF' -ArmDotprod 'ON')
+        Name = 'rdt_whisper_worker_dotprod.exe'
+      }
+    }
+    'cuda' {
+      $workers += [pscustomobject]@{
+        Path = (Build-WorkerVariant -Variant 'cuda' -Cuda 'ON' -Vulkan 'OFF' -CudaArch $CudaArchitectures)
+        Name = 'rdt_whisper_worker_cuda.exe'
+      }
+    }
+    'vulkan' {
+      $workers += [pscustomobject]@{
+        Path = (Build-WorkerVariant -Variant 'vulkan' -Cuda 'OFF' -Vulkan 'ON')
+        Name = 'rdt_whisper_worker_vulkan.exe'
+      }
+    }
+  }
+} else {
+# The portable CPU worker is mandatory; reuse its verified component artifact when available.
+$cpuWorkerPath = if ($verifiedPrebuiltWorkerPaths.ContainsKey('cpu')) {
+  $verifiedPrebuiltWorkerPaths['cpu']
+} else {
+  Build-WorkerVariant -Variant 'cpu' -Cuda 'OFF' -Vulkan 'OFF'
+}
 $workers += [pscustomobject]@{
-  Path = (Build-WorkerVariant -Variant 'cpu' -Cuda 'OFF' -Vulkan 'OFF')
+  Path = $cpuWorkerPath
   Name = 'rdt_whisper_worker.exe'
 }
 if ($TargetArch -eq 'ARM64') {
   Write-Host 'Building required ARM64 dot-product worker.'
-  $dotprodWorker = Build-WorkerVariant -Variant 'arm-dotprod' `
-    -Cuda 'OFF' -Vulkan 'OFF' -ArmDotprod 'ON'
+  $dotprodWorker = if ($verifiedPrebuiltWorkerPaths.ContainsKey('dotprod')) {
+    $verifiedPrebuiltWorkerPaths['dotprod']
+  } else {
+    Build-WorkerVariant -Variant 'arm-dotprod' `
+      -Cuda 'OFF' -Vulkan 'OFF' -ArmDotprod 'ON'
+  }
   $workers += [pscustomobject]@{
     Path = $dotprodWorker
     Name = 'rdt_whisper_worker_dotprod.exe'
@@ -413,6 +580,11 @@ if ($EnableCuda) {
       Path = (Resolve-Path -LiteralPath $PrebuiltCudaWorker).Path
       Name = 'rdt_whisper_worker_cuda.exe'
     }
+  } elseif ($verifiedPrebuiltWorkerPaths.ContainsKey('cuda')) {
+    $workers += [pscustomobject]@{
+      Path = $verifiedPrebuiltWorkerPaths['cuda']
+      Name = 'rdt_whisper_worker_cuda.exe'
+    }
   } else {
     $workers += [pscustomobject]@{
       Path = (Build-WorkerVariant -Variant 'cuda' -Cuda 'ON' -Vulkan 'OFF' -CudaArch $CudaArchitectures)
@@ -421,12 +593,18 @@ if ($EnableCuda) {
   }
 }
 if ($EnableVulkan) {
+  $vulkanWorkerPath = if ($verifiedPrebuiltWorkerPaths.ContainsKey('vulkan')) {
+    $verifiedPrebuiltWorkerPaths['vulkan']
+  } else {
+    Build-WorkerVariant -Variant 'vulkan' -Cuda 'OFF' -Vulkan 'ON'
+  }
   $workers += [pscustomobject]@{
-    Path = (Build-WorkerVariant -Variant 'vulkan' -Cuda 'OFF' -Vulkan 'ON')
+    Path = $vulkanWorkerPath
     Name = 'rdt_whisper_worker_vulkan.exe'
   }
 }
 
+}
 # A release explicitly requiring GPU support must never silently package
 # only the CPU worker. Requested GPU builds already fail on missing SDKs,
 # CMake errors, link errors, or missing executables.
@@ -443,7 +621,7 @@ if ($RequireGpuWorker) {
   }
 }
 
-if ($TargetArch -eq 'ARM64' -and $workerNames -notcontains 'rdt_whisper_worker_dotprod.exe') {
+if (-not $WorkerOnly -and $TargetArch -eq 'ARM64' -and $workerNames -notcontains 'rdt_whisper_worker_dotprod.exe') {
   throw 'Required ARM64 dot-product worker is missing.'
 }
 
@@ -453,6 +631,43 @@ $gpuWorkers = @($workers | Where-Object {
 if ($RequireGpuWorker) {
   Write-Host ("REQUIRED_GPU_WORKERS=" + (($gpuWorkers | ForEach-Object { $_.Name }) -join ','))
 }
+if ($WorkerOnly) {
+  if ($workers.Count -ne 1) {
+    throw "Worker-only mode must produce exactly one executable; found $($workers.Count)."
+  }
+  $workerSourcePath = [string]$workers[0].Path
+  if (-not (Test-Path -LiteralPath $workerSourcePath -PathType Leaf)) {
+    throw "Worker-only build did not produce its expected executable: $workerSourcePath"
+  }
+  $expectedPeMachine = if ($TargetArch -eq 'ARM64') { 0xAA64 } else { 0x8664 }
+  $actualPeMachine = Get-PeMachine $workerSourcePath
+  if ($actualPeMachine -ne $expectedPeMachine) {
+    throw ('Worker-only executable has PE machine 0x{0:X4}; expected 0x{1:X4}.' -f $actualPeMachine, $expectedPeMachine)
+  }
+  $outputRoot = [System.IO.Path]::GetFullPath($WorkerOutputDirectory)
+  if (Test-Path -LiteralPath $outputRoot) {
+    $outputItem = Get-Item -LiteralPath $outputRoot
+    if (-not $outputItem.PSIsContainer -or
+        ($outputItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Worker-only output path must be a regular directory: $outputRoot"
+    }
+  } else {
+    New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
+  }
+  $workerDestination = Join-Path $outputRoot ([string]$workers[0].Name)
+  if (Test-Path -LiteralPath $workerDestination) {
+    throw "Refusing to overwrite an existing worker-only output: $workerDestination"
+  }
+  Copy-Item -LiteralPath $workerSourcePath -Destination $workerDestination
+  $workerHash = (Get-FileHash -LiteralPath $workerDestination -Algorithm SHA256).Hash.ToLowerInvariant()
+  Write-Host "WINDOWS_WORKER_COMPONENT=$WorkerVariant"
+  Write-Host "WINDOWS_WORKER_ARCHITECTURE=$TargetArch"
+  Write-Host "WINDOWS_WORKER_PE_MACHINE=$('{0:X4}' -f $actualPeMachine)"
+  Write-Host "WINDOWS_WORKER_SHA256=$workerHash"
+  Write-Host "WINDOWS_WORKER_OUTPUT=$workerDestination"
+  return
+}
+
 $stage = Join-Path $buildRoot 'stage'
 $dist = Join-Path $stage 'pyinstaller-dist'
 $work = Join-Path $stage 'pyinstaller-work'

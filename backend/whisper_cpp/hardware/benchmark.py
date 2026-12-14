@@ -1291,6 +1291,32 @@ def _build_benchmark_cohorts(
     return cohorts, representatives, equivalent_candidates
 
 
+
+def _first_qualified_candidate_in_order(
+    ordered_candidates: list[Mapping[str, Any]],
+    results: list[Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    """Choose the first qualified candidate in deterministic hardware order.
+
+    This is the safe provisional choice when a first-start comparison is
+    interrupted or reaches its deadline. It deliberately does not choose
+    the fastest partial median: uncompleted comparisons cannot establish
+    a comparative winner.
+    """
+    qualified_by_id = {
+        str(result.get("candidate_id") or ""): result
+        for result in results
+        if isinstance(result, Mapping)
+        and result.get("status") == "qualified"
+        and str(result.get("candidate_id") or "")
+    }
+    for candidate in ordered_candidates:
+        candidate_id = str(candidate.get("candidate_id") or "")
+        if candidate_id in qualified_by_id:
+            return qualified_by_id[candidate_id]
+    return None
+
+
 def run_first_start_benchmark(
     candidates: list[Mapping[str, Any]],
     context: Mapping[str, Any],
@@ -1642,16 +1668,8 @@ def run_first_start_benchmark(
             base["pending_candidate_ids"] = pending_ids
             base["reason"] = "first_start_cancelled_by_user"
 
-            qualified_by_id = {
-                str(item.get("candidate_id", "")): item for item in qualified
-            }
-            best_so_far = next(
-                (
-                    qualified_by_id[str(candidate.get("candidate_id", ""))]
-                    for candidate in selected_for_test
-                    if str(candidate.get("candidate_id", "")) in qualified_by_id
-                ),
-                None,
+            best_so_far = _first_qualified_candidate_in_order(
+                selected_for_test, qualified
             )
             if best_so_far is not None:
                 base["selected_candidate_id"] = best_so_far["candidate_id"]
@@ -1715,12 +1733,15 @@ def run_first_start_benchmark(
             base["selection_kind"] = "incomplete"
             base["pending_candidate_ids"] = pending_ids
             base["reason"] = "first_start_session_deadline_reserve"
-            if qualified:
-                best_so_far = min(
-                    qualified, key=lambda item: item["median_inference_ms"]
-                )
+            best_so_far = _first_qualified_candidate_in_order(
+                selected_for_test, qualified
+            )
+            if best_so_far is not None:
                 base["selected_candidate_id"] = best_so_far["candidate_id"]
                 base["selected_candidate"] = best_so_far
+            else:
+                base["selected_candidate_id"] = None
+                base.pop("selected_candidate", None)
             ranking_history = _merge_ranking_history(
                 ranking_history, selected_for_test,
                 base["candidate_results"], context,

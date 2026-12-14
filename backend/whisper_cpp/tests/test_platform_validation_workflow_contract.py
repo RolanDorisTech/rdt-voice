@@ -11,8 +11,10 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("backend/linux/requirements-linux.txt", script)
-        self.assertIn("sha256sum backend/linux/requirements-linux.txt", script)
-        self.assertIn("shasum -a 256 backend/linux/requirements-linux.txt", script)
+        self.assertIn('pathlib.Path("backend/linux/requirements-linux.txt")', script)
+        self.assertIn('pathlib.Path("backend/linux/requirements-test.txt")', script)
+        self.assertIn("h.update(", script)
+        self.assertIn("p.read_bytes()", script)
         self.assertIn('VENV="$CACHE/linux-py${PY312_VERSION}-${REQ_HASH}"', script)
         self.assertIn('.requirements-${REQ_HASH}', script)
         self.assertIn('"$VENV/bin/python" -m pip install', script)
@@ -58,10 +60,9 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
         ):
             self.assertIn(action, workflow)
         self.assertIn("cache: pip", workflow)
-        self.assertIn(
-            "cache-dependency-path: backend/linux/requirements-linux.txt",
-            workflow,
-        )
+        self.assertIn("cache-dependency-path: |", workflow)
+        self.assertIn("backend/linux/requirements-linux.txt", workflow)
+        self.assertIn("backend/linux/requirements-test.txt", workflow)
         self.assertIn("timeout-minutes: 60", workflow)
         self.assertIn("contents: read", workflow)
         self.assertIn(".github/scripts/validate-platform-contracts.sh", workflow)

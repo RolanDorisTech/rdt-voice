@@ -218,18 +218,52 @@ class EngineTranscribeFailoverContractTests(unittest.TestCase):
         self.assertEqual(self.send_calls, [cuda_key])
         self.assertEqual(self.demotions, [])
 
-    def test_oom_retries_same_worker_once_but_never_falls_back_to_other_provider(self):
+    def test_oom_retries_same_gpu_once_then_tries_vulkan(self):
         cuda_key = str(self.cuda.resolve())
+        vulkan_key = str(self.vulkan.resolve())
         self.send_behaviors[cuda_key] = [
             lambda request_id: self._failure(request_id, "out_of_memory"),
             lambda request_id: self._failure(request_id, "out_of_memory"),
         ]
+        self.send_behaviors[vulkan_key] = [
+            lambda request_id: self._success(request_id, "verified-vulkan-result")
+        ]
 
-        with self.assertRaisesRegex(RuntimeError, "worker_out_of_memory"):
-            self._run()
+        result = self._run()
 
-        self.assertEqual(self.start_calls, [cuda_key, cuda_key])
-        self.assertEqual(self.send_calls, [cuda_key, cuda_key])
+        self.assertEqual(
+            self.start_calls,
+            [cuda_key, cuda_key, vulkan_key],
+        )
+        self.assertEqual(
+            self.send_calls,
+            [cuda_key, cuda_key, vulkan_key],
+        )
+        self.assertEqual(result["text"], "verified-vulkan-result")
+        self.assertEqual(self.demotions, [])
+
+    def test_oom_on_cuda_and_vulkan_falls_back_to_verified_cpu(self):
+        cuda_key = str(self.cuda.resolve())
+        vulkan_key = str(self.vulkan.resolve())
+        cpu_key = str(self.cpu.resolve())
+        self.send_behaviors[cuda_key] = [
+            lambda request_id: self._failure(request_id, "out_of_memory"),
+            lambda request_id: self._failure(request_id, "out_of_memory"),
+        ]
+        self.send_behaviors[vulkan_key] = [
+            lambda request_id: self._failure(request_id, "out_of_memory"),
+            lambda request_id: self._failure(request_id, "out_of_memory"),
+        ]
+        self.send_behaviors[cpu_key] = [
+            lambda request_id: self._success(request_id, "verified-cpu-result")
+        ]
+
+        result = self._run()
+
+        expected = [cuda_key, cuda_key, vulkan_key, vulkan_key, cpu_key]
+        self.assertEqual(self.start_calls, expected)
+        self.assertEqual(self.send_calls, expected)
+        self.assertEqual(result["text"], "verified-cpu-result")
         self.assertEqual(self.demotions, [])
 
 

@@ -511,3 +511,35 @@ class FirstStartSchedulerGpuPriorityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_incomplete_selection_uses_first_qualified_hardware_priority_candidate():
+    from hardware.benchmark import _first_qualified_candidate_in_order
+
+    ordered = [
+        {"candidate_id": "vulkan-discrete-first", "provider": "vulkan"},
+        {"candidate_id": "cuda-discrete-second", "provider": "cuda"},
+        {"candidate_id": "cpu-third", "provider": "cpu"},
+    ]
+    results = [
+        {
+            "candidate_id": "cpu-third",
+            "status": "qualified",
+            "median_inference_ms": 1.0,
+        },
+        {
+            "candidate_id": "cuda-discrete-second",
+            "status": "qualified",
+            "median_inference_ms": 2.0,
+        },
+        {
+            "candidate_id": "vulkan-discrete-first",
+            "status": "qualified",
+            "median_inference_ms": 50.0,
+        },
+    ]
+
+    selected = _first_qualified_candidate_in_order(ordered, results)
+
+    assert selected is not None
+    assert selected["candidate_id"] == "vulkan-discrete-first"
+    assert selected["median_inference_ms"] == 50.0

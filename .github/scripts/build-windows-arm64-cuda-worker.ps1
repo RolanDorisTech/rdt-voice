@@ -2,7 +2,8 @@
 param(
   [Parameter(Mandatory = $true)][string]$OutputDirectory,
   [Parameter(Mandatory = $true)][string]$CudaArchitectures,
-  [Parameter(Mandatory = $true)][string]$InputsManifestPath
+  [Parameter(Mandatory = $true)][string]$InputsManifestPath,
+  [Parameter(Mandatory = $false)][string]$CheckpointIdentityPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,8 @@ foreach ($tool in @('cmake', 'ninja', 'git', 'python')) {
   }
 }
 $env:CMAKE_GENERATOR = 'Ninja'
+$ninjaCommand = Get-Command ninja.exe -ErrorAction Stop | Select-Object -First 1
+$ninjaPath = [System.IO.Path]::GetFullPath($ninjaCommand.Source).Replace('\', '/')
 
 $inputHelper = Join-Path $PSScriptRoot 'prepare-windows-arm64-cuda-worker-inputs.ps1'
 $currentInputsPath = Join-Path $env:RUNNER_TEMP 'rdt-windows-arm64-cuda-worker-inputs-rechecked.json'
@@ -245,6 +248,7 @@ $configureArgs = @(
   '-S', $workerSource,
   '-B', $buildDir,
   '-G', 'Ninja',
+  "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninjaPath",
   "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchainPath",
   '-DCMAKE_SYSTEM_PROCESSOR:STRING=ARM64',
   "-DWHISPER_CPP_SOURCE=$whisperPath",
@@ -270,21 +274,101 @@ $configureArgs = @(
   "-DCUDA_cublas_LIBRARY:FILEPATH=$cudaLib/cublas.lib",
   "-DCUDA_cublasLt_LIBRARY:FILEPATH=$cudaLib/cublasLt.lib"
 )
-$configureLog = Join-Path $env:RUNNER_TEMP 'rdt-arm64-cuda-cmake-configure.log'
+)
+
+$checkpointHelper = Join-Path $repoRoot 'rdt_connect/scripts/windows_arm64_cuda_build_checkpoint.py'
+$checkpointManifestPath = Join-Path $env:RUNNER_TEMP 'rdt-arm64-cuda-ninja-checkpoint.json'
+if (-not [string]::IsNullOrWhiteSpace($CheckpointIdentityPath) -and
+    (Test-Path -LiteralPath $CheckpointIdentityPath -PathType Leaf)) {
+  Write-Host '===== VERIFY RESTORED ARM64 CUDA NINJA CHECKPOINT ====='
+  python $checkpointHelper verify `
+    --identity $CheckpointIdentityPath `
+    --build-dir $buildDir `
+    --manifest $checkpointManifestPath
+  if ($LASTEXITCODE -ne 0) {
+    throw 'ARM64 CUDA checkpoint verification helper failed; refusing to use the restored tree.'
+  }
+} else {
+  Write-Host 'ARM64_CUDA_NINJA_CHECKPOINT=not-available; configuring a fresh build tree'
+}
+
 Write-Host '===== CONFIGURE WINDOWS ARM64 CUDA WORKER (X64 HOST) ====='
-cmake @configureArgs 2>&1 | Tee-Object -FilePath $configureLog
+cmake @configureArgs
 if ($LASTEXITCODE -ne 0) { throw "ARM64 CUDA worker CMake configuration failed: $LASTEXITCODE" }
 
-$configureOutput = Get-Content -LiteralPath $configureLog -Raw
-# CMake writes CRLF on Windows; normalize line endings before anchored checks.
-$configureOutput = [regex]::Replace($configureOutput, '\x1B\[[0-?]*[ -/]*[@-~]', '')
-$configureOutput = $configureOutput -replace "`r", ''
-if ($configureOutput -notmatch '(?m)^--[ \t]*CMAKE_SYSTEM_PROCESSOR:[ \t]*ARM64[ \t]*$' -or
-    $configureOutput -notmatch '(?m)^--[ \t]*GGML_SYSTEM_ARCH:[ \t]*ARM[ \t]*$') {
-  throw "CMake did not select ARM64 GGML sources. Expected CMAKE_SYSTEM_PROCESSOR=ARM64 and GGML_SYSTEM_ARCH=ARM. Inspect $configureLog"
+$cmakeCachePath = Join-Path $buildDir 'CMakeCache.txt'
+if (-not (Test-Path -LiteralPath $cmakeCachePath -PathType Leaf)) {
+  throw "CMake did not produce its expected cache: $cmakeCachePath"
 }
+
+$cmakeCacheValues = @{}
+foreach ($cacheLine in [System.IO.File]::ReadAllLines($cmakeCachePath)) {
+  if ($cacheLine -match '^(?<key>[^#:]+):[^=]*=(?<value>.*)$') {
+    $cmakeCacheValues[$Matches['key']] = $Matches['value']
+  }
+}
+
+$requiredCacheValues = [ordered]@{
+  CMAKE_HOME_DIRECTORY = $workerSource
+  CMAKE_GENERATOR = 'Ninja'
+  CMAKE_MAKE_PROGRAM = $ninjaPath
+  CMAKE_BUILD_TYPE = 'Release'
+  CMAKE_SYSTEM_NAME = 'Windows'
+  CMAKE_SYSTEM_PROCESSOR = 'ARM64'
+  CMAKE_TOOLCHAIN_FILE = $toolchainPath
+  WHISPER_CPP_SOURCE = $whisperPath
+  RDT_WHISPER_CPP_COMMIT = $sourceCommit
+  CMAKE_C_COMPILER = $clPath
+  CMAKE_CXX_COMPILER = $clPath
+  CMAKE_CUDA_COMPILER = $nvccPath
+  CMAKE_CUDA_HOST_COMPILER = $clPath
+  CMAKE_CUDA_ARCHITECTURES = $CudaArchitectures
+  CMAKE_CUDA_FLAGS = '--use-local-env'
+  CUDAToolkit_ROOT = $cudaRootCmake
+  CUDAToolkit_LIBRARY_DIR = $cudaLib
+  CUDA_CUDART = "$cudaLib/cudart.lib"
+  CUDA_cudart_LIBRARY = "$cudaLib/cudart.lib"
+  CUDA_cudart_static_LIBRARY = "$cudaLib/cudart_static.lib"
+  CUDA_cuda_driver_LIBRARY = "$cudaLib/cuda.lib"
+  CUDA_cublas_LIBRARY = "$cudaLib/cublas.lib"
+  CUDA_cublasLt_LIBRARY = "$cudaLib/cublasLt.lib"
+}
+
+$pathCacheKeys = @(
+  'CMAKE_HOME_DIRECTORY', 'CMAKE_MAKE_PROGRAM', 'CMAKE_TOOLCHAIN_FILE',
+  'WHISPER_CPP_SOURCE', 'CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER',
+  'CMAKE_CUDA_COMPILER', 'CMAKE_CUDA_HOST_COMPILER',
+  'CUDAToolkit_ROOT', 'CUDAToolkit_LIBRARY_DIR',
+  'CUDA_CUDART', 'CUDA_cudart_LIBRARY', 'CUDA_cudart_static_LIBRARY',
+  'CUDA_cuda_driver_LIBRARY', 'CUDA_cublas_LIBRARY', 'CUDA_cublasLt_LIBRARY'
+)
+
+foreach ($key in $requiredCacheValues.Keys) {
+  if (-not $cmakeCacheValues.ContainsKey($key)) {
+    throw "Required ARM64 CUDA CMake cache entry is missing: $key"
+  }
+
+  $actualValue = [string]$cmakeCacheValues[$key]
+  $expectedValue = [string]$requiredCacheValues[$key]
+
+  if ($key -in $pathCacheKeys) {
+    $actualNormalized = [System.IO.Path]::GetFullPath($actualValue).Replace('/', '\').TrimEnd([char[]]@('\','/')).ToLowerInvariant()
+    $expectedNormalized = [System.IO.Path]::GetFullPath($expectedValue).Replace('/', '\').TrimEnd([char[]]@('\','/')).ToLowerInvariant()
+  } elseif ($key -eq 'CMAKE_CUDA_ARCHITECTURES') {
+    $actualNormalized = (($actualValue -split '[;,\s]+' | Where-Object { $_ }) -join ';')
+    $expectedNormalized = (($expectedValue -split '[;,\s]+' | Where-Object { $_ }) -join ';')
+  } else {
+    $actualNormalized = $actualValue.Trim()
+    $expectedNormalized = $expectedValue.Trim()
+  }
+
+  if ($actualNormalized -cne $expectedNormalized) {
+    throw "ARM64 CUDA CMake cache mismatch for $key. Expected '$expectedNormalized', found '$actualNormalized'."
+  }
+}
+
+Write-Host 'PASS: ARM64 CUDA CMakeCache matches the requested target, compilers, toolkit, source and Ninja configuration.'
 Write-Host 'ARM64_CMAKE_TARGET_ARCHITECTURE=ARM64'
-Write-Host 'ARM64_GGML_SYSTEM_ARCH=ARM'
 
 Write-Host '===== BUILD WINDOWS ARM64 CUDA WORKER ====='
 cmake --build $buildDir --target rdt_whisper_worker --config Release --parallel 2 --verbose

@@ -23,8 +23,28 @@ class LinuxWorkerComponentCacheWorkflowTests(unittest.TestCase):
                 self.assertIn(f"outputs.{component}_restore_prefix", self.workflow)
                 self.assertIn(f"prepare-linux-worker-component.sh {component}", self.workflow)
                 self.assertIn(f"Save reusable {labels[component]} worker component", self.workflow)
-        self.assertEqual(self.workflow.count("uses: actions/cache/restore@v6.1.0"), 4)
-        self.assertEqual(self.workflow.count("uses: actions/cache/save@v6.1.0"), 4)
+        self.assertEqual(self.workflow.count("uses: actions/cache/restore@v6.1.0"), 8)
+        for component in expected:
+            with self.subTest(restore_component=component):
+                self.assertEqual(
+                    self.workflow.count(f"id: cache-linux-{component}-restore"),
+                    1,
+                )
+                self.assertEqual(
+                    self.workflow.count(f"id: linux-{component}-build-tree-restore"),
+                    1,
+                )
+        self.assertEqual(self.workflow.count("uses: actions/cache/save@v6.1.0"), 8)
+        for component in expected:
+            with self.subTest(save_component=component):
+                self.assertEqual(
+                    self.workflow.count(f"id: cache-linux-{component}-save"),
+                    1,
+                )
+                self.assertEqual(
+                    self.workflow.count(f"id: linux-{component}-build-tree-save"),
+                    1,
+                )
 
     def test_component_saves_are_ordered_before_the_next_expensive_component_build(self) -> None:
         order = (

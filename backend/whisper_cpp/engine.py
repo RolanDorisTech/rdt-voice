@@ -1600,8 +1600,16 @@ class PersistentWhisperEngine:
                                 if oom_attempts < 2:
                                     self.stop()
                                     continue
+
+                                # A repeated OOM disqualifies this worker for the
+                                # current request, not the physical device forever.
+                                # Continue with the next GPU provider before CPU.
+                                # OOM is a workload/model-memory condition, so do
+                                # not record it as hardware instability in the breaker.
                                 self.stop()
-                                raise RuntimeError("worker_out_of_memory") from None
+                                last_error = exc
+                                candidate_failed = True
+                                break
 
                             if self._is_unavailable_candidate_failure(exc):
                                 self.stop()

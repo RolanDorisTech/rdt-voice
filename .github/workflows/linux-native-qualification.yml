@@ -476,7 +476,7 @@ jobs:
             --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
             --expected-run-id "${{ steps.backend-bundle-candidate.outputs.run_id }}" \
             --expected-attempt "${{ steps.backend-bundle-candidate.outputs.run_attempt }}" \
-            --expected-ref "$GITHUB_REF" \
+            --expected-ref "${{ steps.backend-bundle-candidate.outputs.producer_ref }}" \
             --expected-commit-sha "${{ steps.backend-bundle-candidate.outputs.commit_sha }}" \
             --cuda-architectures "$RDT_CUDA_ARCHITECTURES" \
             --whisper-commit "$WHISPER_CPP_PIN" \
@@ -500,7 +500,7 @@ jobs:
             --archive "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle.tar.gz" \
             --expected-run-id "${{ steps.backend-bundle-candidate.outputs.run_id }}" \
             --expected-attempt "${{ steps.backend-bundle-candidate.outputs.run_attempt }}" \
-            --expected-ref "$GITHUB_REF" --expected-repository "$GITHUB_REPOSITORY" \
+            --expected-ref "${{ steps.backend-bundle-candidate.outputs.producer_ref }}" --expected-consumer-ref "$GITHUB_REF" --expected-repository "$GITHUB_REPOSITORY" \
             --expected-job-id linux-native-qualification \
             --expected-job-name "Build and qualify Linux $BUILD_ARCH (no publish)" \
             --expected-commit-sha "${{ steps.backend-bundle-candidate.outputs.commit_sha }}" \

@@ -406,6 +406,183 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         self.assertEqual(candidate["commit_sha"], self.commit)
         self.assertEqual(candidate["artifact_id"], "9001")
 
+
+    def test_legacy_linux_candidate_selection_accepts_only_pinned_artifacts(self):
+        cases = (
+            ("x64", "16840158652", 712696869),
+            ("ARM64", "16843062600", 824276687),
+        )
+        for architecture, artifact_id, artifact_size in cases:
+            with self.subTest(architecture=architecture):
+                identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]
+                producer_branch = identity["ref"].removeprefix("refs/heads/")
+                artifact_base = MODULE.TARGETS[("linux", architecture)]
+                job_name = f"Build and qualify Linux {architecture} (no publish)"
+                run = {
+                    "id": int(identity["run_id"]),
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "event": "workflow_dispatch",
+                    "path": identity["workflow_path"] + "@" + identity["ref"],
+                    "head_branch": producer_branch,
+                    "head_sha": identity["commit_sha"],
+                    "created_at": "2026-12-15T01:50:00Z",
+                    "run_attempt": int(identity["attempt"]),
+                    "head_repository": {"full_name": self.repository},
+                    "repository": {"full_name": self.repository},
+                }
+                job = {
+                    "run_attempt": int(identity["attempt"]),
+                    "name": "Linux x64 and ARM64 native qualification / " + job_name,
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "steps": [{
+                        "name": "Upload reusable native backend bundle",
+                        "conclusion": "success",
+                    }],
+                }
+                artifact = {
+                    "id": int(artifact_id),
+                    "name": MODULE._attempt_artifact_name(
+                        artifact_base, identity["run_id"], identity["attempt"]
+                    ),
+                    "expired": False,
+                    "size_in_bytes": artifact_size,
+                    "workflow_run": {
+                        "id": int(identity["run_id"]),
+                        "head_branch": producer_branch,
+                        "head_sha": identity["commit_sha"],
+                    },
+                }
+
+                with mock.patch.object(
+                    MODULE,
+                    "_current_workflow_path",
+                    return_value=".github/workflows/linux-native-qualification.yml",
+                ):
+                    with mock.patch.object(MODULE, "_api_json", side_effect=[
+                        {"workflow_runs": []},
+                        {"workflow_runs": [run]},
+                        {"jobs": [job]},
+                        {"artifacts": [artifact]},
+                    ]) as api:
+                        candidate = MODULE.find_candidate(
+                            api_url="https://api.github.com",
+                            token="test",
+                            repository=self.repository,
+                            branch="main",
+                            current_run_id="49514863642",
+                            artifact_name=artifact_base,
+                            job_name=job_name,
+                            job_step_name="Upload reusable native backend bundle",
+                        )
+
+                self.assertIsNotNone(candidate)
+                self.assertEqual(candidate["artifact_id"], artifact_id)
+                self.assertEqual(candidate["run_id"], identity["run_id"])
+                self.assertEqual(candidate["run_attempt"], identity["attempt"])
+                self.assertEqual(candidate["commit_sha"], identity["commit_sha"])
+                self.assertEqual(candidate["producer_ref"], identity["ref"])
+                self.assertEqual(
+                    candidate["producer_workflow_path"], identity["workflow_path"]
+                )
+                self.assertIn(
+                    "/actions/workflows/linux-native-qualification.yml/runs?",
+                    api.call_args_list[0].args[2],
+                )
+                self.assertIn(
+                    "/actions/workflows/windows-linux-native-qualification.yml/runs?",
+                    api.call_args_list[1].args[2],
+                )
+
+                unpinned_artifact = dict(artifact)
+                unpinned_artifact["id"] = 99999999999
+                with mock.patch.object(
+                    MODULE,
+                    "_current_workflow_path",
+                    return_value=".github/workflows/linux-native-qualification.yml",
+                ):
+                    with mock.patch.object(MODULE, "_api_json", side_effect=[
+                        {"workflow_runs": []},
+                        {"workflow_runs": [run]},
+                        {"jobs": [job]},
+                        {"artifacts": [unpinned_artifact]},
+                    ]):
+                        rejected = MODULE.find_candidate(
+                            api_url="https://api.github.com",
+                            token="test",
+                            repository=self.repository,
+                            branch="main",
+                            current_run_id="49514863642",
+                            artifact_name=artifact_base,
+                            job_name=job_name,
+                            job_step_name="Upload reusable native backend bundle",
+                        )
+                self.assertIsNone(rejected)
+
+    def test_legacy_linux_origin_requires_exact_identity_and_surviving_lineage(self):
+        artifact_id = "16840158652"
+        identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]
+        job_name = "Build and qualify Linux x64 (no publish)"
+        origin = {
+            "repository": self.repository,
+            "workflow_path": identity["workflow_path"],
+            "job_id": "linux-native-qualification",
+            "job_name": job_name,
+            "run_id": identity["run_id"],
+            "run_attempt": identity["attempt"],
+            "ref": identity["ref"],
+            "commit_sha": identity["commit_sha"],
+        }
+        expected = {
+            "platform_name": "linux",
+            "architecture": "x64",
+            "expected_repository": self.repository,
+            "expected_job_id": "linux-native-qualification",
+            "expected_job_name": job_name,
+        }
+
+        direct = MODULE._approved_legacy_linux_origin(
+            origin, [], artifact_id=artifact_id, **expected
+        )
+        self.assertEqual(direct, identity)
+
+        history = MODULE._validate_reuse_history([{
+            "source_run_id": identity["run_id"],
+            "source_attempt": identity["attempt"],
+            "source_artifact_id": artifact_id,
+            "source_artifact_name": MODULE._attempt_artifact_name(
+                MODULE.TARGETS[("linux", "x64")],
+                identity["run_id"],
+                identity["attempt"],
+            ),
+            "source_manifest_sha256": "a" * 64,
+            "source_archive_sha256": "b" * 64,
+            "consumed_by_run_id": "49514863642",
+            "consumed_by_attempt": "1",
+        }])
+        reuploaded = MODULE._approved_legacy_linux_origin(
+            origin, history, artifact_id="17770001", **expected
+        )
+        self.assertEqual(reuploaded, identity)
+
+        for field, value in (
+            ("workflow_path", ".github/workflows/linux-native-qualification.yml"),
+            ("run_id", "49441698223"),
+            ("ref", "refs/heads/main"),
+            ("commit_sha", "0" * 40),
+            ("job_id", "different-job"),
+            ("job_name", "different-job-name"),
+        ):
+            tampered = dict(origin)
+            tampered[field] = value
+            with self.subTest(tampered_field=field):
+                self.assertIsNone(
+                    MODULE._approved_legacy_linux_origin(
+                        tampered, history, artifact_id="17770001", **expected
+                    )
+                )
+
     def test_candidate_selection_rejects_pull_request_runs_even_on_the_same_branch(self):
         run = {
             "id": 100, "status": "completed", "conclusion": "success",

@@ -252,7 +252,7 @@ jobs:
         id: download_reuse
         if: ${{ steps.reuse_candidate.outputs.artifact_id != '' }}
         continue-on-error: true
-        uses: actions/download-artifact@v7.0.0
+        uses: actions/download-artifact@v8.0.2
         with:
           artifact-ids: ${{ steps.reuse_candidate.outputs.artifact_id }}
           repository: ${{ github.repository }}

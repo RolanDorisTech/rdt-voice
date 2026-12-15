@@ -278,7 +278,7 @@ jobs:
           sudo bash .github/scripts/ubuntu-apt.sh install -y --no-install-recommends \
             build-essential clang cmake git pkg-config curl wget file binutils \
             libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
-            libwebkit2gtk-4.1-dev ffmpeg espeak-ng build-essential nasm gnupg xz-utils curl patchelf dpkg-dev squashfs-tools
+            libwebkit2gtk-4.1-dev ffmpeg espeak-ng build-essential nasm gnupg xz-utils curl patchelf libgomp1 dpkg-dev squashfs-tools
           mkdir -p "$RUNNER_TEMP/rdt-linux-qualification"
           {
             uname -a
@@ -315,6 +315,13 @@ jobs:
           mkdir -p "$test_deps"
           "$RUNNER_TEMP/rdt-python/bin/python" -m pip install --disable-pip-version-check --ignore-installed --target "$test_deps" -r backend/linux/requirements-test.txt
           PYTHONPATH="$test_deps" "$RUNNER_TEMP/rdt-python/bin/python" -c 'import pytest, yaml'
+
+      - name: Run native Linux OpenMP private-runtime staging tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$RUNNER_TEMP/rdt-test-deps:$GITHUB_WORKSPACE/backend/whisper_cpp${PYTHONPATH:+:$PYTHONPATH}"
+          "$RUNNER_TEMP/rdt-python/bin/python" -m pytest --color=yes -v backend/whisper_cpp/tests/test_linux_openmp_runtime_staging.py
 
       - name: Generate and verify embedded Dev13/R99 resources before Rust tests
         run: python3 rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
@@ -1077,6 +1084,11 @@ jobs:
           test "$DEB_IDENTITY_BEFORE" = "$DEB_IDENTITY_AFTER"
           mv -- "$DEB_REBUILT" "$DEB"
           dpkg-deb --info "$DEB"
+          DEB_DEPENDS="$(dpkg-deb -f "$DEB" Depends)"
+          if grep -Eq "(^|[,[:space:]])libgomp1([,[:space:]()]|$)" <<<"$DEB_DEPENDS"; then
+            echo "STOP: Debian package must use its private OpenMP runtime." >&2
+            exit 1
+          fi
           dpkg-deb --extract "$DEB" "$DEB_ARCHIVE_VERIFY_ROOT"
           DEB_ARCHIVE_BACKEND_EXE="$(find "$DEB_ARCHIVE_VERIFY_ROOT" -type f -path '*/rdt_voice_backend/rdt_voice_backend' -print -quit)"
           test -n "$DEB_ARCHIVE_BACKEND_EXE"
@@ -1084,6 +1096,10 @@ jobs:
           python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py verify \
             --backend-dir "$DEB_ARCHIVE_BACKEND_DIR"
           echo "DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS"
+          python3 backend/linux/scripts/stage_openmp_runtime.py verify \
+            --stage-root "$DEB_ARCHIVE_BACKEND_DIR" \
+            --notices-root "$DEB_ARCHIVE_BACKEND_DIR/third-party-notices"
+          echo "DEB_ARCHIVE_PRIVATE_OPENMP=PASS"
           if ! command -v minisign >/dev/null 2>&1; then
             sudo bash .github/scripts/ubuntu-apt.sh update
             sudo bash .github/scripts/ubuntu-apt.sh install -y minisign
@@ -1108,7 +1124,17 @@ jobs:
             --backend-dir "$DEB_ARCHIVE_BACKEND_DIR" \
             --listing "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
           echo "APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS"
-           if grep -Eq '(^|/)libcuda\.so(\.[0-9]+)*([[:space:]]|$)' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
+          APPIMAGE_OPENMP_ROOT="$RUNNER_TEMP/rdt-linux-appimage-openmp-verify"
+          test ! -e "$APPIMAGE_OPENMP_ROOT"
+          unsquashfs -no-progress -d "$APPIMAGE_OPENMP_ROOT" -offset "$APPIMAGE_OFFSET" "$APPIMAGE"
+          APPIMAGE_OPENMP_BACKEND_EXE="$(find "$APPIMAGE_OPENMP_ROOT" -type f -path "*/rdt_voice_backend/rdt_voice_backend" -print -quit)"
+          test -n "$APPIMAGE_OPENMP_BACKEND_EXE"
+          APPIMAGE_OPENMP_BACKEND_DIR="$(dirname "$APPIMAGE_OPENMP_BACKEND_EXE")"
+          python3 backend/linux/scripts/stage_openmp_runtime.py verify \
+            --stage-root "$APPIMAGE_OPENMP_BACKEND_DIR" \
+            --notices-root "$APPIMAGE_OPENMP_BACKEND_DIR/third-party-notices"
+          echo "APPIMAGE_PRIVATE_OPENMP=PASS"
+          if grep -Eq '(^|/)libcuda\.so(\.[0-9]+)*([[:space:]]|$)' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
              echo "STOP: signed AppImage contains host NVIDIA driver library libcuda." >&2
              exit 1
            fi
@@ -1218,16 +1244,33 @@ jobs:
               printf "%s\n" "$DEPENDS" | tee /evidence/clean-container-deb-depends.txt
               grep -Eq "(^|[,[:space:]])libvulkan1([,[:space:]()]|$)" <<<"$DEPENDS"
               grep -Eq "(^|[,[:space:]])libayatana-appindicator3-1([,[:space:]\()]|$)" <<<"$DEPENDS"
-              bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends python3 python3-httpx procps binutils ca-certificates
+              if grep -Eq "(^|[,[:space:]])libgomp1([,[:space:]()]|$)" <<<"$DEPENDS"; then
+                echo "STOP: clean Debian package declares system libgomp1." >&2
+                exit 1
+              fi
+              bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends python3 python3-httpx procps binutils patchelf ca-certificates
+              if dpkg-query -W -f="\${db:Status-Status}" libgomp1 2>/dev/null | grep -Fxq installed; then
+                echo "STOP: system libgomp1 is installed in the clean container." >&2
+                exit 1
+              fi
               PRE_INSTALL_ROOT="$(mktemp -d /tmp/rdt-deb-preinstall.XXXXXX)"
               dpkg-deb -x "$DEB" "$PRE_INSTALL_ROOT"
               PRE_INSTALL_BACKEND="$(find "$PRE_INSTALL_ROOT" -type f -path "*/rdt_voice_backend/rdt_voice_backend" -print -quit)"
               test -n "$PRE_INSTALL_BACKEND"
+              PRE_INSTALL_BACKEND_DIR="$(dirname "$PRE_INSTALL_BACKEND")"
               python3 /workspace/.github/scripts/verify-packaged-linux-ffmpeg.py \
-                --backend-dir "$(dirname "$PRE_INSTALL_BACKEND")" \
+                --backend-dir "$PRE_INSTALL_BACKEND_DIR" \
                 --phase preinstall --inventory-only
+              python3 /workspace/backend/linux/scripts/stage_openmp_runtime.py verify \
+                --stage-root "$PRE_INSTALL_BACKEND_DIR" \
+                --notices-root "$PRE_INSTALL_BACKEND_DIR/third-party-notices"
+              echo "CLEAN_CONTAINER_PREINSTALL_PRIVATE_OPENMP=PASS"
               bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"
               dpkg --status "$PACKAGE" | grep -Fx "Status: install ok installed"
+              if dpkg-query -W -f="\${db:Status-Status}" libgomp1 2>/dev/null | grep -Fxq installed; then
+                echo "STOP: application installation pulled system libgomp1 into the container." >&2
+                exit 1
+              fi
               dpkg-query -W -f="\${Version}\\n" libvulkan1 | tee /evidence/clean-container-libvulkan-version.txt
               dpkg-query -W -f="\${Version}\n" libayatana-appindicator3-1 | tee /evidence/clean-container-libayatana-appindicator-version.txt
               FILES="$(dpkg-query -L "$PACKAGE")"
@@ -1236,6 +1279,10 @@ jobs:
               test -n "$BACKEND" && test -x "$BACKEND"
               test -n "$FRONTEND" && test -f "$FRONTEND"
               BACKEND_DIR="$(dirname "$BACKEND")"
+              python3 /workspace/backend/linux/scripts/stage_openmp_runtime.py verify \
+                --stage-root "$BACKEND_DIR" \
+                --notices-root "$BACKEND_DIR/third-party-notices"
+              echo "CLEAN_CONTAINER_INSTALLED_PRIVATE_OPENMP=PASS"
               if command -v ffmpeg >/dev/null 2>&1 || command -v ffprobe >/dev/null 2>&1; then
                 echo "STOP: system FFmpeg/FFprobe is installed in the clean container." >&2
                 exit 1

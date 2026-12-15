@@ -652,6 +652,32 @@ try {
     $transcriptText = [string]$transcription.text
     $hasQuick = $transcriptText -match '(?i)\bquick\b'
     $hasFox = $transcriptText -match '(?i)\bfox\b'
+    $segments = @($transcription.segments)
+    $missingQualityAnchors = @()
+    if (-not $hasQuick) {
+        $missingQualityAnchors += "quick"
+    }
+    if (-not $hasFox) {
+        $missingQualityAnchors += "fox"
+    }
+    $transcriptNonempty = -not [string]::IsNullOrWhiteSpace($transcriptText)
+    $transcriptCharacterCount = $transcriptText.Length
+    $transcriptWordCount = [regex]::Matches($transcriptText, '\S+').Count
+    $report.transcription = [ordered]@{
+        http_status = $transcriptionStatusCode
+        elapsed_ms = [Math]::Round($inferenceStart.Elapsed.TotalMilliseconds, 1)
+        transcript_nonempty = $transcriptNonempty
+        transcript_character_count = $transcriptCharacterCount
+        transcript_word_count = $transcriptWordCount
+        detected_language = [string]$transcription.language
+        quick_anchor_verified = $hasQuick
+        fox_anchor_verified = $hasFox
+        missing_quality_anchors = @($missingQualityAnchors)
+        segment_count = $segments.Count
+        segment_timestamps_valid = $false
+        audio_duration_seconds = $transcription.duration_original
+        transcript_text_recorded = $false
+    }
     if ([string]::IsNullOrWhiteSpace($transcriptText) -or -not $hasQuick -or -not $hasFox) {
         throw "INSTALLED_CPU_TRANSCRIPT_QUALITY_ANCHOR_MISSING"
     }
@@ -672,6 +698,7 @@ try {
         }
     }
 
+    $report.transcription["segment_timestamps_valid"] = $true
     $finalResponse = $httpClient.GetAsync("$base/health").GetAwaiter().GetResult()
     Assert-ResponseSuccess -Response $finalResponse -Label "POST_INFERENCE_HEALTH"
     $finalHealth = $finalResponse.Content.ReadAsStringAsync().GetAwaiter().GetResult() |
@@ -716,17 +743,6 @@ try {
         provider = [string]$engine.provider
         worker_variant = [string]$engine.worker_variant
         worker_identity = $identity
-    }
-    $report.transcription = [ordered]@{
-        http_status = $transcriptionStatusCode
-        elapsed_ms = [Math]::Round($inferenceStart.Elapsed.TotalMilliseconds, 1)
-        transcript_nonempty = $true
-        quick_anchor_verified = $hasQuick
-        fox_anchor_verified = $hasFox
-        segment_count = $segments.Count
-        segment_timestamps_valid = $true
-        audio_duration_seconds = $transcription.duration_original
-        transcript_text_recorded = $false
     }
     $report.actual_inference_completed = $true
     $report.outcome = "PASS_REAL_INSTALLED_CPU_INFERENCE"

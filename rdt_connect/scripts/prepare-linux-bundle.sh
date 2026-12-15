@@ -188,6 +188,15 @@ fi
   --include-python-runtime \
   --runtime-roots-file "${REPO_ROOT}/backend/linux/runtime-package-roots.txt"
 
+"${PYTHON_BIN}" "${REPO_ROOT}/backend/linux/scripts/stage_openmp_runtime.py" stage \
+  --stage-root "${STAGE_ROOT}" \
+  --notices-root "${LINUX_NOTICES_ROOT}"
+mkdir -p "${STAGE_ROOT}/third-party-notices"
+cp -a -- "${LINUX_NOTICES_ROOT}/." "${STAGE_ROOT}/third-party-notices/"
+"${PYTHON_BIN}" "${REPO_ROOT}/backend/linux/scripts/stage_openmp_runtime.py" verify \
+  --stage-root "${STAGE_ROOT}" \
+  --notices-root "${STAGE_ROOT}/third-party-notices"
+
 # Refuse bundles with unresolved shared-library dependencies. A successful copy
 # alone is not evidence the executable will run on a supported Linux system.
 for binary in "${STAGE_ROOT}/rdt_voice_backend" "${BUNDLED_WORKERS[@]}"; do
@@ -394,17 +403,79 @@ if (
 ):
     raise SystemExit("FFmpeg build-manifest runtime size is inconsistent")
 
-required_paths = [stage/"rdt_voice_backend", *worker_paths, fixture, *runtime_files, *runtime_notices, *ffmpeg_files]
+openmp_manifest_path = stage/"openmp-runtime-manifest.json"
+if openmp_manifest_path.is_symlink() or not openmp_manifest_path.is_file():
+    raise SystemExit("OpenMP runtime manifest missing or unsafe")
+openmp_manifest = json.loads(openmp_manifest_path.read_text(encoding="utf-8"))
+if openmp_manifest.get("schema") != "rdt-linux-openmp-runtime-v1":
+    raise SystemExit("OpenMP runtime manifest schema mismatch")
+openmp_library_relative = pathlib.Path(openmp_manifest.get("library_path", ""))
+if openmp_library_relative.is_absolute() or ".." in openmp_library_relative.parts:
+    raise SystemExit("Unsafe OpenMP runtime library path")
+openmp_library = stage/openmp_library_relative
+if not openmp_library.is_file() or openmp_library.is_symlink():
+    raise SystemExit("Private OpenMP runtime missing or unsafe")
+if sha(openmp_library) != openmp_manifest.get("library_sha256"):
+    raise SystemExit("Private OpenMP runtime SHA-256 mismatch")
+openmp_notice_root = stage/"third-party-notices"
+if openmp_notice_root.is_symlink() or not openmp_notice_root.is_dir():
+    raise SystemExit("Bundled third-party notice directory missing or unsafe")
+openmp_notice_relative = pathlib.Path(openmp_manifest.get("notice_path", ""))
+if openmp_notice_relative.is_absolute() or ".." in openmp_notice_relative.parts:
+    raise SystemExit("Unsafe OpenMP license path")
+openmp_notice = openmp_notice_root/openmp_notice_relative
+if not openmp_notice.is_file() or openmp_notice.is_symlink():
+    raise SystemExit("Bundled OpenMP license missing or unsafe")
+if sha(openmp_notice) != openmp_manifest.get("notice_sha256"):
+    raise SystemExit("Bundled OpenMP license SHA-256 mismatch")
+openmp_notice_tree = sorted(openmp_notice_root.rglob("*"))
+if any(path.is_symlink() for path in openmp_notice_tree):
+    raise SystemExit("Bundled third-party notices contain an unsafe symlink")
+openmp_notice_files = [path for path in openmp_notice_tree if path.is_file()]
+for required_notice in (
+    openmp_notice_root/"NOTICE-MANIFEST.json",
+    openmp_notice_root/"BUILD-NOTICES.md",
+    openmp_notice,
+):
+    if required_notice not in openmp_notice_files:
+        raise SystemExit(f"Required bundled notice is missing: {required_notice}")
+if not isinstance(openmp_manifest.get("consumers"), list) or not openmp_manifest["consumers"]:
+    raise SystemExit("OpenMP runtime manifest has no verified ELF consumers")
+
+required_paths = [
+    stage/"rdt_voice_backend", *worker_paths, fixture,
+    *runtime_files, *runtime_notices, openmp_manifest_path,
+    openmp_library, *openmp_notice_files, *ffmpeg_files,
+]
 files = {}
 for p in required_paths:
     if not p.is_file() or p.is_symlink():
         raise SystemExit(f'expected regular bundled input missing: {p}')
-    files[p.name]={'bytes':p.stat().st_size,'sha256':sha(p)}
+    relative_path = p.relative_to(stage).as_posix()
+    if relative_path in files:
+        raise SystemExit(f"duplicate backend bundle inventory path: {relative_path}")
+    files[relative_path] = {"bytes":p.stat().st_size,"sha256":sha(p)}
+openmp_runtime = {
+  "manifest_path":openmp_manifest_path.relative_to(stage).as_posix(),
+  "manifest_sha256":sha(openmp_manifest_path),
+  "architecture":openmp_manifest["architecture"],
+  "elf_machine":openmp_manifest["elf_machine"],
+  "source_package":openmp_manifest["source_package"],
+  "source_package_version":openmp_manifest["source_package_version"],
+  "soname":openmp_manifest["soname"],
+  "library_path":openmp_library.relative_to(stage).as_posix(),
+  "library_sha256":sha(openmp_library),
+  "notice_path":openmp_notice.relative_to(stage).as_posix(),
+  "notice_sha256":sha(openmp_notice),
+  "consumer_count":len(openmp_manifest["consumers"]),
+}
+
 manifest={
   'schema':'rdt-linux-backend-bundle-v2',
   'worker_variants':[p.name for p in worker_paths],
   'benchmark_fixture':'rdt_benchmark_fixture.wav',
   'cuda_runtime_manifest':('cuda-runtime/cuda-runtime-manifest.json' if (stage/'cuda-runtime/cuda-runtime-manifest.json').is_file() else None),
+  'openmp_runtime':openmp_runtime,
   'ffmpeg': {
       'version': ffmpeg_build_manifest['version'],
       'build_manifest_sha256': sha(ffmpeg_build_manifest_path),

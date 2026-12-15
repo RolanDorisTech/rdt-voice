@@ -55,6 +55,7 @@ SOURCE_PATHS = {
         "backend/linux/runtime-package-roots.txt",
         "backend/linux/scripts/build-linux-ffmpeg.sh",
         "backend/linux/scripts/set-private-ffmpeg-rpath.sh",
+        "backend/linux/scripts/stage_openmp_runtime.py",
         "backend/linux/scripts/collect_third_party_notices.py",
         "backend/whisper_cpp/__init__.py",
         "backend/whisper_cpp/engine-pins.json",

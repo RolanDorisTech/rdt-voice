@@ -1251,6 +1251,9 @@ jobs:
           [pscustomobject]@{ Component='cuda'; Worker='rdt_whisper_worker_cuda.exe'; StageVerify='${{ steps.worker_x64_cuda_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_cuda_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_cuda_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_cuda_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_cuda_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_cuda_build.outcome }}' }
           [pscustomobject]@{ Component='vulkan'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_x64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_vulkan_build.outcome }}' }
           )
+          Write-Host 'WINDOWS_X64_COMPONENT_OUTCOMES_BEGIN'
+          $checks | Format-Table Component, StageVerify, CacheVerify, CacheSave, CacheSaveRecovery, ArtifactFallback, Build -AutoSize | Out-String | Write-Host
+          Write-Host 'WINDOWS_X64_COMPONENT_OUTCOMES_END'
           foreach ($check in $checks) {
             $componentDirectory = Join-Path $root $check.Component
             if (-not (Test-Path -LiteralPath $componentDirectory -PathType Container)) {
@@ -1276,9 +1279,13 @@ jobs:
             $stampOutcome = '${{ steps.native_build_checkpoint_stamp.outcome }}'
             $saveOutcome = '${{ steps.native_build_checkpoint_save.outcome }}'
             $recoveryOutcome = '${{ steps.native_build_checkpoint_save_recovery.outcome }}'
-            if ($stampOutcome -ne 'success' -or
-                ($saveOutcome -ne 'success' -and $recoveryOutcome -ne 'success')) {
-              throw 'A native component build was attempted but its resumable CMake checkpoint was not stamped and durably saved.'
+            $checkpointSaved = ($stampOutcome -eq 'success' -and
+                ($saveOutcome -eq 'success' -or $recoveryOutcome -eq 'success'))
+            if (-not $checkpointSaved) {
+              Write-Warning 'CMake resume checkpoint was not saved; required workers have already passed independent verification and durable component-cache or run-artifact checks.'
+              Write-Host 'WINDOWS_X64_CMAKE_CHECKPOINT=BEST_EFFORT_SAVE_UNAVAILABLE'
+            } else {
+              Write-Host 'WINDOWS_X64_CMAKE_CHECKPOINT=RESUMABLE_STATE_SAVED'
             }
           }
           Write-Host 'WINDOWS_X64_WORKER_SET_READY=' ($checks.Component -join ',')

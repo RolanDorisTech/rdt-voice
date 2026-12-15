@@ -85,12 +85,13 @@ def test_package_requires_independent_final_stage_verification_and_durable_fallb
             assert fallback["with"]["retention-days"] == 7
 
 
-def test_native_cmake_checkpoint_save_has_separate_recovery_key_and_strict_gate():
+def test_native_cmake_checkpoint_save_policy_is_target_specific_and_worker_gates_remain_strict():
     for filename in WORKFLOWS:
         by_id = steps_by_id(filename)
         primary = by_id["native_build_checkpoint_save"]
         recovery = by_id["native_build_checkpoint_save_recovery"]
         readiness = by_id["worker_readiness"]["run"]
+        is_arm64 = filename == "windows-arm64-installer.yml"
 
         assert primary["uses"] == "actions/cache/save@v6.1.0"
         assert recovery["uses"] == "actions/cache/save@v6.1.0"
@@ -99,6 +100,32 @@ def test_native_cmake_checkpoint_save_has_separate_recovery_key_and_strict_gate(
         assert "native_build_checkpoint_save.outcome != 'success'" in recovery["if"]
         assert "native_build_checkpoint_stamp.outputs.saved == 'true'" in recovery["if"]
 
-        assert "$stampOutcome -ne 'success'" in readiness
-        assert "$saveOutcome -ne 'success' -and $recoveryOutcome -ne 'success'" in readiness
-        assert "resumable CMake checkpoint was not stamped and durably saved" in readiness
+        strict_stamp_gate = "$stampOutcome -ne 'success'" in readiness
+        strict_save_gate = (
+            "$saveOutcome -ne 'success' -and $recoveryOutcome -ne 'success'"
+            in readiness
+        )
+        strict_failure_message = (
+            "resumable CMake checkpoint was not stamped and durably saved"
+            in readiness
+        )
+
+        assert strict_stamp_gate == is_arm64
+        assert strict_save_gate == is_arm64
+        assert strict_failure_message == is_arm64
+
+        assert "Required worker component was not staged:" in readiness
+        assert "Required worker file is missing:" in readiness
+        assert "Final staged worker failed independent verification:" in readiness
+        durable_gate = "has no durable cache or run-artifact fallback."
+        assert durable_gate in readiness
+        assert readiness.index(durable_gate) < readiness.index("$buildAttempts")
+
+        if is_arm64:
+            assert "if ($stampOutcome -ne 'success' -or" in readiness
+            assert "throw" in readiness
+        else:
+            assert "$checkpointSaved =" in readiness
+            assert "Write-Warning" in readiness
+            assert "WINDOWS_X64_CMAKE_CHECKPOINT=BEST_EFFORT_SAVE_UNAVAILABLE" in readiness
+            assert "WINDOWS_X64_CMAKE_CHECKPOINT=RESUMABLE_STATE_SAVED" in readiness

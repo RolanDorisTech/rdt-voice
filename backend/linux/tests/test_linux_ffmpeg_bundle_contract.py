@@ -212,7 +212,7 @@ def test_linux_appimage_launch_smoke_is_bounded_and_desktop_ready():
     smoke = remaining[:next_step.start()] if next_step else remaining
 
     required = (
-        "sudo apt-get install --no-install-recommends --yes xvfb xauth dbus-x11",
+        "sudo bash .github/scripts/ubuntu-apt.sh install --no-install-recommends --yes xvfb xauth dbus-x11",
         "APPIMAGES=(rdt_connect/src-tauri/target/**/bundle/appimage/*.AppImage)",
         'if [[ "${#APPIMAGES[@]}" -ne 1 ]]',
         '[[ ! -s "$APPIMAGE" || ! -x "$APPIMAGE" ]]',

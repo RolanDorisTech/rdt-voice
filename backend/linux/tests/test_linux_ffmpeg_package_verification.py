@@ -138,13 +138,55 @@ class InstalledFfmpegInventoryTests(unittest.TestCase):
                 ):
                     self.assertEqual(MODULE.main(), 0)
 
+    def test_system_glibc_allowlist_is_limited_to_confined_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            approved_root = base / "system-lib"
+            approved_root.mkdir()
+            libc = approved_root / "libc.so.6"
+            libm = approved_root / "libm.so.6"
+            libc.write_bytes(b"test libc")
+            libm.write_bytes(b"test libm")
+
+            self.assertTrue(
+                MODULE._is_allowed_system_runtime_dependency(
+                    "libc.so.6", str(libc), roots=(approved_root,)
+                )
+            )
+            self.assertTrue(
+                MODULE._is_allowed_system_runtime_dependency(
+                    "libm.so.6", str(libm), roots=(approved_root,)
+                )
+            )
+            self.assertFalse(
+                MODULE._is_allowed_system_runtime_dependency(
+                    "libpthread.so.0", str(libm), roots=(approved_root,)
+                )
+            )
+
+            outside = base / "outside.so"
+            outside.write_bytes(b"outside library")
+            self.assertFalse(
+                MODULE._is_allowed_system_runtime_dependency(
+                    "libm.so.6", str(outside), roots=(approved_root,)
+                )
+            )
+
+            escaped_link = approved_root / "escaped-libm.so.6"
+            escaped_link.symlink_to(outside)
+            self.assertFalse(
+                MODULE._is_allowed_system_runtime_dependency(
+                    "libm.so.6", str(escaped_link), roots=(approved_root,)
+                )
+            )
+
 class LinuxWorkflowPrivateFfmpegTests(unittest.TestCase):
     def test_clean_container_verifies_private_ffmpeg_without_system_ffmpeg(self) -> None:
         workflow = (REPO / ".github/workflows/linux-native-qualification.yml").read_text(
             encoding="utf-8"
         )
         self.assertIn("verify-packaged-linux-ffmpeg.py", workflow)
-        self.assertIn("python3 python3-httpx procps binutils ca-certificates", workflow)
+        self.assertIn("python3 python3-httpx procps binutils patchelf ca-certificates", workflow)
         self.assertIn('bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"', workflow)
         self.assertIn("--phase preinstall --inventory-only", workflow)
         self.assertLess(

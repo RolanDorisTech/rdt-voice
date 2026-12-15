@@ -246,9 +246,33 @@ def verify_runtime(root: pathlib.Path) -> None:
                 resolved_dependency.relative_to(lib_root)
             except (OSError, RuntimeError, ValueError) as exc:
                 if _is_allowed_system_runtime_dependency(dependency_name, dependency_path):
+                    print(
+                        f"APPROVED_SYSTEM_RUNTIME_DEPENDENCY={dependency_name} "
+                        f"PATH={dependency_path!r} "
+                        f"REALPATH={pathlib.Path(dependency_path).resolve(strict=True)}"
+                    )
                     continue
+
+                root_diagnostics = []
+                for system_root in _SYSTEM_LIBRARY_ROOTS:
+                    try:
+                        root_realpath = system_root.resolve(strict=True)
+                        root_diagnostics.append(f"{system_root}=>{root_realpath}")
+                    except (OSError, RuntimeError) as root_exc:
+                        root_diagnostics.append(
+                            f"{system_root}=>UNRESOLVED({type(root_exc).__name__})"
+                        )
+                try:
+                    dependency_realpath = str(
+                        pathlib.Path(dependency_path).resolve(strict=True)
+                    )
+                except (OSError, RuntimeError) as path_exc:
+                    dependency_realpath = f"UNRESOLVED({type(path_exc).__name__})"
+
                 raise VerificationError(
-                    f"{name} resolves {dependency_name} outside private FFmpeg lib"
+                    f"{name} resolves {dependency_name} outside private FFmpeg lib: "
+                    f"path={dependency_path!r}; realpath={dependency_realpath}; "
+                    f"approved_system_roots={';'.join(root_diagnostics)}"
                 ) from exc
 
             if private_dependency.fullmatch(dependency_name):

@@ -167,8 +167,13 @@ LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
 LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS = (
     ".github/workflows/linux-native-qualification.yml",
     "rdt_connect/scripts/native_backend_bundle_artifact.py",
+    ".github/workflows/actions.lock",
 )
 LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
+    ".github/workflows/actions.lock": {
+        "sha256": "e03f576626eaae444b26c9994d2f9d8034ef65e604b72c2a978af3d431d7f08c",
+        "size_bytes": 5903,
+    },
     ".github/workflows/linux-native-qualification.yml": {
         "sha256": "94f1fd5ecaf17d336e159a87dc8323410457db1a2a5f11cae062de74a30e9dd8",
         "size_bytes": 72984,
@@ -180,7 +185,13 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
 }
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "ce9273423a36caa40c9adf08b09447775a2e6d5c7c3f45c07852d62b1722b4d1"
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 77602
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "e836fecdefc99874062de35cb2c62ce21047df0e824d1d0016d97d81b4ac5c95"
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "84b0a0b4d7ad8a9820351b323da5a26d8712e628f6acc852ae9e3838ffd9a24c"
+LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
+    ".github/workflows/actions.lock": {
+        "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
+        "size_bytes": 6348,
+    },
+}
 
 
 def source_paths_for_target(platform_name: str, architecture: str) -> list[str]:
@@ -725,7 +736,7 @@ def _approved_legacy_linux_package_only_inputs_match(
                 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256,
                 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE,
             ]
-        else:
+        elif path == "rdt_connect/scripts/native_backend_bundle_artifact.py":
             helper_source = pathlib.Path(__file__).read_bytes()
             normalized_helper_sha = _legacy_helper_source_sha256(helper_source)
             if normalized_helper_sha != LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256:
@@ -736,6 +747,17 @@ def _approved_legacy_linux_package_only_inputs_match(
                 "file",
                 _sha256_bytes(helper_source),
                 len(helper_source),
+            ]
+        else:
+            current_identity = LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS.get(path)
+            if current_identity is None:
+                return False
+            exact_current_row = [
+                path,
+                "100644",
+                "file",
+                current_identity["sha256"],
+                current_identity["size_bytes"],
             ]
 
         if expected_rows[0] != exact_current_row:

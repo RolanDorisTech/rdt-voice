@@ -520,6 +520,136 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                         )
                 self.assertIsNone(rejected)
 
+    def test_legacy_linux_package_only_inputs_match_exact_actions_lock_migration_for_both_targets(self):
+        helper_path = pathlib.Path(MODULE.__file__)
+        helper_bytes = helper_path.read_bytes()
+        helper_name = "rdt_connect/scripts/native_backend_bundle_artifact.py"
+        workflow_name = ".github/workflows/linux-native-qualification.yml"
+        lock_name = ".github/workflows/actions.lock"
+        shared_name = "backend/linux/server.py"
+
+        helper_current = [
+            helper_name, "100644", "file",
+            MODULE._sha256_bytes(helper_bytes), len(helper_bytes),
+        ]
+        workflow_current = [
+            workflow_name, "100644", "file",
+            MODULE.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256,
+            MODULE.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE,
+        ]
+        lock_current_identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS[lock_name]
+        lock_current = [
+            lock_name, "100644", "file",
+            lock_current_identity["sha256"], lock_current_identity["size_bytes"],
+        ]
+        shared_row = [shared_name, "100644", "file", "a" * 64, 42]
+
+        producer_rows = MODULE.LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS
+        cases = (
+            ("x64", "16840158652"),
+            ("ARM64", "16843062600"),
+        )
+
+        for architecture, artifact_id in cases:
+            with self.subTest(architecture=architecture):
+                identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]
+                expected_inventory = sorted(
+                    [shared_row, helper_current, workflow_current, lock_current],
+                    key=lambda row: row[0],
+                )
+                candidate_inventory = [
+                    shared_row,
+                    [
+                        helper_name, "100644", "file",
+                        producer_rows[helper_name]["sha256"],
+                        producer_rows[helper_name]["size_bytes"],
+                    ],
+                    [
+                        workflow_name, "100644", "file",
+                        producer_rows[workflow_name]["sha256"],
+                        producer_rows[workflow_name]["size_bytes"],
+                    ],
+                    [
+                        lock_name, "100644", "file",
+                        producer_rows[lock_name]["sha256"],
+                        producer_rows[lock_name]["size_bytes"],
+                    ],
+                ]
+                candidate_inventory.sort(key=lambda row: row[0])
+
+                common_inputs = {
+                    "platform": "linux",
+                    "architecture": architecture,
+                    "environment": {
+                        "runner": "exact-approved-linux-hosted-image",
+                        "toolchain": "exact-producer-toolchain",
+                    },
+                    "source_paths": sorted([
+                        helper_name, workflow_name, lock_name, shared_name,
+                    ]),
+                }
+                expected_inputs = {
+                    **common_inputs,
+                    "source_inventory": expected_inventory,
+                }
+                candidate_inputs = {
+                    **common_inputs,
+                    "source_inventory": candidate_inventory,
+                }
+                arguments = {
+                    "artifact_id": artifact_id,
+                    "expected_run_id": identity["run_id"],
+                    "expected_attempt": identity["attempt"],
+                    "expected_ref": identity["ref"],
+                    "expected_commit_sha": identity["commit_sha"],
+                }
+
+                self.assertTrue(
+                    MODULE._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs},
+                        candidate_inputs,
+                        **arguments,
+                    )
+                )
+
+                tampered_lock = copy.deepcopy(candidate_inputs)
+                lock_row = next(
+                    row for row in tampered_lock["source_inventory"]
+                    if row[0] == lock_name
+                )
+                lock_row[3] = "0" * 64
+                self.assertFalse(
+                    MODULE._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs},
+                        tampered_lock,
+                        **arguments,
+                    )
+                )
+
+                tampered_backend = copy.deepcopy(candidate_inputs)
+                backend_row = next(
+                    row for row in tampered_backend["source_inventory"]
+                    if row[0] == shared_name
+                )
+                backend_row[3] = "b" * 64
+                self.assertFalse(
+                    MODULE._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs},
+                        tampered_backend,
+                        **arguments,
+                    )
+                )
+
+                wrong_commit = dict(arguments)
+                wrong_commit["expected_commit_sha"] = "0" * 40
+                self.assertFalse(
+                    MODULE._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs},
+                        candidate_inputs,
+                        **wrong_commit,
+                    )
+                )
+
     def test_legacy_linux_origin_requires_exact_identity_and_surviving_lineage(self):
         artifact_id = "16840158652"
         identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]

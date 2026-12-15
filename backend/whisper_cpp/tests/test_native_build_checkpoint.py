@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+HELPER = ROOT / "rdt_connect/scripts/native_build_checkpoint.py"
+SPEC = importlib.util.spec_from_file_location("native_build_checkpoint_under_test", HELPER)
+checkpoint = importlib.util.module_from_spec(SPEC)
+assert SPEC is not None and SPEC.loader is not None
+SPEC.loader.exec_module(checkpoint)
+
+
+class NativeBuildCheckpointTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.root = self.base / "repo"
+        self.source = self.base / "whisper.cpp"
+        (self.root / "backend/whisper_cpp/worker").mkdir(parents=True)
+        (self.source / ".git").mkdir(parents=True)
+        (self.root / "backend/whisper_cpp/worker/CMakeLists.txt").write_text("project(worker)\n")
+        (self.source / "CMakeLists.txt").write_text("project(whisper)\n")
+        self.compiler = self.base / "cl.exe"
+        self.compiler.write_text("compiler")
+        self.cache_dir = self.base / "rdt-x64-worker-cpu"
+        self.cache_dir.mkdir()
+        self.cache = self.cache_dir / "CMakeCache.txt"
+        self.cache.write_text(
+            "\n".join((
+                "CMAKE_HOME_DIRECTORY:INTERNAL=" + str(self.root / "backend/whisper_cpp/worker"),
+                "CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022",
+                "CMAKE_GENERATOR_PLATFORM:INTERNAL=x64",
+                "CMAKE_CXX_COMPILER:FILEPATH=" + str(self.compiler),
+                "WHISPER_CPP_SOURCE:UNINITIALIZED=" + str(self.source),
+                "RDT_ENABLE_CUDA:BOOL=OFF",
+                "RDT_ENABLE_VULKAN:BOOL=OFF",
+                "RDT_ENABLE_ARM_DOTPROD:BOOL=OFF",
+            )) + "\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_exact_cmake_cache_is_resumable(self):
+        errors = checkpoint._validate_cache(
+            self.cache, self.root, self.source, "x64", "cpu"
+        )
+        self.assertEqual(errors, [])
+
+    def test_wrong_component_flags_are_rejected(self):
+        self.cache.write_text(
+            self.cache.read_text(encoding="utf-8").replace(
+                "RDT_ENABLE_VULKAN:BOOL=OFF", "RDT_ENABLE_VULKAN:BOOL=ON"
+            ),
+            encoding="utf-8",
+        )
+        errors = checkpoint._validate_cache(
+            self.cache, self.root, self.source, "x64", "cpu"
+        )
+        self.assertTrue(any("RDT_ENABLE_VULKAN" in error for error in errors))
+
+    def test_wrong_source_or_architecture_is_rejected(self):
+        errors = checkpoint._validate_cache(
+            self.cache, self.root, self.source, "ARM64", "cpu"
+        )
+        self.assertTrue(errors)
+
+    def test_quarantine_preserves_incomplete_build_tree(self):
+        preserved = checkpoint._quarantine(self.cache_dir)
+        self.assertIsNotNone(preserved)
+        self.assertTrue((preserved / "CMakeCache.txt").is_file())
+        self.assertFalse(self.cache_dir.exists())
+
+    def test_component_sets_are_architecture_specific(self):
+        self.assertEqual(checkpoint.VARIANTS["x64"], ("cpu", "cuda", "vulkan"))
+        self.assertEqual(checkpoint.VARIANTS["ARM64"], ("cpu", "arm-dotprod", "vulkan"))
+
+
+    def test_windows_x64_checkpoint_verification_runs_on_cold_cache(self):
+        workflow = (
+            ROOT / ".github/workflows/windows-x64-installer.yml"
+        ).read_text(encoding="utf-8")
+
+        def step(name):
+            marker = f"      - name: {name}\n"
+            start = workflow.index(marker)
+            end = workflow.find("\n      - name: ", start + len(marker))
+            return workflow[start:end if end >= 0 else None]
+
+        verify_step = step(
+            "Verify restored Windows x64 CMake build trees; quarantine invalid state"
+        )
+        self.assertIn(
+            "        if: ${{ steps.native_build_checkpoint_key.outputs.enabled == 'true' }}",
+            verify_step,
+        )
+        self.assertNotIn(
+            "native_build_checkpoint_restore.outputs.cache-hit",
+            verify_step,
+        )
+
+        for component in ("cpu", "cuda", "vulkan"):
+            build_step = step(
+                f"Build Windows x64 {component} worker only when cache is unavailable"
+            )
+            self.assertIn(
+                "steps.native_build_checkpoint_verify.outcome == 'success'",
+                build_step,
+            )
+
+    def test_windows_arm64_checkpoint_verification_runs_on_cold_cache(self):
+        workflow = (
+            ROOT / ".github/workflows/windows-arm64-installer.yml"
+        ).read_text(encoding="utf-8")
+        step_name = "Verify restored Windows ARM64 CMake build trees; quarantine invalid state"
+        step_start = workflow.index(f"- name: {step_name}")
+        next_step = workflow.find("\n      - name:", step_start)
+        step = workflow[step_start:next_step if next_step >= 0 else len(workflow)]
+        condition = next(
+            line.strip() for line in step.splitlines()
+            if line.strip().startswith("if:")
+        )
+        self.assertNotIn("cache-hit", condition)
+        self.assertIn(
+            "steps.native_build_checkpoint_key.outputs.enabled == 'true'",
+            condition,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

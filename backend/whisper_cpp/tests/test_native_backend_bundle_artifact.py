@@ -1,0 +1,794 @@
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import tarfile
+import unittest
+import zipfile
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+MODULE_PATH = ROOT / "rdt_connect/scripts/native_backend_bundle_artifact.py"
+SPEC = importlib.util.spec_from_file_location("native_backend_bundle_artifact", MODULE_PATH)
+assert SPEC and SPEC.loader
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class NativeBackendBundleArtifactTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="rdt-backend-bundle-tests-")
+        self.base = pathlib.Path(self.temporary.name)
+        self.source_repo = self.base / "source-repo"
+        self.source_repo.mkdir()
+        self._git(self.source_repo, "init", "-b", "validation/native-bundle-test")
+        self._git(self.source_repo, "config", "user.name", "RDT test")
+        self._git(self.source_repo, "config", "user.email", "rdt-test@example.invalid")
+        self._write(self.source_repo / "inputs" / "builder.py", "BUILD_INPUT = 'stable'\n")
+        self._write(self.source_repo / "inputs" / "lock.txt", "dependency==1.0\n")
+        self._git(self.source_repo, "add", "inputs")
+        self._git(self.source_repo, "commit", "-m", "fixture source")
+        self.commit = self._git(self.source_repo, "rev-parse", "HEAD").strip()
+        self.ref = "refs/heads/validation/native-bundle-test"
+        self.repository = "RolanDorisTech/rdt-voice"
+        self.job_id = "package"
+        self.job_name = "package"
+        self.linux_roots = ["resources/linux-third-party-notices", "resources/rdt_voice_backend"]
+        self.windows_roots = [
+            "resources/rdt_voice_backend",
+            "resources/windows-third-party-notices",
+            "resources/windows_installation_guide",
+        ]
+        self.source_paths_patch = mock.patch.dict(MODULE.SOURCE_PATHS, {"linux": ["inputs"], "windows": ["inputs"]})
+        self.workflow_paths_patch = mock.patch.dict(
+            MODULE.TARGET_WORKFLOW_PATHS,
+            {
+                ("linux", "x64"): "inputs/builder.py",
+                ("linux", "ARM64"): "inputs/builder.py",
+                ("windows", "x64"): "inputs/builder.py",
+                ("windows", "ARM64"): "inputs/builder.py",
+            },
+        )
+        self.extra_paths_patch = mock.patch.dict(
+            MODULE.TARGET_EXTRA_SOURCE_PATHS,
+            {
+                ("linux", "x64"): [],
+                ("linux", "ARM64"): [],
+                ("windows", "x64"): [],
+                ("windows", "ARM64"): [],
+            },
+        )
+        self.bundle_paths_patch = mock.patch.dict(MODULE.BUNDLE_PATHS, {"linux": self.linux_roots, "windows": self.windows_roots})
+        for patcher in (self.source_paths_patch, self.workflow_paths_patch, self.extra_paths_patch, self.bundle_paths_patch):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self._set_github_env("100", "1")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    @staticmethod
+    def _write(path: pathlib.Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    @staticmethod
+    def _git(root: pathlib.Path, *args: str) -> str:
+        result = subprocess.run(
+            ["git", *args], cwd=root, check=True, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        return result.stdout.strip()
+
+    def _set_github_env(self, run_id: str, attempt: str) -> None:
+        os.environ.update({
+            "GITHUB_RUN_ID": run_id,
+            "GITHUB_RUN_ATTEMPT": attempt,
+            "GITHUB_REF": self.ref,
+            "GITHUB_SHA": self.commit,
+            "GITHUB_REPOSITORY": self.repository,
+            "GITHUB_JOB": self.job_id,
+        })
+
+    def _runner(self, platform_name: str, architecture: str) -> dict[str, str]:
+        if platform_name == "linux":
+            return {
+                "runner_os": "Linux", "runner_arch": "ARM64" if architecture == "ARM64" else "X64",
+                "image_os": "ubuntu24-arm64" if architecture == "ARM64" else "ubuntu24",
+                "image_version": "20261209.10.1", "system": "Linux",
+                "release": "6.8.0-1030-azure", "machine": "aarch64" if architecture == "ARM64" else "x86_64",
+                "libc": "glibc|2.39",
+            }
+        return {
+            "runner_os": "Windows", "runner_arch": "ARM64" if architecture == "ARM64" else "X64",
+            "image_os": "win11-vs2026-arm64" if architecture == "ARM64" else "win25-vs2026",
+            "image_version": "20261209.200.1", "system": "Windows",
+            "release": "11" if architecture == "ARM64" else "2025Server",
+            "machine": "ARM64" if architecture == "ARM64" else "AMD64", "libc": "|",
+        }
+
+    def _prepare(self, platform_name: str, architecture: str):
+        environment = {
+            "toolchain": {"python": "3.13.16", "cmake": "3.31.6", "compiler": "pinned"},
+            "configuration": {"whisper_cpp_commit": "d1be6fde11ac6e0407606b4e42fe72d34add8037", "cuda": "13.5", "vulkan": "1.4"},
+        }
+        with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner(platform_name, architecture)):
+            return MODULE.prepare_inputs(self.source_repo, platform_name, architecture, environment)
+
+    def _create_linux_bundle(self, root: pathlib.Path):
+        backend = root / self.linux_roots[1]
+        notices = root / self.linux_roots[0]
+        self._write(backend / "rdt_voice_backend", "python backend\n")
+        self._write(backend / "rdt_whisper_worker", "native CPU worker\n")
+        self._write(backend / "ffmpeg" / "lib" / "libcodec.so.1", "pinned shared object\n")
+        (backend / "ffmpeg" / "lib" / "libcodec.so").symlink_to("libcodec.so.1")
+        self._write(notices / "NOTICE-MANIFEST.json", '{"schema":"test"}\n')
+        (backend / "rdt_voice_backend").chmod(0o755)
+        (backend / "rdt_whisper_worker").chmod(0o755)
+
+    def _create_windows_bundle(self, root: pathlib.Path):
+        self._write(root / self.windows_roots[0] / "rdt_voice_backend.exe", "backend exe\n")
+        self._write(root / self.windows_roots[1] / "NOTICE-MANIFEST.json", '{"schema":"test"}\n')
+        self._write(root / self.windows_roots[2] / "install.html", "install guide\n")
+
+    def _source_artifact(self, platform_name: str, architecture: str):
+        input_doc = self._prepare(platform_name, architecture)
+        if platform_name == "linux":
+            self._create_linux_bundle(self.source_repo)
+            archive = self.base / "source-bundle.tar.gz"
+        else:
+            self._create_windows_bundle(self.source_repo)
+            archive = self.base / "source-bundle.zip"
+        manifest = MODULE.create_manifest(
+            self.source_repo, input_doc, MODULE.BUNDLE_PATHS[platform_name], archive, self.job_name
+        )
+        manifest_path = self.base / "source-manifest.json"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        return input_doc, manifest, manifest_path, archive
+
+    def _clone_for_staging(self):
+        clone = self.base / "stage-repo"
+        subprocess.run(["git", "clone", "--quiet", str(self.source_repo), str(clone)], check=True)
+        return clone
+
+    def test_empty_regular_bundle_file_is_valid_and_invalid_metadata_is_rejected(self):
+        self._create_linux_bundle(self.source_repo)
+        empty_file = (
+            self.source_repo
+            / self.linux_roots[1]
+            / "empty-placeholder.bin"
+        )
+        empty_file.write_bytes(b"")
+
+        inventory = MODULE._bundle_inventory(
+            self.source_repo, self.linux_roots, "linux"
+        )
+        validated = MODULE._validate_bundle_inventory(
+            inventory, self.linux_roots, "linux"
+        )
+        relative_path = empty_file.relative_to(self.source_repo).as_posix()
+        record = next(
+            item for item in validated if item["path"] == relative_path
+        )
+
+        self.assertEqual(record["size_bytes"], 0)
+        self.assertEqual(record["sha256"], MODULE._sha256_file(empty_file))
+
+        for invalid_size in (-1, True):
+            malformed = [dict(item) for item in inventory]
+            next(
+                item for item in malformed if item["path"] == relative_path
+            )["size_bytes"] = invalid_size
+            with self.subTest(size_bytes=invalid_size):
+                with self.assertRaisesRegex(
+                    MODULE.BundleArtifactError,
+                    "bundle file size is invalid",
+                ):
+                    MODULE._validate_bundle_inventory(
+                        malformed, self.linux_roots, "linux"
+                    )
+
+        malformed_digest = [dict(item) for item in inventory]
+        next(
+            item for item in malformed_digest if item["path"] == relative_path
+        )["sha256"] = "g" * 64
+        with self.assertRaisesRegex(
+            MODULE.BundleArtifactError,
+            "bundle file SHA-256 is invalid",
+        ):
+            MODULE._validate_bundle_inventory(
+                malformed_digest, self.linux_roots, "linux"
+            )
+
+    def test_linux_bundle_round_trip_preserves_executable_modes_and_symlinks(self):
+        input_doc, manifest, manifest_path, archive = self._source_artifact("linux", "x64")
+        stage_repo = self._clone_for_staging()
+        self._set_github_env("101", "1")
+        with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner("linux", "x64")):
+            staged = MODULE.stage_candidate(
+                stage_repo, input_doc, manifest_path, archive,
+                expected_run_id="100", expected_attempt="1", expected_ref=self.ref,
+                expected_repository=self.repository, expected_job_id=self.job_id,
+                expected_job_name=self.job_name, expected_commit_sha=self.commit,
+                artifact_id="9001", upload_directory=self.base / "reupload",
+            )
+        worker = stage_repo / self.linux_roots[1] / "rdt_whisper_worker"
+        self.assertTrue(os.access(worker, os.X_OK))
+        self.assertTrue((stage_repo / self.linux_roots[1] / "ffmpeg/lib/libcodec.so").is_symlink())
+        self.assertEqual(staged["reuse_history"][0]["source_artifact_id"], "9001")
+        self.assertEqual(staged["artifact_produced_in"]["run_id"], "101")
+        reuploaded_archive = self.base / "reupload" / archive.name
+        reuploaded_manifest = json.loads((self.base / "reupload/native-backend-bundle-manifest.json").read_text())
+        with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner("linux", "x64")):
+            verified = MODULE.verify_manifest(
+                stage_repo, input_doc, reuploaded_manifest, reuploaded_archive,
+                expected_run_id="101", expected_attempt="1", expected_ref=self.ref,
+                expected_repository=self.repository, expected_job_id=self.job_id,
+                expected_job_name=self.job_name, expected_commit_sha=self.commit,
+            )
+        self.assertEqual(verified["artifact_produced_in"]["run_id"], "101")
+
+    def test_linux_archive_verification_is_independent_of_host_symlink_mode(self):
+        _input_doc, manifest, _manifest_path, archive = self._source_artifact("linux", "x64")
+        symlink_entry = next(
+            entry for entry in manifest["bundle_inventory"]
+            if entry["kind"] == "symlink"
+        )
+        extraction_root = self.base / "host-specific-extraction"
+        original_inventory = MODULE._bundle_inventory
+        simulated_host_mode = (
+            0o755 if symlink_entry["mode"] != 0o755 else 0o700
+        )
+
+        def host_inventory(root, bundle_paths, platform_name):
+            records = original_inventory(root, bundle_paths, platform_name)
+            if pathlib.Path(root).resolve() == extraction_root.resolve():
+                for record in records:
+                    if record["kind"] == "symlink":
+                        record["mode"] = simulated_host_mode
+            return records
+
+        self.assertNotEqual(simulated_host_mode, symlink_entry["mode"])
+        with mock.patch.object(MODULE, "_bundle_inventory", side_effect=host_inventory):
+            MODULE._extract_and_compare(manifest, archive, extraction_root)
+
+        extracted_link = extraction_root / symlink_entry["path"]
+        self.assertTrue(extracted_link.is_symlink())
+        self.assertEqual(os.readlink(extracted_link), symlink_entry["target"])
+
+    def test_linux_archive_rejects_symlink_mode_mismatch_with_manifest(self):
+        _input_doc, manifest, _manifest_path, archive = self._source_artifact("linux", "x64")
+        tampered_archive = self.base / "symlink-mode-tampered.tar.gz"
+        changed = False
+
+        with tarfile.open(archive, "r:gz") as source:
+            with tarfile.open(tampered_archive, "w:gz") as output:
+                for member in source.getmembers():
+                    rewritten = copy.copy(member)
+                    if rewritten.issym() and not changed:
+                        rewritten.mode = (rewritten.mode ^ 0o044) & 0o777
+                        changed = True
+                    if rewritten.isfile():
+                        payload = source.extractfile(member)
+                        self.assertIsNotNone(payload)
+                        with payload:
+                            output.addfile(rewritten, payload)
+                    else:
+                        output.addfile(rewritten)
+
+        self.assertTrue(changed, "fixture archive must contain a symlink")
+        with self.assertRaisesRegex(
+            MODULE.BundleArtifactError,
+            "archive member mode does not match bundle inventory",
+        ):
+            MODULE._extract_and_compare(
+                manifest, tampered_archive, self.base / "tampered-extraction"
+            )
+
+    def test_windows_bundle_round_trip_preserves_all_four_resource_roots(self):
+        input_doc, manifest, manifest_path, archive = self._source_artifact("windows", "ARM64")
+        stage_repo = self._clone_for_staging()
+        self._set_github_env("101", "1")
+        with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner("windows", "ARM64")):
+            staged = MODULE.stage_candidate(
+                stage_repo, input_doc, manifest_path, archive,
+                expected_run_id="100", expected_attempt="1", expected_ref=self.ref,
+                expected_repository=self.repository, expected_job_id=self.job_id,
+                expected_job_name=self.job_name, expected_commit_sha=self.commit,
+                artifact_id="9002", upload_directory=self.base / "reupload-windows",
+            )
+        for relative in self.windows_roots:
+            self.assertTrue((stage_repo / relative).is_dir(), relative)
+        self.assertEqual(staged["reuse_history"][0]["source_artifact_name"], "rdt-connect-backend-bundle-windows-ARM64-100-1")
+
+    def test_tracked_source_change_after_prepare_rejects_bundle_creation(self):
+        input_doc = self._prepare("linux", "x64")
+        self._create_linux_bundle(self.source_repo)
+        self._write(self.source_repo / "inputs" / "builder.py", "BUILD_INPUT = 'mutated during build'\n")
+        with self.assertRaisesRegex(MODULE.BundleArtifactError, "changed while the bundle was compiling"):
+            MODULE.create_manifest(
+                self.source_repo, input_doc, self.linux_roots,
+                self.base / "must-not-exist.tar.gz", self.job_name,
+            )
+        self.assertFalse((self.base / "must-not-exist.tar.gz").exists())
+
+    def test_candidate_rejects_source_change_in_consumer_checkout(self):
+        input_doc, manifest, manifest_path, archive = self._source_artifact("linux", "ARM64")
+        stage_repo = self._clone_for_staging()
+        self._write(stage_repo / "inputs" / "builder.py", "BUILD_INPUT = 'new code'\n")
+        with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner("linux", "ARM64")):
+            with self.assertRaisesRegex(MODULE.BundleArtifactError, "tracked backend build inputs changed"):
+                MODULE.verify_manifest(
+                    stage_repo, input_doc, manifest, archive,
+                    expected_run_id="100", expected_attempt="1", expected_ref=self.ref,
+                    expected_repository=self.repository, expected_job_id=self.job_id,
+                    expected_job_name=self.job_name, expected_commit_sha=self.commit,
+                )
+
+    def test_candidate_rejects_tampered_archive_bytes(self):
+        input_doc, manifest, manifest_path, archive = self._source_artifact("linux", "x64")
+        with archive.open("ab") as stream:
+            stream.write(b"tampered")
+        with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner("linux", "x64")):
+            with self.assertRaisesRegex(MODULE.BundleArtifactError, "archive hash/size mismatch"):
+                MODULE.verify_manifest(
+                    self.source_repo, input_doc, manifest, archive,
+                    expected_run_id="100", expected_attempt="1", expected_ref=self.ref,
+                    expected_repository=self.repository, expected_job_id=self.job_id,
+                    expected_job_name=self.job_name, expected_commit_sha=self.commit,
+                )
+
+    def test_linux_bundle_rejects_symlink_that_escapes_resource_root(self):
+        input_doc = self._prepare("linux", "x64")
+        self._create_linux_bundle(self.source_repo)
+        backend = self.source_repo / self.linux_roots[1]
+        (backend / "outside-link").symlink_to("/etc/passwd")
+        with self.assertRaisesRegex(MODULE.BundleArtifactError, "symlink target is not relocatable|escapes its bundle root"):
+            MODULE.create_manifest(
+                self.source_repo, input_doc, self.linux_roots,
+                self.base / "unsafe.tar.gz", self.job_name,
+            )
+
+    def test_archive_rejects_zip_path_traversal(self):
+        archive = self.base / "bad.zip"
+        with zipfile.ZipFile(archive, "w") as stream:
+            stream.writestr("../../outside.txt", "bad")
+        with self.assertRaises(MODULE.BundleArtifactError):
+            MODULE._archive_members_safe(archive, "windows", self.windows_roots)
+
+    def test_source_input_preset_cannot_be_weakened_by_omitting_a_directory(self):
+        environment = {
+            "toolchain": {"python": "3.13.16"},
+            "configuration": {"whisper_cpp_commit": "d1be6fde11ac6e0407606b4e42fe72d34add8037"},
+        }
+        with mock.patch.dict(MODULE.SOURCE_PATHS, {"linux": ["inputs", "additional-required-directory"]}):
+            with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner("linux", "x64")):
+                with self.assertRaisesRegex(MODULE.BundleArtifactError, "source path contract"):
+                    MODULE.prepare_inputs(self.source_repo, "linux", "x64", environment, ["inputs/lock.txt"])
+
+    def test_candidate_selection_reuses_successful_bundle_upload_even_if_later_job_failed(self):
+        run = {
+            "id": 100, "status": "completed", "conclusion": "failure",
+            "path": ".github/workflows/windows-linux-native-qualification.yml@refs/heads/validation/native-bundle-test",
+            "head_branch": "validation/native-bundle-test", "head_sha": self.commit,
+            "run_attempt": 1,
+            "head_repository": {"full_name": self.repository},
+            "repository": {"full_name": self.repository},
+        }
+        job = {
+            "run_attempt": 1, "name": "linux-native / package", "status": "completed", "conclusion": "failure",
+            "steps": [{"name": "Upload reusable native backend bundle", "conclusion": "success"}],
+        }
+        artifact = {
+            "id": 9001, "name": "rdt-connect-backend-bundle-linux-x64-100-1",
+            "expired": False, "size_in_bytes": 1234,
+            "workflow_run": {"id": 100, "head_branch": self.ref.removeprefix("refs/heads/"), "head_sha": self.commit},
+        }
+        with mock.patch.object(MODULE, "_current_workflow_path", return_value=".github/workflows/windows-linux-native-qualification.yml"):
+            with mock.patch.object(MODULE, "_api_json", side_effect=[
+                {"workflow_runs": [run]}, {"jobs": [job]}, {"artifacts": [artifact]},
+            ]) as api:
+                candidate = MODULE.find_candidate(
+                    api_url="https://api.github.com", token="test", repository=self.repository,
+                    branch="validation/native-bundle-test", current_run_id="200",
+                    artifact_name="rdt-connect-backend-bundle-linux-x64",
+                    job_name="package", job_step_name="Upload reusable native backend bundle",
+                )
+        self.assertIn("/actions/workflows/windows-linux-native-qualification.yml/runs?", api.call_args_list[0].args[2])
+        self.assertNotIn(".github/workflows/", api.call_args_list[0].args[2])
+        self.assertEqual(candidate["run_id"], "100")
+        self.assertEqual(candidate["commit_sha"], self.commit)
+        self.assertEqual(candidate["artifact_id"], "9001")
+
+    def test_candidate_selection_rejects_pull_request_runs_even_on_the_same_branch(self):
+        run = {
+            "id": 100, "status": "completed", "conclusion": "success",
+            "event": "pull_request",
+            "path": ".github/workflows/windows-linux-native-qualification.yml@refs/heads/validation/native-bundle-test",
+            "head_branch": "validation/native-bundle-test", "head_sha": self.commit,
+            "run_attempt": 1,
+            "head_repository": {"full_name": self.repository},
+            "repository": {"full_name": self.repository},
+        }
+        with mock.patch.object(MODULE, "_current_workflow_path", return_value=".github/workflows/windows-linux-native-qualification.yml"):
+            with mock.patch.object(MODULE, "_api_json", return_value={"workflow_runs": [run]}):
+                candidate = MODULE.find_candidate(
+                    api_url="https://api.github.com", token="test", repository=self.repository,
+                    branch="validation/native-bundle-test", current_run_id="200",
+                    artifact_name="rdt-connect-backend-bundle-linux-x64",
+                    job_name="package", job_step_name="Upload reusable native backend bundle",
+                )
+        self.assertIsNone(candidate)
+
+    def test_candidate_selection_rejects_failed_upload_step(self):
+        run = {
+            "id": 100, "status": "completed", "conclusion": "failure",
+            "path": ".github/workflows/windows-linux-native-qualification.yml@refs/heads/validation/native-bundle-test",
+            "head_branch": "validation/native-bundle-test", "head_sha": self.commit,
+            "run_attempt": 1,
+            "head_repository": {"full_name": self.repository},
+            "repository": {"full_name": self.repository},
+        }
+        job = {
+            "run_attempt": 1, "name": "package", "status": "completed", "conclusion": "failure",
+            "steps": [{"name": "Upload reusable native backend bundle", "conclusion": "failure"}],
+        }
+        with mock.patch.object(MODULE, "_current_workflow_path", return_value=".github/workflows/windows-linux-native-qualification.yml"):
+            with mock.patch.object(MODULE, "_api_json", side_effect=[{"workflow_runs": [run]}, {"jobs": [job]}]):
+                candidate = MODULE.find_candidate(
+                    api_url="https://api.github.com", token="test", repository=self.repository,
+                    branch="validation/native-bundle-test", current_run_id="200",
+                    artifact_name="rdt-connect-backend-bundle-linux-x64",
+                    job_name="package", job_step_name="Upload reusable native backend bundle",
+                )
+        self.assertIsNone(candidate)
+
+
+    def test_packaged_benchmark_fixture_mutation_invalidates_four_target_fingerprints(self):
+        fixture_rel = "backend/whisper_cpp/tests/fixtures/smoke-multilingual-16k-mono.wav"
+        fixture = self.source_repo / fixture_rel
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_bytes(b"benchmark-fixture-version-one")
+        self._git(self.source_repo, "add", "--", fixture_rel)
+
+        with mock.patch.dict(
+            MODULE.SOURCE_PATHS,
+            {
+                "linux": ["inputs", fixture_rel],
+                "windows": ["inputs", fixture_rel],
+            },
+        ):
+            targets = (
+                ("linux", "x64"),
+                ("linux", "ARM64"),
+                ("windows", "x64"),
+                ("windows", "ARM64"),
+            )
+            before = {
+                target: self._prepare(*target)["input_fingerprint_sha256"]
+                for target in targets
+            }
+
+            fixture.write_bytes(b"benchmark-fixture-version-two")
+
+            after = {
+                target: self._prepare(*target)["input_fingerprint_sha256"]
+                for target in targets
+            }
+
+        for target in targets:
+            with self.subTest(target=target):
+                self.assertNotEqual(before[target], after[target])
+
+
+class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
+    def setUp(self):
+        self.workflow = (ROOT / ".github/workflows/linux-native-qualification.yml").read_text(encoding="utf-8")
+        self.worker_script = (ROOT / "rdt_connect/scripts/prepare-linux-worker.sh").read_text(encoding="utf-8")
+
+    def test_pinned_whisper_source_fetch_does_not_compile_cpu_worker_before_cache_lookup(self):
+        source_step = self.workflow.split(
+            "      - name: Fetch and validate pinned whisper.cpp source\n", 1
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("git clone --filter=blob:none", source_step)
+        self.assertIn('test "$ACTUAL" = "$WHISPER_CPP_PIN"', source_step)
+        self.assertIn("submodule status --recursive", source_step)
+        self.assertNotIn("build-linux-worker.sh", source_step)
+
+    def test_linux_worker_components_restore_and_save_before_bundle_assembly(self):
+        for component in ("cpu", "cuda", "vulkan", "dotprod"):
+            with self.subTest(component=component):
+                label = {"cpu": "portable CPU", "cuda": "CUDA", "vulkan": "Vulkan", "dotprod": "ARM64 dot-product"}[component]
+                self.assertIn(f"Verify or build {label} worker component", self.workflow)
+                self.assertIn(f"rdt-linux-worker-cache/{component}", self.workflow)
+                self.assertIn(f"outputs.{component}_key", self.workflow)
+                self.assertIn(f"prepare-linux-worker-component.sh {component}", self.workflow)
+        self.assertLess(
+            self.workflow.index("Save reusable portable CPU worker component"),
+            self.workflow.index("Restore verified CUDA worker cache"),
+        )
+        self.assertLess(
+            self.workflow.index("Save reusable Vulkan worker component"),
+            self.workflow.index("Restore verified ARM64 dot-product worker cache"),
+        )
+        self.assertLess(
+            self.workflow.index("Save reusable ARM64 dot-product worker component"),
+            self.workflow.index("Build one-folder Linux backend bundle"),
+        )
+
+    def test_variant_build_script_isolates_components_without_changing_default_behavior(self):
+        self.assertIn('ONLY_VARIANT="${RDT_ONLY_VARIANT:-all}"', self.worker_script)
+        self.assertIn("all|cpu|cuda|vulkan|dotprod", self.worker_script)
+        self.assertIn("isolated CUDA build requires CUDA enabled and required", self.worker_script)
+        self.assertIn("isolated Vulkan build requires Vulkan enabled and required", self.worker_script)
+        self.assertIn("isolated dot-product build requires Linux ARM64", self.worker_script)
+
+    def test_worker_script_keeps_cpu_variant_default_for_existing_callers(self):
+        self.assertIn('CPU_VARIANT_MODE="$(normalize_mode "${RDT_BUILD_CPU_VARIANT:-ON}")"', self.worker_script)
+        self.assertIn('if [[ "$CPU_VARIANT_MODE" == ON ]]; then', self.worker_script)
+        self.assertIn('build_variant cpu OFF OFF OFF rdt_whisper_worker', self.worker_script)
+        self.assertIn("Skipping duplicate CPU variant", self.worker_script)
+
+    def test_backend_environment_capture_is_syntactically_valid_and_pins_system_packages(self):
+        source = (ROOT / "rdt_connect/scripts/native_backend_bundle_environment.py").read_text(encoding="utf-8")
+        compile(source, "native_backend_bundle_environment.py", "exec")
+        self.assertIn('"dpkg-query", "--show"', source)
+        self.assertIn('toolchain["dpkg_inventory_sha256"]', source)
+        self.assertIn('toolchain["nvcc"]', source)
+        self.assertIn('toolchain["glslc"]', source)
+
+    def test_reused_bundle_still_runs_model_and_installer_qualification(self):
+        model_step = self.workflow.split(
+            "      - name: Verify and cache the approved Large-v3-Turbo GGML artifact\n", 1
+        )[1].split("      - name:", 1)[0]
+        self.assertNotIn("if:", model_step)
+        app_steps = self.workflow.split("      - name: Install locked frontend dependencies\n", 1)[1]
+        self.assertIn("npx --no-install tauri build", app_steps)
+        self.assertIn(".deb", app_steps)
+        self.assertIn("AppImage", app_steps)
+
+
+class WindowsBackendBundleInputContractTests(unittest.TestCase):
+    def test_windows_hardware_regression_steps_export_test_package_path(self):
+        for workflow_name in (
+            "windows-arm64-installer.yml",
+            "windows-x64-installer.yml",
+        ):
+            workflow = (
+                ROOT / ".github/workflows" / workflow_name
+            ).read_text(encoding="utf-8")
+
+            title = (
+                "      - name: Run W/L hardware benchmark and OOM regression tests"
+            )
+            start = workflow.index(title)
+            end = workflow.index("\n      - name:", start + len(title))
+            step = workflow[start:end]
+
+            pythonpath_line = next(
+                (
+                    line.partition("PYTHONPATH:")[2].strip().strip("'")
+                    for line in step.splitlines()
+                    if "PYTHONPATH:" in line
+                ),
+                "",
+            )
+            self.assertTrue(pythonpath_line, workflow_name)
+            self.assertIn("rdt-test-deps", pythonpath_line, workflow_name)
+            normalized_pythonpath = pythonpath_line.replace("\\", "/").lower()
+            self.assertIn(
+                "${{ github.workspace }}/backend/whisper_cpp",
+                normalized_pythonpath,
+                workflow_name,
+            )
+            self.assertIn(
+                "python -m unittest discover -s backend/whisper_cpp/tests "
+                "-p 'test_*.py' -v",
+                step,
+                workflow_name,
+            )
+
+    def test_windows_native_process_diagnostic_formats_before_write_host(self):
+        script = (
+            ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("$candidateMessage = (", script)
+        self.assertIn(
+            ") -f $uniqueCandidatePaths.Count, $FilePath",
+            script,
+        )
+        self.assertIn("Write-Host $candidateMessage", script)
+        self.assertNotIn(
+            '      Write-Host (\n'
+            '        "Native process resolved {0} executable candidates; selected first " +\n',
+            script,
+        )
+
+    def test_embedded_checker_resolves_tauri_root_from_its_script_location(self):
+        checker = (
+            ROOT / "rdt_connect/scripts/check-embedded-rdt-voice.mjs"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            'import { fileURLToPath } from "node:url";',
+            checker,
+        )
+        self.assertIn(
+            "const scriptDir = path.dirname(fileURLToPath(import.meta.url));",
+            checker,
+        )
+        self.assertIn(
+            'const base = path.resolve(scriptDir, "..");',
+            checker,
+        )
+        self.assertNotIn("const base = process.cwd();", checker)
+
+    def test_linux_pci_inventory_is_fingerprinted_for_all_four_targets(self):
+        expected_path = "backend/whisper_cpp/device_inventory.py"
+        for platform_name, architecture in (
+            ("linux", "x64"),
+            ("linux", "ARM64"),
+            ("windows", "x64"),
+            ("windows", "ARM64"),
+        ):
+            with self.subTest(platform=platform_name, architecture=architecture):
+                sources = MODULE.source_paths_for_target(
+                    platform_name, architecture
+                )
+                self.assertIn(expected_path, sources)
+
+    def test_windows_backend_cache_excludes_per_run_generated_r99_web_resources(self):
+        self.assertEqual(
+            MODULE.BUNDLE_PATHS["windows"],
+            [
+                "rdt_connect/src-tauri/resources/rdt_voice_backend",
+                "rdt_connect/src-tauri/resources/windows-third-party-notices",
+                "rdt_connect/src-tauri/resources/windows_installation_guide",
+            ],
+        )
+
+    def test_windows_bundle_source_inventory_contains_real_guide_and_packaging_helpers(self):
+        sources = MODULE.source_paths_for_target("windows", "x64")
+        self.assertIn("rdt_connect/windows-package/guide", sources)
+        self.assertNotIn("backend/windows-package/guide", sources)
+        self.assertIn("rdt_connect/scripts/patch_windows_desktop_backend.py", sources)
+        self.assertNotIn(".github/workflows/windows-arm64-installer.yml", sources)
+        self.assertNotIn("backend/windows/requirements-windows-arm64.txt", sources)
+
+    def test_windows_packager_preserves_generated_dev13_r99_resources(self):
+        script = (ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1").read_text(encoding="utf-8")
+        self.assertIn("prepare-embedded-rdt-voice.mjs", script)
+        self.assertIn("check-embedded-rdt-voice.mjs", script)
+        self.assertIn("$embeddedWeb = Join-Path $ResourceRoot 'rdt_voice_web'", script)
+        self.assertIn("$embeddedWebManifest = Join-Path $ResourceRoot 'rdt_voice_web_manifest.json'", script)
+        self.assertNotIn("$RepoRoot 'index.html'", script)
+        self.assertNotIn("$RepoRoot 'worker.js'", script)
+        self.assertNotIn("$RepoRoot 'pcm-worklet.js'", script)
+        self.assertNotIn("$promote += 'rdt_voice_web'", script)
+
+
+class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.root = ROOT
+        self.linux = (ROOT / ".github/workflows/linux-native-qualification.yml").read_text(encoding="utf-8")
+        self.windows_x64 = (ROOT / ".github/workflows/windows-x64-installer.yml").read_text(encoding="utf-8")
+        self.windows_arm64 = (ROOT / ".github/workflows/windows-arm64-installer.yml").read_text(encoding="utf-8")
+        self.orchestrator = (ROOT / ".github/workflows/windows-linux-native-qualification.yml").read_text(encoding="utf-8")
+
+    def test_linux_appimage_excludes_host_nvidia_driver_library(self):
+        appimage_step = self.linux.split(
+            "      - name: Build Linux Debian and signed AppImage artifacts (no publish)\n",
+            1,
+        )[1].split("      - name:", 1)[0]
+        self.assertIn(
+            'LINUXDEPLOY_EXCLUDED_LIBRARIES: "libcuda.so*"',
+            appimage_step,
+        )
+        self.assertIn(r"libcuda\.so(\.[0-9]+)*", appimage_step)
+        self.assertIn(
+            "signed AppImage contains host NVIDIA driver library libcuda",
+            appimage_step,
+        )
+
+    def test_linux_download_failure_falls_back_to_build_instead_of_failing_the_job(self):
+        download = self.linux.split("      - name: Download reusable Linux backend bundle\n", 1)[1].split("      - name:", 1)[0]
+        stage = self.linux.split("      - name: Verify and stage reusable Linux backend bundle\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("id: backend-bundle-download", download)
+        self.assertIn("continue-on-error: true", download)
+        self.assertIn("steps.backend-bundle-download.outcome == 'success'", stage)
+        self.assertIn("artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}", download)
+        self.assertNotIn("name: ${{ steps.backend-bundle-candidate.outputs.artifact_name }}", download)
+        self.assertIn("steps.backend-bundle-stage.outcome != 'success'", self.linux)
+
+    def test_windows_x64_and_arm64_have_permanent_seven_day_backend_bundle_artifacts(self):
+        for workflow, architecture in ((self.windows_x64, "x64"), (self.windows_arm64, "ARM64")):
+            self.assertIn(f"rdt-connect-backend-bundle-windows-{architecture}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}", workflow)
+            self.assertIn("retention-days: 7", workflow)
+            self.assertIn("name: Upload reusable native backend bundle", workflow)
+            self.assertIn("id: backend-bundle-stage", workflow)
+            download = workflow.split("      - name: Download reusable Windows ", 1)[1].split("      - name:", 1)[0]
+            self.assertIn("artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}", download)
+            self.assertNotIn("name: ${{ steps.backend-bundle-candidate.outputs.artifact_name }}", download)
+            self.assertIn("steps.backend-bundle-stage.outcome != 'success'", workflow)
+            self.assertIn("steps.backend-bundle-build.outcome == 'success'", workflow)
+
+    def test_windows_toolkit_installs_are_skipped_only_after_verified_backend_bundle_stage(self):
+        for workflow, install_name in ((self.windows_x64, "Install CUDA 13.5 toolkit (no NVIDIA driver)"), (self.windows_arm64, "Stage pinned native ARM64 CUDA runtime (no compiler or driver)")):
+            step = workflow.split(f"      - name: {install_name}\n", 1)[1].split("      - name:", 1)[0]
+            self.assertIn("if: ${{ steps.backend-bundle-stage.outcome != 'success' }}", step)
+
+    def test_current_r99_resources_are_regenerated_even_when_backend_bundle_is_reused(self):
+        for workflow, label in ((self.windows_x64, "Generate and verify embedded Dev13/R99 Voice resources (Windows x64)"), (self.windows_arm64, "Generate and verify embedded Dev13/R99 Voice resources (Windows ARM64)")):
+            step = workflow.split(f"      - name: {label}\n", 1)[1].split("      - name:", 1)[0]
+            self.assertNotIn("if:", step)
+            self.assertIn("generate-embedded-rdt-voice.py", step)
+        self.assertNotIn("rdt_voice_web", MODULE.BUNDLE_PATHS["windows"])
+        self.assertNotIn("site", MODULE.SOURCE_PATHS["linux"])
+        self.assertNotIn("rdt_connect/src-tauri/resources/rdt_voice_web_manifest.json", MODULE.SOURCE_PATHS["linux"])
+
+    def test_windows_x64_caller_grants_actions_read_for_cross_run_artifact_discovery(self):
+        job = self.orchestrator.split("  windows-x64:\n", 1)[1].split("  windows-arm64:", 1)[0]
+        self.assertIn("permissions:\n      actions: read\n      contents: read", job)
+
+    def test_runner_identity_remains_exact_for_provider_release_and_image_version(self):
+        self.assertIn('"release": platform.release()', (ROOT / "rdt_connect/scripts/native_backend_bundle_artifact.py").read_text(encoding="utf-8"))
+        self.assertIn('"image_version": os.environ.get("ImageVersion", "")', (ROOT / "rdt_connect/scripts/native_backend_bundle_artifact.py").read_text(encoding="utf-8"))
+
+    def test_windows_bundle_source_inventory_tracks_arm64_cuda_builder(self):
+        x64_sources = MODULE.source_paths_for_target("windows", "x64")
+        arm64_sources = MODULE.source_paths_for_target("windows", "ARM64")
+        self.assertNotIn(".github/scripts/build-windows-arm64-cuda-worker.ps1", x64_sources)
+        self.assertIn(".github/scripts/build-windows-arm64-cuda-worker.ps1", arm64_sources)
+
+    def test_backend_bundle_fingerprints_exclude_test_only_files_and_other_architecture_workflows(self):
+        linux_sources = MODULE.source_paths_for_target("linux", "x64")
+        win_x64_sources = MODULE.source_paths_for_target("windows", "x64")
+        win_arm64_sources = MODULE.source_paths_for_target("windows", "ARM64")
+        self.assertIn("backend/whisper_cpp/worker", linux_sources)
+        self.assertIn("LICENSE", linux_sources)
+        self.assertIn("LICENSE_HISTORY.md", linux_sources)
+        self.assertNotIn("backend/whisper_cpp/tests", linux_sources)
+        self.assertNotIn("backend/linux/tests", linux_sources)
+        self.assertIn("LICENSE", win_x64_sources)
+        self.assertIn("LICENSE_HISTORY.md", win_x64_sources)
+        self.assertIn(".github/workflows/windows-x64-installer.yml", win_x64_sources)
+        self.assertNotIn(".github/workflows/windows-arm64-installer.yml", win_x64_sources)
+        self.assertIn(".github/workflows/windows-arm64-installer.yml", win_arm64_sources)
+        self.assertNotIn(".github/workflows/windows-x64-installer.yml", win_arm64_sources)
+        self.assertNotIn("backend/windows/requirements-windows-arm64.txt", win_x64_sources)
+        self.assertNotIn("backend/windows/requirements-windows-x64.txt", win_arm64_sources)
+
+
+
+class PackagedBenchmarkFixtureFingerprintContractTests(unittest.TestCase):
+    def test_benchmark_fixture_is_explicitly_fingerprinted_for_all_targets(self):
+        fixture = "backend/whisper_cpp/tests/fixtures/smoke-multilingual-16k-mono.wav"
+        for platform_name, architecture in (
+            ("linux", "x64"),
+            ("linux", "ARM64"),
+            ("windows", "x64"),
+            ("windows", "ARM64"),
+        ):
+            with self.subTest(platform=platform_name, architecture=architecture):
+                self.assertIn(
+                    fixture,
+                    MODULE.source_paths_for_target(platform_name, architecture),
+                )
+
+
+
+class LinuxComponentCacheSourceInventoryTests(unittest.TestCase):
+    def test_linux_component_cache_controller_is_part_of_full_bundle_fingerprint(self):
+        sources = MODULE.source_paths_for_target("linux", "x64")
+        self.assertIn(".github/scripts/prepare-linux-worker-component.sh", sources)
+        self.assertIn("rdt_connect/scripts/native_backend_component_cache.py", sources)
+
+if __name__ == "__main__":
+    unittest.main()

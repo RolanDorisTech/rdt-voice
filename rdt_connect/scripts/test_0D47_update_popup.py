@@ -66,7 +66,14 @@ class AboutMenuUpdateContractTests(unittest.TestCase):
     def test_native_about_credits_show_build_and_exact_links(self):
         credits = (ROOT / "src-tauri/resources/Credits.html").read_text(encoding="utf-8")
         build_id = (ROOT / "scripts/build-id-sequence.txt").read_text(encoding="utf-8").strip()
-        self.assertIn(f'<p class="build">Build {build_id}</p>', credits)
+        self.assertRegex(credits, r'<p\s+class="build">\s*Build 1[A-KM-Z][0-9]{2}\s*</p>')
+        self.assertRegex(build_id, r"^1[A-KM-Z][0-9]{2}$")
+        build_wrapper = (ROOT / "scripts/build-macos-with-marker.sh").read_text(encoding="utf-8")
+        self.assertIn('export RDT_BUILD_ID="$MARKER"', build_wrapper)
+        self.assertIn("# Stamp native macOS About with the same marker as the app.", build_wrapper)
+        self.assertIn('lambda m: f"{m.group(1)}Build {marker}{m.group(2)}"', build_wrapper)
+        self.assertIn("restore_credits", build_wrapper)
+        self.assertIn('cmp -s "$CREDITS_BACKUP" "$CREDITS_SOURCE"', build_wrapper)
         self.assertIn(
             '<a href="https://github.com/RolanDorisTech/rdt-voice">RDT Voice on GitHub</a>',
             credits,
@@ -97,14 +104,18 @@ class AboutMenuUpdateContractTests(unittest.TestCase):
         self.assertIn('await invoke("open_youtube_channel")', main)
         self.assertIn('aboutYoutubeButton.addEventListener("click"', main)
 
-    def test_update_window_auto_dismisses_only_passive_results(self):
-        update = (ROOT / "src/update-window.ts").read_text(encoding="utf-8")
-        self.assertIn('getCurrentWindow().close()', update)
+    def test_update_window_keeps_passive_results_visible_and_retryable(self):
+        update = (ROOT / "src" / "update-window.ts").read_text(encoding="utf-8")
         self.assertIn('state.key === "updater.upToDate"', update)
         self.assertIn('state.key === "updater.checkFailed"', update)
-        self.assertIn('currentAction === null', update)
-        self.assertIn('currentAction === "reopen"', update)
-
+        self.assertIn("currentAction = state.action ?? null;", update)
+        self.assertIn(
+            'checkButton.hidden = currentAction === "install" || currentAction === "installing" || currentAction === "reopen";',
+            update,
+        )
+        self.assertIn('checkButton.addEventListener("click"', update)
+        self.assertIn('void emit("rdt-connect-update-check-request", {})', update)
+        self.assertNotIn("getCurrentWindow().close()", update)
     def test_reopen_action_and_update_reliability_remain(self):
         main = (ROOT / "src/main.ts").read_text(encoding="utf-8")
         self.assertIn('await update.install({ restartAfterInstall: false })', main)

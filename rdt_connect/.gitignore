@@ -8,7 +8,6 @@ src-tauri/resources/third_party_notices/
 # Generated macOS bundle resources and branding assets
 build/
 public/rdt-brand-icon.webp
-src-tauri/icons/icon.icns
 
 # Local-only backups and generated Python artifacts
 release-safety-backup-*/

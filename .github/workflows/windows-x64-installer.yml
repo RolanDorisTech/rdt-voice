@@ -1,0 +1,1732 @@
+name: RDT Connect Windows x64 Installer
+
+on:
+  workflow_call:
+  push:
+    branches:
+      - "windows-port-*"
+      - "windows-linux-dev11-parity-20261028"
+    paths:
+      - ".github/workflows/windows-x64-installer.yml"
+      - "rdt_connect/**"
+      - "backend/**"
+      - "site/**"
+      - "assets/**"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  updater-contract:
+    name: Fast Windows updater artifact contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Validate Tauri updater artifact contract
+        shell: bash
+        run: |
+          python3 - <<'PYCONTRACT'
+          import json
+          from pathlib import Path
+
+          config = json.loads(Path("rdt_connect/src-tauri/tauri.windows.conf.json").read_text())
+          workflow = Path(".github/workflows/windows-x64-installer.yml").read_text()
+          assert config.get("bundle", {}).get("createUpdaterArtifacts") is True, "Tauri updater artifacts must be enabled"
+          assert "*-setup.exe" in workflow, "Workflow must verify the actual NSIS setup executable"
+          assert '"$($installer.FullName).sig"' in workflow, "Workflow must verify the matching installer signature"
+          assert "$signature.sha256" in workflow, "Distribution must include the signature checksum"
+          print("PASS: Tauri v2 NSIS updater artifact contract")
+          PYCONTRACT
+
+  signing-preflight:
+    needs: updater-contract
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+      - name: Install dependencies for signing probe
+        working-directory: rdt_connect
+        shell: pwsh
+        run: npm ci
+      - name: Preflight updater signing secrets
+        working-directory: rdt_connect
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY_SHA256: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw 'Updater signing preflight failed: private-key secret is empty or unavailable.'
+          }
+          $keyText = $env:TAURI_SIGNING_PRIVATE_KEY.Trim()
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          try {
+            $keyBytes = [System.Text.Encoding]::UTF8.GetBytes($keyText)
+            $actualFingerprint = [Convert]::ToHexString($sha.ComputeHash($keyBytes))
+          } finally {
+            $sha.Dispose()
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_SHA256) -or
+              $actualFingerprint -ine $env:TAURI_SIGNING_PRIVATE_KEY_SHA256.Trim()) {
+            throw 'Updater signing preflight failed: supplied private key does not match the approved fingerprint.'
+          }
+          Remove-Variable keyText,keyBytes,actualFingerprint -ErrorAction SilentlyContinue
+          $probe = Join-Path $env:RUNNER_TEMP 'rdt-updater-signing-preflight.txt'
+          $signature = "$probe.sig"
+          try {
+            Set-Content -LiteralPath $probe -Value 'RDT updater signing preflight' -NoNewline -Encoding ascii
+            npm run tauri -- signer sign $probe
+            if ($LASTEXITCODE -ne 0) { throw 'Tauri could not sign the preflight probe with the configured secrets.' }
+            if (!(Test-Path -LiteralPath $signature) -or (Get-Item -LiteralPath $signature).Length -eq 0) {
+              throw 'Signing preflight produced no non-empty signature.'
+            }
+            Write-Host 'Updater signing preflight: PASS'
+          } finally {
+            Remove-Item -LiteralPath $probe,$signature -Force -ErrorAction SilentlyContinue
+          }
+
+  package:
+    needs: signing-preflight
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+
+      - name: Prepare Windows x64 FFmpeg (pinned LGPL shared build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $destination = Join-Path $env:RUNNER_TEMP 'rdt-ffmpeg-x64'
+          $downloader = Join-Path $env:GITHUB_WORKSPACE '.github/scripts/download-pinned-ffmpeg.ps1'
+          & $downloader -Architecture 'x64' -Destination $destination
+          if (-not (Test-Path -LiteralPath (Join-Path $destination 'ffmpeg.exe'))) {
+            throw 'Verified FFmpeg executable was not staged.'
+          }
+          "RDT_FFMPEG_DIR=$destination" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Set up native Rust x64 target
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Set up pinned native Python 3.13.16 (x64)
+        id: setup-python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.13.16'
+          architecture: 'x64'
+
+      - name: Verify shared lifetime statistics and packaging contract
+        run: python backend/whisper_cpp/tests/test_lifetime_statistics.py
+
+      - name: Resolve pinned Windows x64 backend dependencies (metadata only)
+        id: backend-bundle-pins
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.4.363.0'
+          $vulkanUri = "https://sdk.lunarg.com/sdk/sha/$version/windows/vulkan_sdk.exe.json"
+          $vulkan = Invoke-RestMethod -Uri $vulkanUri
+          $expectedFile = "vulkansdk-windows-X64-$version.exe"
+          $vulkanSha = ([string]$vulkan.sha).ToLowerInvariant()
+          $pinnedVulkanSha = '94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141'
+          if ($vulkan.version -ne $version -or $vulkan.platform -ne 'windows' -or $vulkan.file -ne $expectedFile -or $vulkanSha -ne $pinnedVulkanSha) {
+            throw 'LunarG x64 Vulkan SDK metadata differs from the approved version/platform/file/SHA-256 pin.'
+          }
+          $cudaFile = 'cuda_13.5.0_windows_x86_64.exe'
+          $cudaBase = 'https://developer.download.nvidia.com/compute/cuda/13.5.0'
+          $checksums = Join-Path $env:RUNNER_TEMP 'rdt-cuda-13.5-metadata.md5sum.txt'
+          curl.exe --fail --location --retry 5 --retry-all-errors --retry-delay 5 --output $checksums "$cudaBase/docs/sidebar/md5sum.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve official NVIDIA CUDA installer checksum metadata.' }
+          $rows = @(Select-String -LiteralPath $checksums -SimpleMatch $cudaFile)
+          if ($rows.Count -ne 1) { throw "Expected exactly one NVIDIA checksum entry for $cudaFile; found $($rows.Count)." }
+          $match = [regex]::Match($rows[0].Line, '(?i)\b[0-9a-f]{32}\b')
+          if (-not $match.Success) { throw "Could not parse official CUDA MD5 for $cudaFile." }
+          $cudaMd5 = $match.Value.ToLowerInvariant()
+          $pins = Get-Content -LiteralPath 'backend/whisper_cpp/engine-pins.json' -Raw | ConvertFrom-Json
+          if ([string]$pins.source_commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned whisper.cpp commit is invalid.' }
+          "RDT_VULKAN_SDK_VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RDT_VULKAN_SDK_SHA256=$vulkanSha" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RDT_CUDA_INSTALLER_MD5=$cudaMd5" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "WHISPER_CPP_PIN=$($pins.source_commit)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Pinned backend dependency identities resolved: Vulkan $version; CUDA $cudaFile; whisper.cpp $($pins.source_commit)."
+
+      - name: Capture Windows x64 backend bundle inputs before installation/build
+        id: backend-bundle-inputs
+        shell: pwsh
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'
+          New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+          $python = '${{ steps.setup-python.outputs.python-path }}'
+          & $python rdt_connect/scripts/native_backend_bundle_environment.py `
+            --platform windows --architecture x64 --python $python `
+            --whisper-commit $env:WHISPER_CPP_PIN `
+            --vulkan-sdk-version $env:RDT_VULKAN_SDK_VERSION `
+            --vulkan-sdk-sha256 $env:RDT_VULKAN_SDK_SHA256 `
+            --cuda-installer-md5 $env:RDT_CUDA_INSTALLER_MD5 `
+            --ffmpeg-dir $env:RDT_FFMPEG_DIR `
+            --requirements-lock backend/windows/requirements-windows-x64.txt `
+            --output (Join-Path $bundleDir 'environment.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not capture the exact Windows x64 backend environment.' }
+          & $python rdt_connect/scripts/native_backend_bundle_artifact.py prepare `
+            --repo-root $env:GITHUB_WORKSPACE --platform windows --architecture x64 `
+            --environment-json (Join-Path $bundleDir 'environment.json') `
+            --output (Join-Path $bundleDir 'inputs.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fingerprint Windows x64 backend bundle inputs.' }
+
+      - name: Find reusable Windows x64 backend bundle
+        id: backend-bundle-candidate
+        shell: pwsh
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python rdt_connect/scripts/native_backend_bundle_artifact.py select `
+            --artifact-name rdt-connect-backend-bundle-windows-x64 `
+            --job-name package --job-step-name 'Upload reusable native backend bundle'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 backend bundle candidate discovery failed unexpectedly.' }
+
+      - name: Test bounded artifact ZIP extraction
+        shell: pwsh
+        run: .github/scripts/test-extract-verified-actions-artifact.ps1
+
+      - name: Download reusable Windows x64 backend bundle
+        id: backend-bundle-download
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/candidate-raw
+          skip-decompress: true
+          digest-mismatch: error
+          run-id: ${{ steps.backend-bundle-candidate.outputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Extract digest-verified Windows x64 backend bundle archive
+        id: extract-x64-backend-bundle-artifact
+        if: steps.backend-bundle-download.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .github/scripts/extract-verified-actions-artifact.ps1 `
+            -ArchiveDirectory (Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle/candidate-raw') `
+            -DestinationDirectory (Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle/candidate')
+
+      - name: Verify and stage reusable Windows x64 backend bundle
+        id: backend-bundle-stage
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.extract-x64-backend-bundle-artifact.outcome == 'success' }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'
+          python rdt_connect/scripts/native_backend_bundle_artifact.py stage `
+            --repo-root $env:GITHUB_WORKSPACE `
+            --inputs (Join-Path $bundleDir 'inputs.json') `
+            --manifest (Join-Path $bundleDir 'candidate/native-backend-bundle-manifest.json') `
+            --archive (Join-Path $bundleDir 'candidate/native-backend-bundle.zip') `
+            --expected-run-id '${{ steps.backend-bundle-candidate.outputs.run_id }}' `
+            --expected-attempt '${{ steps.backend-bundle-candidate.outputs.run_attempt }}' `
+            --expected-ref $env:GITHUB_REF --expected-repository $env:GITHUB_REPOSITORY `
+            --expected-job-id package --expected-job-name package `
+            --expected-commit-sha '${{ steps.backend-bundle-candidate.outputs.commit_sha }}' `
+            --artifact-id '${{ steps.backend-bundle-candidate.outputs.artifact_id }}' `
+            --upload-directory (Join-Path $bundleDir 'upload')
+          if ($LASTEXITCODE -ne 0) { throw 'Verified Windows x64 backend bundle staging failed; rebuilding this target.' }
+
+      - name: Install pinned Windows x64 Vulkan SDK
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.4.363.0'
+          $installer = Join-Path $env:RUNNER_TEMP 'vulkan-sdk-x64.exe'
+          $sdkRoot = Join-Path $env:RUNNER_TEMP "VulkanSDK-$version"
+          $download = "https://sdk.lunarg.com/sdk/download/$version/windows/vulkan_sdk.exe"
+          $checksumUri = "https://sdk.lunarg.com/sdk/sha/$version/windows/vulkan_sdk.exe.json"
+
+          $checksum = Invoke-RestMethod -Uri $checksumUri
+          $expectedFile = "vulkansdk-windows-X64-$version.exe"
+          if ($checksum.version -ne $version) {
+            throw "LunarG checksum version mismatch: expected $version; got '$($checksum.version)'."
+          }
+          if ($checksum.platform -ne 'windows') {
+            throw "LunarG checksum platform mismatch: expected windows; got '$($checksum.platform)'."
+          }
+          if ($checksum.file -ne $expectedFile) {
+            throw "LunarG checksum filename mismatch: expected '$expectedFile'; got '$($checksum.file)'."
+          }
+          $expected = ([string]$checksum.sha).ToLowerInvariant()
+          if ($expected -ne $env:RDT_VULKAN_SDK_SHA256) { throw 'LunarG Vulkan SDK SHA changed after cache fingerprint capture.' }
+          $pinnedSha256 = '94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141'
+          if ($expected -ne $pinnedSha256) {
+            throw "LunarG Vulkan SDK checksum differs from the approved x64 pin. Expected $pinnedSha256; got $expected."
+          }
+          if ($expected -notmatch '^[0-9a-f]{64}$') {
+            throw "LunarG returned an invalid SHA-256 for Vulkan SDK $version."
+          }
+
+          Invoke-WebRequest -Uri $download -OutFile $installer
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Vulkan SDK SHA-256 mismatch. Expected $expected; got $actual."
+          }
+          Write-Host "VULKAN_SDK_VERSION=$version"
+          Write-Host "VULKAN_SDK_SHA256=$actual"
+
+          & $installer --root $sdkRoot --accept-licenses --default-answer --confirm-command install
+          if ($LASTEXITCODE -ne 0) {
+            throw "Vulkan SDK $version x64 installation failed with exit code $LASTEXITCODE."
+          }
+
+          $glslc = Join-Path $sdkRoot 'Bin/glslc.exe'
+          if (-not (Test-Path -LiteralPath $glslc -PathType Leaf)) {
+            throw "Vulkan SDK installed without expected shader compiler: $glslc"
+          }
+
+          $env:VULKAN_SDK = $sdkRoot
+          "VULKAN_SDK=$sdkRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          & $glslc --version
+          if ($LASTEXITCODE -ne 0) { throw 'Vulkan shader compiler verification failed.' }
+
+      - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = 'cuda_13.5.0_windows_x86_64.exe'
+          $base = 'https://developer.download.nvidia.com/compute/cuda/13.5.0'
+          $installer = Join-Path $env:RUNNER_TEMP $file
+          $checksums = Join-Path $env:RUNNER_TEMP 'cuda-13.5-md5sum.txt'
+          Write-Host "CUDA_INSTALLER=$file"
+          curl.exe --fail --location --retry 5 --retry-all-errors --retry-delay 10 --output $installer "$base/local_installers/$file"
+          if ($LASTEXITCODE -ne 0) { throw "CUDA installer download failed: $LASTEXITCODE" }
+          curl.exe --fail --location --retry 5 --retry-all-errors --output $checksums "$base/docs/sidebar/md5sum.txt"
+          if ($LASTEXITCODE -ne 0) { throw "CUDA checksum download failed: $LASTEXITCODE" }
+          $line = Select-String -LiteralPath $checksums -SimpleMatch $file | Select-Object -First 1
+          if ($null -eq $line) { throw "NVIDIA checksum entry not found for $file" }
+          $match = [regex]::Match($line.Line, '(?i)\b[0-9a-f]{32}\b')
+          if (-not $match.Success) { throw "Could not parse NVIDIA MD5 entry for $file" }
+          $expected = $match.Value.ToLowerInvariant()
+          if ($expected -ne $env:RDT_CUDA_INSTALLER_MD5) { throw 'NVIDIA CUDA installer MD5 changed after cache fingerprint capture.' }
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm MD5).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "CUDA installer checksum mismatch. Expected $expected; got $actual." }
+          Write-Host "CUDA_INSTALLER_MD5=$actual"
+          $cudaLogDirectory = Join-Path $env:RUNNER_TEMP 'rdt-cuda-installer-logs'
+          New-Item -ItemType Directory -Path $cudaLogDirectory -Force | Out-Null
+          $installerArgs = @('-s', 'nvcc_13.5', 'nvvm_13.5', 'nvptxcompiler_13.5', 'visual_studio_integration_13.5', 'cudart_13.5', 'cccl_13.5', 'crt_13.5', 'cublas_13.5', 'cublas_dev_13.5')
+          $installerStdout = Join-Path $cudaLogDirectory 'cuda-installer.stdout.txt'
+          $installerStderr = Join-Path $cudaLogDirectory 'cuda-installer.stderr.txt'
+          $manifestPath = Join-Path $cudaLogDirectory 'cuda-installer-diagnostics.txt'
+          $installerStartedAt = Get-Date
+          $installerFinishedAt = $null
+          $installerProcess = $null
+          $installerLaunchError = $null
+
+          Write-Host "CUDA_INSTALLER_ARGUMENTS=$($installerArgs -join ' ')"
+          Write-Host "CUDA_INSTALLER_STARTED_AT=$($installerStartedAt.ToString('o'))"
+
+          try {
+            $installerProcess = Start-Process -FilePath $installer -ArgumentList $installerArgs -NoNewWindow -Wait -PassThru -RedirectStandardOutput $installerStdout -RedirectStandardError $installerStderr
+          }
+          catch {
+            $installerLaunchError = $_.Exception.ToString()
+            Write-Host "CUDA_INSTALLER_LAUNCH_ERROR=$installerLaunchError"
+          }
+          finally {
+            $installerFinishedAt = Get-Date
+          }
+
+          $installerExitCode = $null
+          if ($null -ne $installerProcess) {
+            $installerExitCode = $installerProcess.ExitCode
+          }
+
+          # NVIDIA's bootstrapper may write logs outside the runner's TEMP directory.
+          # Search the common NVIDIA setup locations and Windows setup locations, with a
+          # 24-hour window so files with coarse or delayed timestamps are still captured.
+          $scanCutoff = $installerStartedAt.AddHours(-24)
+          $logRoots = @(
+            $cudaLogDirectory,
+            $env:TEMP,
+            "$env:LOCALAPPDATA\Temp",
+            "$env:ProgramData\NVIDIA Corporation",
+            "$env:ProgramFiles\NVIDIA Corporation\Installer2",
+            "${env:ProgramFiles(x86)}\NVIDIA Corporation\Installer2",
+            "$env:ProgramFiles\NVIDIA GPU Computing Toolkit\CUDA",
+            "$env:windir\Temp",
+            "$env:windir\INF",
+            "C:\NVIDIA"
+          ) | Where-Object {
+            $_ -and (Test-Path -LiteralPath $_ -PathType Container)
+          } | Select-Object -Unique
+
+          $installerLogs = @(
+            foreach ($logRoot in $logRoots) {
+              Get-ChildItem -LiteralPath $logRoot -File -Recurse -Force -ErrorAction SilentlyContinue |
+                Where-Object {
+                  $_.FullName -notlike "$cudaLogDirectory\*" -and
+                  $_.LastWriteTime -ge $scanCutoff -and
+                  ($_.Extension -match '^\.(log|txt|xml|json|nvi|nvx)$' -or
+                   $_.Name -match '(?i)(setupapi|setup|install|cuda|nvidia|error|log)')
+                }
+            }
+          ) | Sort-Object LastWriteTime -Descending | Select-Object -First 100
+
+          $copiedCount = 0
+          $copyIndex = 0
+          foreach ($log in $installerLogs) {
+            $copyIndex++
+            $destination = Join-Path $cudaLogDirectory (
+              "{0:D3}-{1}-{2}" -f $copyIndex, [guid]::NewGuid().ToString('N'), $log.Name
+            )
+            try {
+              Copy-Item -LiteralPath $log.FullName -Destination $destination -ErrorAction Stop
+              $copiedCount++
+              Write-Host "CUDA_INSTALLER_LOG_COPIED=$($log.FullName)"
+            }
+            catch {
+              Write-Host "CUDA_LOG_COPY_WARNING=$($log.FullName): $($_.Exception.Message)"
+            }
+          }
+
+          $manifestLines = [System.Collections.Generic.List[string]]::new()
+          $manifestLines.Add("installer=$installer")
+          $manifestLines.Add("installer_arguments=$($installerArgs -join ' ')")
+          $manifestLines.Add("installer_started_at=$($installerStartedAt.ToString('o'))")
+          $manifestLines.Add("installer_finished_at=$($installerFinishedAt.ToString('o'))")
+          $manifestLines.Add("installer_exit_code=$installerExitCode")
+          $manifestLines.Add("installer_launch_error=$installerLaunchError")
+          $manifestLines.Add("scan_cutoff=$($scanCutoff.ToString('o'))")
+          $manifestLines.Add("log_files_found=$($installerLogs.Count)")
+          $manifestLines.Add("log_files_copied=$copiedCount")
+          $manifestLines.Add("")
+          $manifestLines.Add("SEARCH_ROOTS")
+          foreach ($logRoot in $logRoots) {
+            $manifestLines.Add("ROOT=$logRoot")
+            try {
+              $rootEntries = Get-ChildItem -LiteralPath $logRoot -Force -ErrorAction SilentlyContinue |
+                Select-Object -First 50
+              foreach ($entry in $rootEntries) {
+                $manifestLines.Add(
+                  ("  {0} | {1:o} | {2}" -f $entry.FullName, $entry.LastWriteTime, $entry.Length)
+                )
+              }
+            }
+            catch {
+              $manifestLines.Add("  INVENTORY_ERROR=$($_.Exception.Message)")
+            }
+          }
+          $manifestLines.Add("")
+          $manifestLines.Add("MATCHED_INSTALLER_LOGS")
+          foreach ($log in $installerLogs) {
+            $manifestLines.Add(
+              ("{0:o} | {1} | {2} bytes" -f $log.LastWriteTime, $log.FullName, $log.Length)
+            )
+          }
+          $manifestLines | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+
+          Write-Host "CUDA_INSTALLER_LOG_FILES_FOUND=$($installerLogs.Count)"
+          Write-Host "CUDA_INSTALLER_LOG_FILES_COPIED=$copiedCount"
+          Write-Host "CUDA_INSTALLER_DIAGNOSTIC_MANIFEST=$manifestPath"
+
+          if ($null -eq $installerProcess) {
+            throw "CUDA toolkit installer could not be started. See cuda-installer-diagnostics.txt: $installerLaunchError"
+          }
+          Write-Host "CUDA_INSTALLER_EXIT_CODE=$($installerProcess.ExitCode)"
+          if ($installerProcess.ExitCode -notin @(0, 3010)) { throw "CUDA toolkit installer failed: $($installerProcess.ExitCode)" }
+          $defaultRoot = Join-Path $env:ProgramFiles 'NVIDIA GPU Computing Toolkit\CUDA\v13.5'
+          $registryRoot = 'HKLM:\SOFTWARE\NVIDIA Corporation\GPU Computing Toolkit\CUDA\v13.5'
+          $registryInstall = (Get-ItemProperty -LiteralPath $registryRoot -ErrorAction SilentlyContinue).InstallDir
+          $roots = @($env:CUDA_PATH, $env:CUDA_PATH_V13_5, [Environment]::GetEnvironmentVariable("CUDA_PATH","Machine"), [Environment]::GetEnvironmentVariable("CUDA_PATH_V13_5","Machine"), $registryInstall, $defaultRoot) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique
+          $toolkitParent = Join-Path $env:ProgramFiles 'NVIDIA GPU Computing Toolkit\CUDA'
+          if (Test-Path -LiteralPath $toolkitParent -PathType Container) {
+            $roots += Get-ChildItem -LiteralPath $toolkitParent -Directory | Where-Object { $_.Name -match "13\.5" } | Select-Object -ExpandProperty FullName
+          }
+          $roots = @($roots | Select-Object -Unique)
+          $layoutLines = [System.Collections.Generic.List[string]]::new()
+          $layoutLines.Add("CUDA_DEFAULT_ROOT=$defaultRoot")
+          $inventoryPatterns = @(
+            $defaultRoot,
+            "$env:ProgramFiles\NVIDIA Corporation\Installer2\nvcc_13.5.*",
+            "$env:ProgramFiles\NVIDIA Corporation\Installer2\nvvm_13.5.*",
+            "$env:ProgramFiles\NVIDIA Corporation\Installer2\nvptxcompiler_13.5.*",
+            "$env:ProgramFiles\NVIDIA Corporation\Installer2\visual_studio_integration_13.5.*",
+            "$env:windir\Temp\*\cuda_nvcc\nvcc"
+          )
+          foreach ($pattern in $inventoryPatterns) {
+            $layoutLines.Add("SEARCH_PATTERN=$pattern")
+            try {
+              $entries = Get-ChildItem -Path $pattern -Force -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -First 400
+              foreach ($entry in $entries) {
+                if ($entry.PSIsContainer) {
+                  $layoutLines.Add("DIR=$($entry.FullName)")
+                } else {
+                  $layoutLines.Add("FILE=$($entry.FullName)|$($entry.Length)")
+                }
+              }
+            } catch {
+              $layoutLines.Add("SEARCH_ERROR=$($_.Exception.Message)")
+            }
+          }
+          $layoutPath = Join-Path $cudaLogDirectory 'nvcc-install-layout.txt'
+          Set-Content -LiteralPath $layoutPath -Value $layoutLines -Encoding utf8
+          Write-Host "CUDA_NVCC_LAYOUT_DIAGNOSTICS=$layoutPath"
+          $cudaRoot = $null
+          $nvcc = $null
+          $defaultNvcc = Join-Path $defaultRoot 'bin\nvcc.exe'
+          $defaultNvccExists = Test-Path -LiteralPath $defaultNvcc -PathType Leaf
+          Write-Host "CUDA_NVCC_DEFAULT_PATH=$defaultNvcc"
+          Write-Host "CUDA_NVCC_DEFAULT_PATH_EXISTS=$defaultNvccExists"
+          if ($defaultNvccExists) {
+            $cudaRoot = $defaultRoot
+            $nvcc = $defaultNvcc
+          }
+          if (-not $nvcc) {
+            foreach ($candidate in $roots) {
+              $candidateNvcc = Join-Path $candidate 'bin\nvcc.exe'
+              if (Test-Path -LiteralPath $candidateNvcc -PathType Leaf) {
+                $cudaRoot = $candidate
+                $nvcc = $candidateNvcc
+                break
+              }
+            }
+          }
+          if (-not $nvcc) {
+            foreach ($candidate in $roots) {
+              $compiler = Get-ChildItem -LiteralPath $candidate -Filter 'nvcc.exe' -File -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($null -ne $compiler) { $cudaRoot = $candidate; $nvcc = $compiler.FullName; break }
+            }
+          }
+          if (-not $nvcc) {
+            Write-Host "CUDA_ROOT_CANDIDATES=$($roots -join `"; `")"
+            if (Test-Path -LiteralPath $toolkitParent) { Get-ChildItem -LiteralPath $toolkitParent -Force | Select-Object -ExpandProperty FullName | Write-Host }
+            throw "CUDA 13.5 installer returned success but nvcc.exe was not installed. Inspect NVIDIA installer logs on this runner."
+          }
+          Write-Host "CUDA_NVCC_PATH=$nvcc"
+          $nvccOutput = & $nvcc --version
+          if ($LASTEXITCODE -ne 0 -or ($nvccOutput -join "`n") -notmatch "release 13\.5") { throw "CUDA compiler is not verified as version 13.5: $($nvccOutput -join `"; `")" }
+          $nvvmCompiler = Join-Path $cudaRoot 'nvvm\bin\cicc.exe'
+          if (-not (Test-Path -LiteralPath $nvvmCompiler -PathType Leaf)) {
+            throw "CUDA NVVM compiler is missing: $nvvmCompiler. The nvvm_13.5 installer component is required."
+          }
+          Write-Host "CUDA_NVVM_COMPILER=$nvvmCompiler"
+          $nvccOutput
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "Visual Studio locator is missing: $vswhere"
+          }
+          $vsInstallation = & $vswhere -latest -products '*' -requires 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' -version '[18.0,19.0)' -property installationPath
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$vsInstallation)) {
+            throw 'Visual Studio 2026 x64 C++ tools were not located by vswhere.'
+          }
+          $cudaBuildCustomizations = Join-Path $vsInstallation 'MSBuild\Microsoft\VC\v180\BuildCustomizations'
+          $cudaVsProps = Join-Path $cudaBuildCustomizations 'CUDA 13.5.props'
+          if (-not (Test-Path -LiteralPath $cudaVsProps -PathType Leaf)) {
+            throw "CUDA 13.5 Visual Studio integration props are missing: $cudaVsProps"
+          }
+          Write-Host "CUDA_VS_BUILD_CUSTOMIZATIONS=$cudaBuildCustomizations"
+          Write-Host "CUDA_VS_INTEGRATION_PROPS=$cudaVsProps"
+          "CUDA_PATH=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "CUDA_PATH_V13_5=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "CUDAToolkit_ROOT=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "$((Split-Path -Path $nvcc -Parent))" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Upload CUDA installer diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-x64-cuda-installer-diagnostics
+          path: ${{ runner.temp }}/rdt-cuda-installer-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Generate and verify embedded Dev13/R99 Voice resources (Windows x64)
+        shell: pwsh
+        run: |
+          python rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded RDT Voice resource generation failed.' }
+      - name: Fetch exact pinned whisper.cpp for Windows x64 backend bundle (cache miss only)
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: pwsh
+        run: |
+          & .github/scripts/fetch-pinned-whisper-source.ps1 `
+            -RepoRoot $env:GITHUB_WORKSPACE `
+            -Destination (Join-Path $env:RUNNER_TEMP 'whisper.cpp')
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned whisper.cpp fetch/verification failed.' }
+
+      - name: Derive exact Windows x64 native CMake checkpoint identity
+        id: native_build_checkpoint_key
+        continue-on-error: true
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: pwsh
+        run: 'python rdt_connect/scripts/native_build_checkpoint.py key --repo-root $env:GITHUB_WORKSPACE --architecture
+          x64 --source (Join-Path $env:RUNNER_TEMP ''whisper.cpp'') --components ''cpu,cuda,vulkan'' --output $env:GITHUB_OUTPUT
+
+          '
+      - name: Restore resumable Windows x64 CMake build trees
+        id: native_build_checkpoint_restore
+        continue-on-error: true
+        if: ${{ steps.native_build_checkpoint_key.outputs.enabled == 'true' }}
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: "            ${{ runner.temp }}/rdt-x64-worker-cpu\n            ${{ runner.temp }}/rdt-x64-worker-cuda\n\
+            \            ${{ runner.temp }}/rdt-x64-worker-vulkan\n            ${{ runner.temp }}/rdt-windows-x64-cmake-checkpoint.json"
+          key: ${{ steps.native_build_checkpoint_key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt
+            }}
+          restore-keys: '${{ steps.native_build_checkpoint_key.outputs.cache_key_prefix }}-
+
+            '
+      - name: Verify restored Windows x64 CMake build trees; quarantine invalid state
+        id: native_build_checkpoint_verify
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        continue-on-error: true
+        if: ${{ steps.native_build_checkpoint_key.outputs.enabled == 'true' }}
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n& python rdt_connect/scripts/native_build_checkpoint.py verify --repo-root\
+          \ $env:GITHUB_WORKSPACE --architecture x64 --source (Join-Path $env:RUNNER_TEMP 'whisper.cpp') --components\
+          \ 'cpu,cuda,vulkan'\nif ($LASTEXITCODE -ne 0) {\n  $quarantine = Join-Path $env:RUNNER_TEMP 'rdt-x64-cmake-checkpoint-rejected-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT'\n\
+          \  New-Item -ItemType Directory -Force -Path $quarantine | Out-Null\n  $rejectedPaths = @(\n    'rdt-x64-worker-cpu'\n\
+          \    'rdt-x64-worker-cuda'\n    'rdt-x64-worker-vulkan'\n    'rdt-windows-x64-cmake-checkpoint.json'\n  )\n\
+          \  foreach ($relative in $rejectedPaths) {\n    $candidate = Join-Path $env:RUNNER_TEMP $relative\n    if (Test-Path\
+          \ -LiteralPath $candidate) {\n      Move-Item -LiteralPath $candidate -Destination $quarantine\n    }\n  }\n\
+          \  Write-Warning 'Restored CMake checkpoint failed validation; its files were quarantined and native builds\
+          \ will start from clean component directories.'\n}\n"
+      - name: Prepare exact Windows x64 cpu worker cache identity
+        id: worker_x64_cpu_inputs
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' }}
+        continue-on-error: true
+        env: &id001
+          RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cpu-inputs.json'\n\
+          & $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py prepare `\n  --repo-root $env:GITHUB_WORKSPACE\
+          \ `\n  --architecture x64 `\n  --component cpu `\n  --python $env:RDT_PYTHON `\n  --output $inputs\nif ($LASTEXITCODE\
+          \ -ne 0) { throw 'Windows x64 cpu worker input fingerprint preparation failed.' }\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ keys `\n  --inputs $inputs `\n  --github-output $env:GITHUB_OUTPUT\nif ($LASTEXITCODE -ne 0) { throw 'Windows\
+          \ x64 cpu worker cache key derivation failed.' }\nWrite-Host 'WINDOWS_WORKER_INPUTS=' $inputs\n"
+      - name: Restore reusable Windows x64 cpu worker artifact
+        id: worker_x64_cpu_cache_restore
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome
+          == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cpu
+          key: ${{ steps.worker_x64_cpu_inputs.outputs.worker_key }}
+          restore-keys: ${{ steps.worker_x64_cpu_inputs.outputs.worker_restore_prefix }}
+      - name: Verify cached Windows x64 cpu worker
+        id: worker_x64_cpu_cache_verify
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome
+          == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' }}
+        continue-on-error: true
+        env: *id001
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cpu-inputs.json'\n\
+          $cache = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-cache/x64/cpu'\n$destination = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-cache/x64/cpu'\nif (Test-Path -LiteralPath $destination) {\n  throw \"Refusing to overwrite\
+          \ cached-worker verification destination: $destination\"\n}\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ verify `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --cache-dir $cache `\n  --destination\
+          \ $destination `\n  --expected-architecture x64 `\n  --expected-component cpu `\n  --expected-repository $env:GITHUB_REPOSITORY\
+          \ `\n  --expected-ref $env:GITHUB_REF\nif ($LASTEXITCODE -ne 0) {\n  throw 'Cached Windows x64 cpu worker failed\
+          \ exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/cpu'\n"
+      - name: Build Windows x64 cpu worker only when cache is unavailable
+        id: worker_x64_cpu_build
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome
+          == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' && steps.worker_x64_cpu_cache_verify.outcome
+          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        continue-on-error: true
+        env: *id001
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$output = Join-Path $env:RUNNER_TEMP 'rdt-worker-built/x64/cpu'\nif (Test-Path\
+          \ -LiteralPath $output) { throw \"Refusing to overwrite worker build output: $output\" }\n& .\\rdt_connect\\\
+          scripts\\prepare-windows-bundle.ps1 `\n  -TargetArch 'x64' `\n  -Python $env:RDT_PYTHON `\n  -WhisperCppSource\
+          \ $env:WHISPER_CPP_SOURCE `\n  -WorkerOnly `\n  -WorkerVariant 'cpu' `\n  -WorkerOutputDirectory $output\n$worker\
+          \ = Join-Path $output 'rdt_whisper_worker.exe'\nif (-not (Test-Path -LiteralPath $worker -PathType Leaf)) {\n\
+          \  throw 'Windows x64 cpu build did not produce rdt_whisper_worker.exe.'\n}\n$workerHash = (Get-FileHash -LiteralPath\
+          \ $worker -Algorithm SHA256).Hash.ToLowerInvariant()\nWrite-Host 'WINDOWS_WORKER_BUILD_COMPLETE=x64/cpu'\nWrite-Host\
+          \ \"WINDOWS_WORKER_SHA256=$workerHash\"\n"
+      - name: Create completed Windows x64 cpu worker artifact
+        id: worker_x64_cpu_create
+        if: ${{ !cancelled() && steps.worker_x64_cpu_build.outcome == 'success' }}
+        continue-on-error: true
+        env: *id001
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cpu-inputs.json'\n\
+          $buildOutput = Join-Path $env:RUNNER_TEMP 'rdt-worker-built/x64/cpu'\n$worker = Join-Path $buildOutput 'rdt_whisper_worker.exe'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/cpu'\nif (Test-Path -LiteralPath $publish)\
+          \ {\n  throw \"Refusing to overwrite worker artifact publication directory: $publish\"\n}\nNew-Item -ItemType\
+          \ Directory -Force -Path (Split-Path -Parent $publish) | Out-Null\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ create `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --worker $worker `\n  --cache-dir\
+          \ $publish\nif ($LASTEXITCODE -ne 0) { throw 'Windows x64 cpu completed-worker artifact creation failed.' }\n"
+      - name: Independently verify completed Windows x64 cpu worker
+        id: worker_x64_cpu_publish_verify
+        if: ${{ !cancelled() && steps.worker_x64_cpu_create.outcome == 'success' }}
+        continue-on-error: true
+        env: *id001
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cpu-inputs.json'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/cpu'\n$destination = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-built/x64/cpu'\nif (Test-Path -LiteralPath $destination) {\n  throw \"Refusing to overwrite\
+          \ newly built worker verification destination: $destination\"\n}\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ verify `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --cache-dir $publish `\n  --destination\
+          \ $destination `\n  --expected-architecture x64 `\n  --expected-component cpu `\n  --expected-repository $env:GITHUB_REPOSITORY\
+          \ `\n  --expected-ref $env:GITHUB_REF\nif ($LASTEXITCODE -ne 0) {\n  throw 'Newly built Windows x64 cpu worker\
+          \ failed independent artifact verification.'\n}\nWrite-Host 'WINDOWS_WORKER_PUBLISH_VERIFIED=x64/cpu'\n"
+      - name: Promote verified Windows x64 cpu worker into its cache
+        id: worker_x64_cpu_promote
+        if: ${{ !cancelled() && steps.worker_x64_cpu_publish_verify.outcome == 'success' }}
+        continue-on-error: true
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$cache = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-cache/x64/cpu'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/cpu'\n$parent = Split-Path -Parent $cache\n\
+          New-Item -ItemType Directory -Force -Path $parent | Out-Null\nif (Test-Path -LiteralPath $cache) {\n  $quarantine\
+          \ = \"$cache.rejected-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\"\n  if (Test-Path -LiteralPath $quarantine)\
+          \ {\n    throw \"Refusing to overwrite rejected worker-cache quarantine: $quarantine\"\n  }\n  Move-Item -LiteralPath\
+          \ $cache -Destination $quarantine\n  Write-Warning \"Preserved invalid prior worker cache at $quarantine\"\n\
+          }\nMove-Item -LiteralPath $publish -Destination $cache\nif (-not (Test-Path -LiteralPath (Join-Path $cache 'manifest.json')\
+          \ -PathType Leaf)) {\n  throw 'Promoted worker cache does not contain its manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=x64/cpu'\n"
+      - name: Save reusable Windows x64 cpu worker artifact
+        id: worker_x64_cpu_cache_save
+        if: ${{ !cancelled() && steps.worker_x64_cpu_promote.outcome == 'success'  && steps.worker_x64_cpu_cache_restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cpu
+          key: ${{ steps.worker_x64_cpu_inputs.outputs.worker_key }}
+      - name: Save recovered Windows x64 cpu cache under a distinct key
+        id: worker_x64_cpu_cache_save_recovery
+        if: ${{ !cancelled() && steps.worker_x64_cpu_cache_save.outcome != 'success' && steps.worker_x64_cpu_publish_verify.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cpu
+          key: ${{ steps.worker_x64_cpu_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Stage independently verified Windows x64 cpu worker for packaging
+        id: worker_x64_cpu_stage
+        if: ${{ !cancelled() && (steps.worker_x64_cpu_cache_verify.outcome == 'success' || steps.worker_x64_cpu_publish_verify.outcome
+          == 'success') }}
+        continue-on-error: true
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$cacheStage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-cache/x64/cpu'\n\
+          $builtStage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-built/x64/cpu'\n$finalStage = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-components/cpu'\nif (Test-Path -LiteralPath $finalStage) {\n  throw \"Refusing to\
+          \ overwrite final prebuilt-worker staging directory: $finalStage\"\n}\nif (Test-Path -LiteralPath $cacheStage\
+          \ -PathType Container) {\n  $source = $cacheStage\n} elseif (Test-Path -LiteralPath $builtStage -PathType Container)\
+          \ {\n  $source = $builtStage\n} else {\n  throw 'No independently verified worker artifact is available for\
+          \ final staging.'\n}\nNew-Item -ItemType Directory -Force -Path $finalStage | Out-Null\nforeach ($item in @(Get-ChildItem\
+          \ -LiteralPath $source -Force)) {\n  Copy-Item -LiteralPath $item.FullName -Destination $finalStage -Recurse\
+          \ -Force\n}\nforeach ($required in @('rdt_whisper_worker.exe', 'manifest.json', 'inputs.json')) {\n  if (-not\
+          \ (Test-Path -LiteralPath (Join-Path $finalStage $required) -PathType Leaf)) {\n    throw \"Final worker staging\
+          \ is missing required file: $required\"\n  }\n}\nWrite-Host 'WINDOWS_WORKER_FINAL_STAGE=x64/cpu'\n"
+      - name: Independently verify final Windows x64 cpu staging
+        id: worker_x64_cpu_stage_verify
+        if: ${{ !cancelled() && steps.worker_x64_cpu_stage.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cpu-inputs.json'
+          $stage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components/cpu'
+          $destination = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-stage-verified/x64/cpu'
+          if (Test-Path -LiteralPath $destination) {
+            throw "Refusing to overwrite final-stage verification destination: $destination"
+          }
+          & $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py verify `
+            --repo-root $env:GITHUB_WORKSPACE `
+            --inputs $inputs `
+            --cache-dir $stage `
+            --destination $destination `
+            --expected-architecture x64 `
+            --expected-component cpu `
+            --expected-repository $env:GITHUB_REPOSITORY `
+            --expected-ref $env:GITHUB_REF
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Final staged worker failed provenance, exact-input, PE, or hash verification.'
+          }
+          Write-Host 'WINDOWS_WORKER_FINAL_STAGE_VERIFIED=x64/cpu'
+      - name: Preserve verified Windows x64 cpu as a run artifact
+        id: worker_x64_cpu_artifact_fallback
+        if: ${{ !cancelled() && steps.worker_x64_cpu_publish_verify.outcome == 'success' && steps.worker_x64_cpu_cache_save.outcome != 'success' && steps.worker_x64_cpu_cache_save_recovery.outcome != 'success' && steps.worker_x64_cpu_stage_verify.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-windows-worker-component-x64-cpu-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-prebuilt-worker-components/cpu/**
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Prepare exact Windows x64 cuda worker cache identity
+        id: worker_x64_cuda_inputs
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' }}
+        continue-on-error: true
+        env: &id002
+          RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cuda-inputs.json'\n\
+          & $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py prepare `\n  --repo-root $env:GITHUB_WORKSPACE\
+          \ `\n  --architecture x64 `\n  --component cuda `\n  --python $env:RDT_PYTHON `\n  --output $inputs\nif ($LASTEXITCODE\
+          \ -ne 0) { throw 'Windows x64 cuda worker input fingerprint preparation failed.' }\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ keys `\n  --inputs $inputs `\n  --github-output $env:GITHUB_OUTPUT\nif ($LASTEXITCODE -ne 0) { throw 'Windows\
+          \ x64 cuda worker cache key derivation failed.' }\nWrite-Host 'WINDOWS_WORKER_INPUTS=' $inputs\n"
+      - name: Restore reusable Windows x64 cuda worker artifact
+        id: worker_x64_cuda_cache_restore
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome
+          == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cuda
+          key: ${{ steps.worker_x64_cuda_inputs.outputs.worker_key }}
+          restore-keys: ${{ steps.worker_x64_cuda_inputs.outputs.worker_restore_prefix }}
+      - name: Verify cached Windows x64 cuda worker
+        id: worker_x64_cuda_cache_verify
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome
+          == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' }}
+        continue-on-error: true
+        env: *id002
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cuda-inputs.json'\n\
+          $cache = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-cache/x64/cuda'\n$destination = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-cache/x64/cuda'\nif (Test-Path -LiteralPath $destination) {\n  throw \"Refusing to overwrite\
+          \ cached-worker verification destination: $destination\"\n}\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ verify `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --cache-dir $cache `\n  --destination\
+          \ $destination `\n  --expected-architecture x64 `\n  --expected-component cuda `\n  --expected-repository $env:GITHUB_REPOSITORY\
+          \ `\n  --expected-ref $env:GITHUB_REF\nif ($LASTEXITCODE -ne 0) {\n  throw 'Cached Windows x64 cuda worker failed\
+          \ exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/cuda'\n"
+      - name: Build Windows x64 cuda worker only when cache is unavailable
+        id: worker_x64_cuda_build
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' && steps.worker_x64_cuda_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        continue-on-error: true
+        env: *id002
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceScript = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/scripts/prepare-windows-bundle.ps1'
+          $runnerScript = Join-Path (Split-Path -Parent $sourceScript) 'prepare-windows-bundle-ci.ps1'
+          if (Test-Path -LiteralPath $runnerScript) {
+            throw "Refusing to overwrite runner-local CUDA build helper: $runnerScript"
+          }
+
+          $sourceText = [System.IO.File]::ReadAllText($sourceScript).Replace("`r`n", "`n")
+          $timeoutSource = '[ValidateRange(1, 3600)][int]$TimeoutSeconds = 840'
+          $timeoutReplacement = '[ValidateRange(1, 21600)][int]$TimeoutSeconds = 17400'
+          $timeoutFirst = $sourceText.IndexOf($timeoutSource, [System.StringComparison]::Ordinal)
+          $timeoutLast = $sourceText.LastIndexOf($timeoutSource, [System.StringComparison]::Ordinal)
+          if ($timeoutFirst -lt 0 -or $timeoutFirst -ne $timeoutLast) {
+            throw 'Expected exactly one original bounded native-process timeout declaration.'
+          }
+          $sourceText = $sourceText.Replace($timeoutSource, $timeoutReplacement)
+
+          $warningSource = '      Write-Warning (' + "`n" +
+            '        "Native process exceeded its {0}-second execution budget. " +' + "`n" +
+            '        "Terminating its complete process tree while preserving the CMake build directory."' + "`n" +
+            '      ) -f $TimeoutSeconds'
+          $warningReplacement = '      Write-Warning "Native process exceeded its $TimeoutSeconds-second execution budget. Terminating its complete process tree while preserving the CMake build directory."'
+          if (-not $sourceText.Contains($warningSource)) {
+            throw 'Expected the original native-process timeout warning block exactly once.'
+          }
+          $sourceText = $sourceText.Replace($warningSource, $warningReplacement)
+          if ($sourceText.Contains($warningSource)) {
+            throw 'The original native-process timeout warning block remains after replacement.'
+          }
+          if (-not $sourceText.Contains($timeoutReplacement)) {
+            throw 'The extended native-process timeout was not applied.'
+          }
+
+          [System.IO.File]::WriteAllText(
+            $runnerScript,
+            $sourceText,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          $sourceHash = (Get-FileHash -LiteralPath $sourceScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          $runnerHash = (Get-FileHash -LiteralPath $runnerScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "WINDOWS_CUDA_SOURCE_HELPER_SHA256=$sourceHash"
+          Write-Host "WINDOWS_CUDA_RUNNER_HELPER_SHA256=$runnerHash"
+          Write-Host 'WINDOWS_CUDA_RUNNER_TIMEOUT_SECONDS=17400'
+          Write-Host 'WINDOWS_CUDA_RUNNER_WARNING_FORMAT=corrected'
+
+          $output = Join-Path $env:RUNNER_TEMP 'rdt-worker-built/x64/cuda'
+          if (Test-Path -LiteralPath $output) {
+            throw "Refusing to overwrite worker build output: $output"
+          }
+
+          & $runnerScript `
+            -TargetArch 'x64' `
+            -Python $env:RDT_PYTHON `
+            -WhisperCppSource $env:WHISPER_CPP_SOURCE `
+            -WorkerOnly `
+            -WorkerVariant 'cuda' `
+            -WorkerOutputDirectory $output `
+            -EnableCuda `
+            -CudaArchitectures $env:RDT_CUDA_ARCHITECTURES
+
+          $worker = Join-Path $output 'rdt_whisper_worker_cuda.exe'
+          if (-not (Test-Path -LiteralPath $worker -PathType Leaf)) {
+            throw 'Windows x64 cuda build did not produce rdt_whisper_worker_cuda.exe.'
+          }
+          $workerHash = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host 'WINDOWS_WORKER_BUILD_COMPLETE=x64/cuda'
+          Write-Host "WINDOWS_WORKER_SHA256=$workerHash"
+
+      - name: Create completed Windows x64 cuda worker artifact
+        id: worker_x64_cuda_create
+        if: ${{ !cancelled() && steps.worker_x64_cuda_build.outcome == 'success' }}
+        continue-on-error: true
+        env: *id002
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cuda-inputs.json'\n\
+          $buildOutput = Join-Path $env:RUNNER_TEMP 'rdt-worker-built/x64/cuda'\n$worker = Join-Path $buildOutput 'rdt_whisper_worker_cuda.exe'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/cuda'\nif (Test-Path -LiteralPath $publish)\
+          \ {\n  throw \"Refusing to overwrite worker artifact publication directory: $publish\"\n}\nNew-Item -ItemType\
+          \ Directory -Force -Path (Split-Path -Parent $publish) | Out-Null\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ create `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --worker $worker `\n  --cache-dir\
+          \ $publish\nif ($LASTEXITCODE -ne 0) { throw 'Windows x64 cuda completed-worker artifact creation failed.' }\n"
+      - name: Independently verify completed Windows x64 cuda worker
+        id: worker_x64_cuda_publish_verify
+        if: ${{ !cancelled() && steps.worker_x64_cuda_create.outcome == 'success' }}
+        continue-on-error: true
+        env: *id002
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cuda-inputs.json'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/cuda'\n$destination = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-built/x64/cuda'\nif (Test-Path -LiteralPath $destination) {\n  throw \"Refusing to overwrite\
+          \ newly built worker verification destination: $destination\"\n}\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ verify `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --cache-dir $publish `\n  --destination\
+          \ $destination `\n  --expected-architecture x64 `\n  --expected-component cuda `\n  --expected-repository $env:GITHUB_REPOSITORY\
+          \ `\n  --expected-ref $env:GITHUB_REF\nif ($LASTEXITCODE -ne 0) {\n  throw 'Newly built Windows x64 cuda worker\
+          \ failed independent artifact verification.'\n}\nWrite-Host 'WINDOWS_WORKER_PUBLISH_VERIFIED=x64/cuda'\n"
+      - name: Promote verified Windows x64 cuda worker into its cache
+        id: worker_x64_cuda_promote
+        if: ${{ !cancelled() && steps.worker_x64_cuda_publish_verify.outcome == 'success' }}
+        continue-on-error: true
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$cache = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-cache/x64/cuda'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/cuda'\n$parent = Split-Path -Parent $cache\n\
+          New-Item -ItemType Directory -Force -Path $parent | Out-Null\nif (Test-Path -LiteralPath $cache) {\n  $quarantine\
+          \ = \"$cache.rejected-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\"\n  if (Test-Path -LiteralPath $quarantine)\
+          \ {\n    throw \"Refusing to overwrite rejected worker-cache quarantine: $quarantine\"\n  }\n  Move-Item -LiteralPath\
+          \ $cache -Destination $quarantine\n  Write-Warning \"Preserved invalid prior worker cache at $quarantine\"\n\
+          }\nMove-Item -LiteralPath $publish -Destination $cache\nif (-not (Test-Path -LiteralPath (Join-Path $cache 'manifest.json')\
+          \ -PathType Leaf)) {\n  throw 'Promoted worker cache does not contain its manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=x64/cuda'\n"
+      - name: Save reusable Windows x64 cuda worker artifact
+        id: worker_x64_cuda_cache_save
+        if: ${{ !cancelled() && steps.worker_x64_cuda_promote.outcome == 'success'  && steps.worker_x64_cuda_cache_restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cuda
+          key: ${{ steps.worker_x64_cuda_inputs.outputs.worker_key }}
+      - name: Save recovered Windows x64 cuda cache under a distinct key
+        id: worker_x64_cuda_cache_save_recovery
+        if: ${{ !cancelled() && steps.worker_x64_cuda_cache_save.outcome != 'success' && steps.worker_x64_cuda_publish_verify.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/cuda
+          key: ${{ steps.worker_x64_cuda_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Stage independently verified Windows x64 cuda worker for packaging
+        id: worker_x64_cuda_stage
+        if: ${{ !cancelled() && (steps.worker_x64_cuda_cache_verify.outcome == 'success' || steps.worker_x64_cuda_publish_verify.outcome
+          == 'success') }}
+        continue-on-error: true
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$cacheStage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-cache/x64/cuda'\n\
+          $builtStage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-built/x64/cuda'\n$finalStage = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-components/cuda'\nif (Test-Path -LiteralPath $finalStage) {\n  throw \"Refusing to\
+          \ overwrite final prebuilt-worker staging directory: $finalStage\"\n}\nif (Test-Path -LiteralPath $cacheStage\
+          \ -PathType Container) {\n  $source = $cacheStage\n} elseif (Test-Path -LiteralPath $builtStage -PathType Container)\
+          \ {\n  $source = $builtStage\n} else {\n  throw 'No independently verified worker artifact is available for\
+          \ final staging.'\n}\nNew-Item -ItemType Directory -Force -Path $finalStage | Out-Null\nforeach ($item in @(Get-ChildItem\
+          \ -LiteralPath $source -Force)) {\n  Copy-Item -LiteralPath $item.FullName -Destination $finalStage -Recurse\
+          \ -Force\n}\nforeach ($required in @('rdt_whisper_worker_cuda.exe', 'manifest.json', 'inputs.json')) {\n  if\
+          \ (-not (Test-Path -LiteralPath (Join-Path $finalStage $required) -PathType Leaf)) {\n    throw \"Final worker\
+          \ staging is missing required file: $required\"\n  }\n}\nWrite-Host 'WINDOWS_WORKER_FINAL_STAGE=x64/cuda'\n"
+      - name: Independently verify final Windows x64 cuda staging
+        id: worker_x64_cuda_stage_verify
+        if: ${{ !cancelled() && steps.worker_x64_cuda_stage.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-cuda-inputs.json'
+          $stage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components/cuda'
+          $destination = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-stage-verified/x64/cuda'
+          if (Test-Path -LiteralPath $destination) {
+            throw "Refusing to overwrite final-stage verification destination: $destination"
+          }
+          & $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py verify `
+            --repo-root $env:GITHUB_WORKSPACE `
+            --inputs $inputs `
+            --cache-dir $stage `
+            --destination $destination `
+            --expected-architecture x64 `
+            --expected-component cuda `
+            --expected-repository $env:GITHUB_REPOSITORY `
+            --expected-ref $env:GITHUB_REF
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Final staged worker failed provenance, exact-input, PE, or hash verification.'
+          }
+          Write-Host 'WINDOWS_WORKER_FINAL_STAGE_VERIFIED=x64/cuda'
+      - name: Preserve verified Windows x64 cuda as a run artifact
+        id: worker_x64_cuda_artifact_fallback
+        if: ${{ !cancelled() && steps.worker_x64_cuda_publish_verify.outcome == 'success' && steps.worker_x64_cuda_cache_save.outcome != 'success' && steps.worker_x64_cuda_cache_save_recovery.outcome != 'success' && steps.worker_x64_cuda_stage_verify.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-windows-worker-component-x64-cuda-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-prebuilt-worker-components/cuda/**
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Prepare exact Windows x64 vulkan worker cache identity
+        id: worker_x64_vulkan_inputs
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' }}
+        continue-on-error: true
+        env: &id003
+          RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-vulkan-inputs.json'\n\
+          & $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py prepare `\n  --repo-root $env:GITHUB_WORKSPACE\
+          \ `\n  --architecture x64 `\n  --component vulkan `\n  --python $env:RDT_PYTHON `\n  --output $inputs\nif ($LASTEXITCODE\
+          \ -ne 0) { throw 'Windows x64 vulkan worker input fingerprint preparation failed.' }\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ keys `\n  --inputs $inputs `\n  --github-output $env:GITHUB_OUTPUT\nif ($LASTEXITCODE -ne 0) { throw 'Windows\
+          \ x64 vulkan worker cache key derivation failed.' }\nWrite-Host 'WINDOWS_WORKER_INPUTS=' $inputs\n"
+      - name: Restore reusable Windows x64 vulkan worker artifact
+        id: worker_x64_vulkan_cache_restore
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome
+          == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/vulkan
+          key: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_key }}
+          restore-keys: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_restore_prefix }}
+      - name: Verify cached Windows x64 vulkan worker
+        id: worker_x64_vulkan_cache_verify
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome
+          == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' }}
+        continue-on-error: true
+        env: *id003
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-vulkan-inputs.json'\n\
+          $cache = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-cache/x64/vulkan'\n$destination = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-cache/x64/vulkan'\nif (Test-Path -LiteralPath $destination) {\n  throw \"Refusing to\
+          \ overwrite cached-worker verification destination: $destination\"\n}\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ verify `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --cache-dir $cache `\n  --destination\
+          \ $destination `\n  --expected-architecture x64 `\n  --expected-component vulkan `\n  --expected-repository\
+          \ $env:GITHUB_REPOSITORY `\n  --expected-ref $env:GITHUB_REF\nif ($LASTEXITCODE -ne 0) {\n  throw 'Cached Windows\
+          \ x64 vulkan worker failed exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/vulkan'\n"
+      - name: Build Windows x64 vulkan worker only when cache is unavailable
+        id: worker_x64_vulkan_build
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome
+          == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_x64_vulkan_cache_verify.outcome
+          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        continue-on-error: true
+        env: *id003
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$output = Join-Path $env:RUNNER_TEMP 'rdt-worker-built/x64/vulkan'\nif\
+          \ (Test-Path -LiteralPath $output) { throw \"Refusing to overwrite worker build output: $output\" }\n& .\\rdt_connect\\\
+          scripts\\prepare-windows-bundle.ps1 `\n  -TargetArch 'x64' `\n  -Python $env:RDT_PYTHON `\n  -WhisperCppSource\
+          \ $env:WHISPER_CPP_SOURCE `\n  -WorkerOnly `\n  -WorkerVariant 'vulkan' `\n  -WorkerOutputDirectory $output\
+          \ `\n  -EnableVulkan\n$worker = Join-Path $output 'rdt_whisper_worker_vulkan.exe'\nif (-not (Test-Path -LiteralPath\
+          \ $worker -PathType Leaf)) {\n  throw 'Windows x64 vulkan build did not produce rdt_whisper_worker_vulkan.exe.'\n\
+          }\n$workerHash = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()\nWrite-Host 'WINDOWS_WORKER_BUILD_COMPLETE=x64/vulkan'\n\
+          Write-Host \"WINDOWS_WORKER_SHA256=$workerHash\"\n"
+      - name: Create completed Windows x64 vulkan worker artifact
+        id: worker_x64_vulkan_create
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_build.outcome == 'success' }}
+        continue-on-error: true
+        env: *id003
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-vulkan-inputs.json'\n\
+          $buildOutput = Join-Path $env:RUNNER_TEMP 'rdt-worker-built/x64/vulkan'\n$worker = Join-Path $buildOutput 'rdt_whisper_worker_vulkan.exe'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/vulkan'\nif (Test-Path -LiteralPath $publish)\
+          \ {\n  throw \"Refusing to overwrite worker artifact publication directory: $publish\"\n}\nNew-Item -ItemType\
+          \ Directory -Force -Path (Split-Path -Parent $publish) | Out-Null\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ create `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --worker $worker `\n  --cache-dir\
+          \ $publish\nif ($LASTEXITCODE -ne 0) { throw 'Windows x64 vulkan completed-worker artifact creation failed.'\
+          \ }\n"
+      - name: Independently verify completed Windows x64 vulkan worker
+        id: worker_x64_vulkan_publish_verify
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_create.outcome == 'success' }}
+        continue-on-error: true
+        env: *id003
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-vulkan-inputs.json'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/vulkan'\n$destination = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-built/x64/vulkan'\nif (Test-Path -LiteralPath $destination) {\n  throw \"Refusing to\
+          \ overwrite newly built worker verification destination: $destination\"\n}\n& $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py\
+          \ verify `\n  --repo-root $env:GITHUB_WORKSPACE `\n  --inputs $inputs `\n  --cache-dir $publish `\n  --destination\
+          \ $destination `\n  --expected-architecture x64 `\n  --expected-component vulkan `\n  --expected-repository\
+          \ $env:GITHUB_REPOSITORY `\n  --expected-ref $env:GITHUB_REF\nif ($LASTEXITCODE -ne 0) {\n  throw 'Newly built\
+          \ Windows x64 vulkan worker failed independent artifact verification.'\n}\nWrite-Host 'WINDOWS_WORKER_PUBLISH_VERIFIED=x64/vulkan'\n"
+      - name: Promote verified Windows x64 vulkan worker into its cache
+        id: worker_x64_vulkan_promote
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_publish_verify.outcome == 'success' }}
+        continue-on-error: true
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$cache = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-cache/x64/vulkan'\n\
+          $publish = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-publish/x64/vulkan'\n$parent = Split-Path -Parent\
+          \ $cache\nNew-Item -ItemType Directory -Force -Path $parent | Out-Null\nif (Test-Path -LiteralPath $cache) {\n\
+          \  $quarantine = \"$cache.rejected-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\"\n  if (Test-Path -LiteralPath\
+          \ $quarantine) {\n    throw \"Refusing to overwrite rejected worker-cache quarantine: $quarantine\"\n  }\n \
+          \ Move-Item -LiteralPath $cache -Destination $quarantine\n  Write-Warning \"Preserved invalid prior worker cache\
+          \ at $quarantine\"\n}\nMove-Item -LiteralPath $publish -Destination $cache\nif (-not (Test-Path -LiteralPath\
+          \ (Join-Path $cache 'manifest.json') -PathType Leaf)) {\n  throw 'Promoted worker cache does not contain its\
+          \ manifest.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_PROMOTED=x64/vulkan'\n"
+      - name: Save reusable Windows x64 vulkan worker artifact
+        id: worker_x64_vulkan_cache_save
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_promote.outcome == 'success'  && steps.worker_x64_vulkan_cache_restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/vulkan
+          key: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_key }}
+      - name: Save recovered Windows x64 vulkan cache under a distinct key
+        id: worker_x64_vulkan_cache_save_recovery
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_cache_save.outcome != 'success' && steps.worker_x64_vulkan_publish_verify.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-windows-worker-cache/x64/vulkan
+          key: ${{ steps.worker_x64_vulkan_inputs.outputs.worker_key }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Stage independently verified Windows x64 vulkan worker for packaging
+        id: worker_x64_vulkan_stage
+        if: ${{ !cancelled() && (steps.worker_x64_vulkan_cache_verify.outcome == 'success' || steps.worker_x64_vulkan_publish_verify.outcome
+          == 'success') }}
+        continue-on-error: true
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$cacheStage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-cache/x64/vulkan'\n\
+          $builtStage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-built/x64/vulkan'\n$finalStage = Join-Path $env:RUNNER_TEMP\
+          \ 'rdt-prebuilt-worker-components/vulkan'\nif (Test-Path -LiteralPath $finalStage) {\n  throw \"Refusing\
+          \ to overwrite final prebuilt-worker staging directory: $finalStage\"\n}\nif (Test-Path -LiteralPath $cacheStage\
+          \ -PathType Container) {\n  $source = $cacheStage\n} elseif (Test-Path -LiteralPath $builtStage -PathType Container)\
+          \ {\n  $source = $builtStage\n} else {\n  throw 'No independently verified worker artifact is available for\
+          \ final staging.'\n}\nNew-Item -ItemType Directory -Force -Path $finalStage | Out-Null\nforeach ($item in @(Get-ChildItem\
+          \ -LiteralPath $source -Force)) {\n  Copy-Item -LiteralPath $item.FullName -Destination $finalStage -Recurse\
+          \ -Force\n}\nforeach ($required in @('rdt_whisper_worker_vulkan.exe', 'manifest.json', 'inputs.json')) {\n \
+          \ if (-not (Test-Path -LiteralPath (Join-Path $finalStage $required) -PathType Leaf)) {\n    throw \"Final worker\
+          \ staging is missing required file: $required\"\n  }\n}\nWrite-Host 'WINDOWS_WORKER_FINAL_STAGE=x64/vulkan'\n"
+      - name: Independently verify final Windows x64 vulkan staging
+        id: worker_x64_vulkan_stage_verify
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_stage.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-x64-vulkan-inputs.json'
+          $stage = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components/vulkan'
+          $destination = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-stage-verified/x64/vulkan'
+          if (Test-Path -LiteralPath $destination) {
+            throw "Refusing to overwrite final-stage verification destination: $destination"
+          }
+          & $env:RDT_PYTHON rdt_connect/scripts/windows_native_worker_component_artifact.py verify `
+            --repo-root $env:GITHUB_WORKSPACE `
+            --inputs $inputs `
+            --cache-dir $stage `
+            --destination $destination `
+            --expected-architecture x64 `
+            --expected-component vulkan `
+            --expected-repository $env:GITHUB_REPOSITORY `
+            --expected-ref $env:GITHUB_REF
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Final staged worker failed provenance, exact-input, PE, or hash verification.'
+          }
+          Write-Host 'WINDOWS_WORKER_FINAL_STAGE_VERIFIED=x64/vulkan'
+      - name: Preserve verified Windows x64 vulkan as a run artifact
+        id: worker_x64_vulkan_artifact_fallback
+        if: ${{ !cancelled() && steps.worker_x64_vulkan_publish_verify.outcome == 'success' && steps.worker_x64_vulkan_cache_save.outcome != 'success' && steps.worker_x64_vulkan_cache_save_recovery.outcome != 'success' && steps.worker_x64_vulkan_stage_verify.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-windows-worker-component-x64-vulkan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-prebuilt-worker-components/vulkan/**
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Preserve Windows x64 CMake build progress after independent component attempts
+        id: native_build_checkpoint_stamp
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        if: ${{ always() && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.backend-bundle-stage.outcome != 'success' && (steps.worker_x64_cpu_build.outcome != 'skipped' || steps.worker_x64_cuda_build.outcome != 'skipped' || steps.worker_x64_vulkan_build.outcome != 'skipped') }}
+        continue-on-error: true
+        shell: pwsh
+        run: '$ErrorActionPreference = ''Stop''
+
+          python rdt_connect/scripts/native_build_checkpoint.py stamp --repo-root $env:GITHUB_WORKSPACE --architecture
+          x64 --source (Join-Path $env:RUNNER_TEMP ''whisper.cpp'') --components ''cpu,cuda,vulkan'' --output $env:GITHUB_OUTPUT
+
+          if ($LASTEXITCODE -ne 0) { throw ''Native CMake checkpoint stamping failed.'' }
+
+          '
+      - name: Save resumable Windows x64 CMake build progress
+        id: native_build_checkpoint_save
+        if: ${{ always() && steps.native_build_checkpoint_stamp.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: "            ${{ runner.temp }}/rdt-x64-worker-cpu\n            ${{ runner.temp }}/rdt-x64-worker-cuda\n\
+            \            ${{ runner.temp }}/rdt-x64-worker-vulkan\n            ${{ runner.temp }}/rdt-windows-x64-cmake-checkpoint.json"
+          key: ${{ steps.native_build_checkpoint_key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt
+            }}
+      - name: Save resumable Windows x64 CMake checkpoint under a distinct recovery key
+        id: native_build_checkpoint_save_recovery
+        if: ${{ !cancelled() && steps.native_build_checkpoint_save.outcome != 'success' && steps.native_build_checkpoint_stamp.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: "            ${{ runner.temp }}/rdt-x64-worker-cpu\n            ${{ runner.temp }}/rdt-x64-worker-cuda\n\
+            \            ${{ runner.temp }}/rdt-x64-worker-vulkan\n            ${{ runner.temp }}/rdt-windows-x64-cmake-checkpoint.json"
+          key: ${{ steps.native_build_checkpoint_key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}-recovery
+      - name: Require complete, independently verified Windows X64 worker set
+        id: worker_readiness
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components'
+          $checks = @(
+          [pscustomobject]@{ Component='cpu'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_x64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_cpu_build.outcome }}' }
+          [pscustomobject]@{ Component='cuda'; Worker='rdt_whisper_worker_cuda.exe'; StageVerify='${{ steps.worker_x64_cuda_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_cuda_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_cuda_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_cuda_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_cuda_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_cuda_build.outcome }}' }
+          [pscustomobject]@{ Component='vulkan'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_x64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_vulkan_build.outcome }}' }
+          )
+          Write-Host 'WINDOWS_X64_COMPONENT_OUTCOMES_BEGIN'
+          $checks | Format-Table Component, StageVerify, CacheVerify, CacheSave, CacheSaveRecovery, ArtifactFallback, Build -AutoSize | Out-String | Write-Host
+          Write-Host 'WINDOWS_X64_COMPONENT_OUTCOMES_END'
+          foreach ($check in $checks) {
+            $componentDirectory = Join-Path $root $check.Component
+            if (-not (Test-Path -LiteralPath $componentDirectory -PathType Container)) {
+              throw "Required worker component was not staged: $($check.Component)"
+            }
+            foreach ($required in @($check.Worker, 'manifest.json', 'inputs.json')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $componentDirectory $required) -PathType Leaf)) {
+                throw "Required worker file is missing: $($check.Component)/$required"
+              }
+            }
+            if ($check.StageVerify -ne 'success') {
+              throw "Final staged worker failed independent verification: $($check.Component)"
+            }
+            if ($check.CacheVerify -ne 'success' -and
+                $check.CacheSave -ne 'success' -and
+                $check.CacheSaveRecovery -ne 'success' -and
+                $check.ArtifactFallback -ne 'success') {
+              throw "Worker $($check.Component) has no durable cache or run-artifact fallback."
+            }
+          }
+          $buildAttempts = @($checks | Where-Object { $_.Build -ne 'skipped' })
+          if ($buildAttempts.Count -gt 0) {
+            $stampOutcome = '${{ steps.native_build_checkpoint_stamp.outcome }}'
+            $saveOutcome = '${{ steps.native_build_checkpoint_save.outcome }}'
+            $recoveryOutcome = '${{ steps.native_build_checkpoint_save_recovery.outcome }}'
+            $checkpointSaved = ($stampOutcome -eq 'success' -and
+                ($saveOutcome -eq 'success' -or $recoveryOutcome -eq 'success'))
+            if (-not $checkpointSaved) {
+              Write-Warning 'CMake resume checkpoint was not saved; required workers have already passed independent verification and durable component-cache or run-artifact checks.'
+              Write-Host 'WINDOWS_X64_CMAKE_CHECKPOINT=BEST_EFFORT_SAVE_UNAVAILABLE'
+            } else {
+              Write-Host 'WINDOWS_X64_CMAKE_CHECKPOINT=RESUMABLE_STATE_SAVED'
+            }
+          }
+          Write-Host 'WINDOWS_X64_WORKER_SET_READY=' ($checks.Component -join ',')
+          Write-Host "WINDOWS_WORKER_STAGING_ROOT=$root"
+      - name: Package Windows x64 backend using verified prebuilt worker components
+        id: backend-bundle-build
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.worker_readiness.outcome == 'success' }}
+        env:
+          RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        shell: pwsh
+        run: "$ErrorActionPreference = 'Stop'\n$arch = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()\n\
+          if ($arch -ne 'X64') { throw 'Expected native x64 runner; got ' + $arch }\n$python = $env:RDT_PYTHON\nif (-not\
+          \ $python -or -not (Test-Path -LiteralPath $python)) {\n  throw 'Pinned native x64 Python 3.13.16 executable\
+          \ not found.'\n}\n$info = (& $python -c 'import platform,sys; print(\"%d.%d.%d|%s\" % (*sys.version_info[:3],\
+          \ platform.machine()))').Trim()\nWrite-Host \"Python verification: $info\"\nif ($info -notmatch '^3\\.13\\.16\\\
+          |(?i:amd64|x86_64|x64)$') { throw 'Pinned native x64 Python identity mismatch: ' + $info }\n$prebuiltComponents\
+          \ = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components'\nif (-not (Test-Path -LiteralPath $prebuiltComponents\
+          \ -PathType Container)) {\n  throw 'Verified prebuilt worker component staging root is missing.'\n}\n& .\\rdt_connect\\\
+          scripts\\prepare-windows-bundle.ps1 `\n  -TargetArch x64 `\n  -Python $python `\n  -FfmpegDir $env:RDT_FFMPEG_DIR\
+          \ `\n  -WhisperCppSource $env:WHISPER_CPP_SOURCE `\n  -EnableVulkan `\n  -EnableCuda `\n  -PrebuiltWorkerComponentsDirectory\
+          \ $prebuiltComponents `\n  -RequireGpuWorker\nif (-not $?) { throw 'Final Windows package resource preparation\
+          \ failed.' }\n"
+      - name: Create Windows x64 reusable backend bundle manifest
+        id: backend-bundle-create
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.backend-bundle-build.outcome == 'success' }}
+        shell: pwsh
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-x64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-x64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'
+          $upload = Join-Path $bundleDir 'upload'
+          New-Item -ItemType Directory -Force -Path $upload | Out-Null
+          python rdt_connect/scripts/native_backend_bundle_artifact.py create `
+            --repo-root $env:GITHUB_WORKSPACE `
+            --inputs (Join-Path $bundleDir 'inputs.json') `
+            --bundle-path rdt_connect/src-tauri/resources/rdt_voice_backend `
+            --bundle-path rdt_connect/src-tauri/resources/windows-third-party-notices `
+            --bundle-path rdt_connect/src-tauri/resources/windows_installation_guide `
+            --archive (Join-Path $upload 'native-backend-bundle.zip') `
+            --manifest (Join-Path $upload 'native-backend-bundle-manifest.json') `
+            --job-name package
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 backend bundle provenance/archive creation failed.' }
+
+      - name: Upload reusable native backend bundle
+        if: ${{ !cancelled() && (steps.backend-bundle-stage.outcome == 'success' || steps.backend-bundle-create.outcome == 'success') }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-connect-backend-bundle-windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Upload Windows x64 native worker diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-x64-native-worker-diagnostics
+          path: |
+            ${{ runner.temp }}/rdt-x64-worker-*.log
+            ${{ runner.temp }}/rdt-x64-worker-*-cmake-diagnostics/**
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Install frontend dependencies
+        working-directory: rdt_connect
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Windows frontend dependency installation failed.' }
+      - name: Stamp isolated Windows build version (3A02 namespace)
+        working-directory: rdt_connect
+        shell: pwsh
+        run: |
+          node scripts/stamp-platform-build.cjs windows 3A02
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build marker/version stamping failed.' }
+          node scripts/test-platform-build-stamping.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
+
+      - name: Install isolated Windows regression-test dependencies
+        id: install_windows_regression_test_deps
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testDeps = Join-Path $env:RUNNER_TEMP 'rdt-test-deps'
+          New-Item -ItemType Directory -Force -Path $testDeps | Out-Null
+          python -m pip install --disable-pip-version-check --ignore-installed --target $testDeps -r backend/linux/requirements-test.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated Windows regression-test dependency installation failed.' }
+          python -c "import sys; sys.path.insert(0, r'$testDeps'); import pytest, yaml; print('WINDOWS_TEST_DEPS_READY pytest=' + pytest.__version__ + ' PyYAML=' + yaml.__version__)"
+      - name: Run W/L hardware benchmark and OOM regression tests
+        env:
+          PYTHONPATH: '${{ runner.temp }}\rdt-test-deps;${{ github.workspace }}\backend\whisper_cpp'
+        shell: pwsh
+        run: |
+          python -m unittest discover -s backend/whisper_cpp/tests -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'W/L hardware benchmark and OOM regression tests failed.' }
+      - name: Test build versioning
+        working-directory: rdt_connect
+        shell: pwsh
+        run: npm run test:versioning
+
+      - name: Merge shared RDT Voice notices into Windows x64 package inventory
+        run: python rdt_connect/scripts/merge-platform-third-party-notices.py --repo-root "$env:GITHUB_WORKSPACE" --platform windows
+
+      - name: Build frontend
+        working-directory: rdt_connect
+        shell: pwsh
+        env:
+          VITE_RDT_LAZY_LOCALES: "true"
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Windows frontend build failed.' }
+
+      - name: Verify generated Windows frontend resource payload before NSIS packaging
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $resourceRoot = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect\src-tauri\resources'
+          $webRoot = Join-Path $resourceRoot 'rdt_voice_web'
+          if (-not (Test-Path -LiteralPath $webRoot -PathType Container)) {
+              throw "WINDOWS_FRONTEND_RESOURCE_DIRECTORY_MISSING: $webRoot"
+          }
+
+          foreach ($relative in @('index.html', 'worker.js', 'models.manifest.json')) {
+              $path = Join-Path $webRoot $relative
+              if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                  throw "WINDOWS_FRONTEND_RESOURCE_FILE_MISSING: $relative"
+              }
+              $item = Get-Item -LiteralPath $path
+              if ($item.Length -le 0) {
+                  throw "WINDOWS_FRONTEND_RESOURCE_FILE_EMPTY: $relative"
+              }
+              Write-Host "WINDOWS_FRONTEND_RESOURCE_FILE=$relative bytes=$($item.Length)"
+          }
+
+          $worklets = @(Get-ChildItem -LiteralPath $webRoot -Filter '*pcm*worklet*' -File -Recurse -ErrorAction Stop)
+          if ($worklets.Count -lt 1) {
+              throw 'WINDOWS_FRONTEND_PCM_WORKLET_MISSING'
+          }
+          Write-Host "WINDOWS_FRONTEND_PCM_WORKLET_COUNT=$($worklets.Count)"
+
+          $manifestPath = Join-Path $resourceRoot 'rdt_voice_web_manifest.json'
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+              throw "WINDOWS_FRONTEND_RESOURCE_MANIFEST_MISSING: $manifestPath"
+          }
+          $manifestItem = Get-Item -LiteralPath $manifestPath
+          if ($manifestItem.Length -le 0) {
+              throw 'WINDOWS_FRONTEND_RESOURCE_MANIFEST_EMPTY'
+          }
+          Write-Host "WINDOWS_FRONTEND_RESOURCE_MANIFEST_BYTES=$($manifestItem.Length)"
+
+          $webFiles = @(Get-ChildItem -LiteralPath $webRoot -File -Recurse -ErrorAction Stop)
+          $webBytes = ($webFiles | Measure-Object -Property Length -Sum).Sum
+          $indexHash = (Get-FileHash -LiteralPath (Join-Path $webRoot 'index.html') -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "WINDOWS_FRONTEND_PREBUNDLE_OK files=$($webFiles.Count) bytes=$webBytes"
+          Write-Host "WINDOWS_FRONTEND_INDEX_SHA256=$indexHash"
+      - name: Verify localized model names in compiled frontend
+        shell: pwsh
+        run: python rdt_connect/scripts/test_model_localization_build.py
+
+      - name: Build Windows x64 NSIS installer
+        working-directory: rdt_connect
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri Windows x64 installer build failed.' }
+
+      - name: Verify installer and generate checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $installers = @(Get-ChildItem $bundle -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue)
+
+          if ($installers.Count -lt 1) {
+            throw "No NSIS setup installer found in $bundle"
+          }
+
+          foreach ($installer in $installers) {
+            $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash
+            "$hash  $($installer.Name)" | Set-Content "$($installer.FullName).sha256" -Encoding ascii
+            Write-Host "Installer: $($installer.Name)"
+            Write-Host "SHA-256: $hash"
+          }
+
+      - name: Install and qualify Windows X64 package contents
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $transcript = Join-Path $env:RUNNER_TEMP 'rdt-windows-x64-installed-qualification.log'
+          Start-Transcript -Path $transcript -Force
+          try {
+            & "$env:GITHUB_WORKSPACE/rdt_connect/scripts/qualify-windows-installed-package.ps1" `
+              -TargetArch X64 `
+              -ModelId "large-v3-turbo" `
+              -InstallerDirectory "$env:GITHUB_WORKSPACE/rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis" `
+              -EvidenceDirectory "$env:RUNNER_TEMP/rdt-windows-x64-installed"
+          } finally {
+            Stop-Transcript | Out-Null
+          }
+      - name: Upload Windows X64 installed benchmark and inference evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          retention-days: 7
+          name: rdt-windows-x64-installed-qualification-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-windows-x64-installed/
+          if-no-files-found: warn
+
+      - name: Verify signed Windows updater artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File)
+          if ($installers.Count -lt 1) {
+            throw "No NSIS setup installer found in $bundle"
+          }
+          foreach ($installer in $installers) {
+            $signature = "$($installer.FullName).sig"
+            if (-not (Test-Path -LiteralPath $signature -PathType Leaf)) {
+              throw "Updater signature missing: $signature"
+            }
+            foreach ($file in @($installer.FullName, $signature)) {
+              $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $(Split-Path $file -Leaf)" | Set-Content "$file.sha256" -Encoding ascii
+              Write-Host "Verified updater artifact: $(Split-Path $file -Leaf)"
+            }
+          }
+
+      - name: Package Windows pre-install guide
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $guide = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/windows-package/guide'
+          $stage = Join-Path $env:RUNNER_TEMP 'RDT-Connect-Windows-Installation-Guide'
+          $zip = Join-Path $env:RUNNER_TEMP 'RDT-Connect-Windows-Installation-Guide.zip'
+          $required = @(
+            'windows_installation_guide.html',
+            'rdt_connect_guide_icon.png',
+            'rdt_connect_guide.ico'
+          )
+
+          foreach ($name in $required) {
+            $file = Join-Path $guide $name
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Required installation guide asset is missing: $file"
+            }
+          }
+
+          if (Test-Path -LiteralPath $stage) {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          foreach ($name in $required) {
+            Copy-Item -LiteralPath (Join-Path $guide $name) -Destination $stage
+          }
+
+          if (Test-Path -LiteralPath $zip) {
+            Remove-Item -LiteralPath $zip -Force
+          }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
+          Write-Host "Guide ZIP: $zip"
+          Write-Host "SHA-256: $hash"
+
+      - name: Package combined Windows x64 distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $guide = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/windows-package/guide'
+          $stage = Join-Path $env:RUNNER_TEMP 'RDT-Connect-Windows-x64-DISTRIBUTION'
+          $zip = Join-Path $env:RUNNER_TEMP 'RDT-Connect-Windows-x64-DISTRIBUTION.zip'
+
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) {
+            throw "Expected exactly one Windows setup installer; found $($installers.Count)."
+          }
+          $installer = $installers[0]
+          $installerHash = "$($installer.FullName).sha256"
+          if (-not (Test-Path -LiteralPath $installerHash -PathType Leaf)) {
+            throw "Installer checksum is missing: $installerHash"
+          }
+
+          $required = @(
+            'windows_installation_guide.html',
+            'rdt_connect_guide_icon.png',
+            'rdt_connect_guide.ico'
+          )
+          foreach ($name in $required) {
+            if (-not (Test-Path -LiteralPath (Join-Path $guide $name) -PathType Leaf)) {
+              throw "Required guide asset is missing: $name"
+            }
+          }
+
+          if (Test-Path -LiteralPath $stage) {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -LiteralPath $installer.FullName -Destination $stage
+          Copy-Item -LiteralPath $installerHash -Destination $stage
+
+          $updaterInstallers = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File)
+          if ($updaterInstallers.Count -lt 1) {
+            throw "No NSIS installer available to package from $bundle"
+          }
+          foreach ($installer in $updaterInstallers) {
+            $signature = "$($installer.FullName).sig"
+            foreach ($file in @($installer.FullName, $signature, "$($installer.FullName).sha256", "$signature.sha256")) {
+              if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                throw "Required signed updater distribution file is missing: $file"
+              }
+              Copy-Item -LiteralPath $file -Destination $stage
+            }
+          }
+
+          foreach ($name in $required) {
+            Copy-Item -LiteralPath (Join-Path $guide $name) -Destination $stage
+          }
+
+          if (Test-Path -LiteralPath $zip) {
+            Remove-Item -LiteralPath $zip -Force
+          }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$zipHash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
+          Write-Host "Distribution ZIP: $zip"
+          Write-Host "SHA-256: $zipHash"
+
+      - name: Create Windows x64 release identity manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifestDir = Join-Path $env:RUNNER_TEMP 'rdt-release-manifest'
+          New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $zip = Join-Path $env:RUNNER_TEMP 'RDT-Connect-Windows-x64-DISTRIBUTION.zip'
+          $guide = Join-Path $env:RUNNER_TEMP 'RDT-Connect-Windows-Installation-Guide.zip'
+          $evidence = Join-Path $env:RUNNER_TEMP 'rdt-windows-x64-installed'
+          if (-not (Test-Path -LiteralPath $evidence -PathType Container)) { throw 'Installed qualification evidence folder is missing.' }
+          $assets = @($zip, ($zip + '.sha256'), $guide, ($guide + '.sha256'))
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one signed NSIS installer.' }
+          foreach ($item in $installers) { $assets += @($item.FullName, ($item.FullName + '.sha256'), ($item.FullName + '.sig'), ($item.FullName + '.sig.sha256')) }
+          $arguments = @(
+            'rdt_connect/scripts/release_artifact_manifest.py',
+            '--platform', 'windows', '--architecture', 'x64', '--marker', '3A02',
+            '--tauri-config', 'rdt_connect/src-tauri/tauri.conf.json',
+            '--repository', $env:GITHUB_REPOSITORY, '--source-sha', $env:GITHUB_SHA,
+            '--source-ref', $env:GITHUB_REF, '--run-id', $env:GITHUB_RUN_ID,
+            '--run-attempt', $env:GITHUB_RUN_ATTEMPT, '--workflow-name', $env:GITHUB_WORKFLOW,
+            '--output', (Join-Path $manifestDir 'release-manifest.json'),
+            '--artifact-name', ('RDT-Connect-Windows-x64-DISTRIBUTION-${{ github.run_attempt }}'),
+            '--artifact-name', ('RDT-Connect-Windows-x64-INSTALLATION-GUIDE-${{ github.run_attempt }}'),
+            '--artifact-name', ('RDT-Connect-Windows-x64-TEST-INSTALLER-${{ github.run_attempt }}'),
+            '--artifact-name', ('rdt-connect-windows-x64-release-manifest-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT),
+            '--qualification-artifact-name', ('rdt-windows-x64-installed-qualification-' + $env:GITHUB_RUN_ATTEMPT),
+            '--evidence', $evidence
+          )
+          foreach ($asset in $assets) { $arguments += @('--asset', $asset) }
+          & python @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release manifest generation failed.' }
+      - name: Upload combined Windows x64 distribution
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: RDT-Connect-Windows-x64-DISTRIBUTION-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/RDT-Connect-Windows-x64-DISTRIBUTION.zip
+            ${{ runner.temp }}/RDT-Connect-Windows-x64-DISTRIBUTION.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Windows pre-install guide artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: RDT-Connect-Windows-x64-INSTALLATION-GUIDE-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip
+            ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload test installer artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: RDT-Connect-Windows-x64-TEST-INSTALLER-${{ github.run_attempt }}
+          path: |
+            rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sha256
+            rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
+            rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Windows x64 release identity manifest
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-connect-windows-x64-release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-release-manifest/release-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Windows X64 failure diagnostics and partial packages
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-x64-failure-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/rdt-x64-worker-*.log
+            ${{ runner.temp }}/rdt-x64-worker-*-cmake-diagnostics/**
+            ${{ runner.temp }}/rdt-windows-x64-*.log
+            ${{ runner.temp }}/rdt-windows-x64-installed/**
+            rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe*
+            ${{ runner.temp }}/RDT-Connect-Windows-x64-DISTRIBUTION.zip*
+            ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip*
+          if-no-files-found: ignore
+          retention-days: 7

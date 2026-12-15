@@ -1,0 +1,1450 @@
+name: RDT Connect Linux Native Qualification (manual)
+
+on:
+  workflow_call:
+    inputs:
+      target_arch:
+        description: Linux architecture to qualify
+        required: false
+        type: string
+        default: both
+      reuse_only:
+        description: "Require a verified prior backend bundle; stop before any component build on a cache miss."
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      reuse_only:
+        description: "Require a verified existing backend bundle and stop before component compilation on a cache miss."
+        required: false
+        default: false
+        type: boolean
+      target_arch:
+        description: Linux architecture to qualify
+        type: choice
+        required: false
+        default: both
+        options:
+          - both
+          - x64
+          - ARM64
+  # Run qualification when the isolated Dev 11 branch is updated. This only
+  # builds/tests and uploads evidence; it does not publish or create releases.
+  push:
+    branches:
+      - connect-linux-track2-dev11
+      - windows-linux-dev11-parity-20261028
+
+permissions:
+  contents: read
+
+
+jobs:
+  updater-contract:
+    name: Fast Linux updater artifact contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Validate effective Tauri updater configuration
+        shell: bash
+        run: python3 .github/scripts/validate-tauri-updater-config.py --platform linux
+
+  signing-preflight:
+    needs: updater-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - name: Install locked dependencies for signing probe
+        working-directory: rdt_connect
+        run: npm ci
+      - name: Verify approved updater signing key and sign probe
+        working-directory: rdt_connect
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY_SHA256: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            echo "STOP: updater private-key secret is empty or unavailable." >&2
+            exit 1
+          fi
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY_SHA256:-}" ]]; then
+            echo "STOP: approved updater private-key fingerprint secret is missing." >&2
+            exit 1
+          fi
+          actual="$(python3 -c 'import hashlib, os; print(hashlib.sha256(os.environ["TAURI_SIGNING_PRIVATE_KEY"].strip().encode()).hexdigest())')"
+          expected="${TAURI_SIGNING_PRIVATE_KEY_SHA256//[[:space:]]/}"
+          if [[ "${actual,,}" != "${expected,,}" ]]; then
+            echo "STOP: updater private key does not match the approved SHA-256 fingerprint." >&2
+            exit 1
+          fi
+          probe="$RUNNER_TEMP/rdt-updater-signing-preflight.txt"
+          trap 'rm -f "$probe" "$probe.sig"' EXIT
+          printf '%s' 'RDT updater signing preflight' > "$probe"
+          npm run tauri -- signer sign "$probe"
+          test -s "$probe.sig" || {
+            echo "STOP: Tauri produced no non-empty signing probe." >&2
+            exit 1
+          }
+          echo "PASS: updater signing preflight"
+
+  verify-private-ffmpeg-rpath:
+    name: Verify private FFmpeg ELF RPATH patching
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout current branch
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Install ELF RPATH test tools
+        run: |
+          set -euo pipefail
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install -y --no-install-recommends build-essential binutils patchelf
+
+      - name: Prove executable and shared-library ORIGIN DT_RPATH resolve without environment overrides
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_ROOT="$(mktemp -d "${RUNNER_TEMP}/rdt-ffmpeg-rpath.XXXXXX")"
+          trap 'rm -rf -- "$TEST_ROOT"' EXIT
+          mkdir -p "$TEST_ROOT/bin" "$TEST_ROOT/lib"
+
+          cat > "$TEST_ROOT/probe.c" <<'C_SOURCE'
+          int rdt_private_probe(void) { return 42; }
+          C_SOURCE
+
+          cat > "$TEST_ROOT/main.c" <<'C_SOURCE'
+          extern int rdt_private_probe(void);
+          int main(void) {
+            return rdt_private_probe() == 42 ? 0 : 1;
+          }
+          C_SOURCE
+
+          cc -fPIC -shared "$TEST_ROOT/probe.c" \
+            -Wl,-soname,libprobe.so \
+            -o "$TEST_ROOT/lib/libprobe.so"
+          cc "$TEST_ROOT/main.c" \
+            -L"$TEST_ROOT/lib" -lprobe \
+            -o "$TEST_ROOT/bin/probe"
+
+          INITIAL_DYNAMIC="$(readelf -d "$TEST_ROOT/bin/probe")"
+          if grep -E '\((RPATH|RUNPATH)\)' <<<"$INITIAL_DYNAMIC"; then
+            echo "STOP: test executable unexpectedly has a pre-existing RPATH/RUNPATH." >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/backend/linux/scripts/set-private-ffmpeg-rpath.sh" \
+            "$TEST_ROOT/bin/probe"
+
+          env -u LD_LIBRARY_PATH PATH=/usr/bin:/bin "$TEST_ROOT/bin/probe"
+          mkdir -p "$TEST_ROOT/lib"
+          cat > "$TEST_ROOT/dependency.c" <<'C_SOURCE'
+          int rdt_private_dependency(void) { return 42; }
+          C_SOURCE
+          cat > "$TEST_ROOT/consumer.c" <<'C_SOURCE'
+          extern int rdt_private_dependency(void);
+          int rdt_private_consumer(void) {
+            return rdt_private_dependency();
+          }
+          C_SOURCE
+
+          cc -fPIC -shared "$TEST_ROOT/dependency.c" \
+            -Wl,-soname,libprobe-dependency.so \
+            -o "$TEST_ROOT/lib/libprobe-dependency.so"
+          cc -fPIC -shared "$TEST_ROOT/consumer.c" \
+            -L"$TEST_ROOT/lib" -lprobe-dependency \
+            -Wl,-soname,libprobe-consumer.so \
+            -o "$TEST_ROOT/lib/libprobe-consumer.so"
+
+          INITIAL_LIBRARY_DYNAMIC="$(readelf -d "$TEST_ROOT/lib/libprobe-consumer.so")"
+          if grep -E '\((RPATH|RUNPATH)\)' <<<"$INITIAL_LIBRARY_DYNAMIC"; then
+            echo "STOP: synthetic shared object unexpectedly has an RPATH/RUNPATH." >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/backend/linux/scripts/set-private-ffmpeg-rpath.sh" \
+            --library "$TEST_ROOT/lib/libprobe-consumer.so"
+          LIBRARY_DYNAMIC="$(readelf -d "$TEST_ROOT/lib/libprobe-consumer.so")"
+          printf '%s\n' "$LIBRARY_DYNAMIC"
+          grep -Fq '(RPATH)' <<<"$LIBRARY_DYNAMIC"
+          # shellcheck disable=SC2016
+          grep -Fq '[$ORIGIN]' <<<"$LIBRARY_DYNAMIC"
+          if grep -Fq '(RUNPATH)' <<<"$LIBRARY_DYNAMIC"; then
+            echo "STOP: shared object has DT_RUNPATH instead of DT_RPATH." >&2
+            exit 1
+          fi
+
+          LIBRARY_DEPENDENCIES="$(env -u LD_LIBRARY_PATH ldd "$TEST_ROOT/lib/libprobe-consumer.so")"
+          printf '%s\n' "$LIBRARY_DEPENDENCIES"
+          if grep -q 'not found' <<<"$LIBRARY_DEPENDENCIES"; then
+            echo "STOP: shared-library sibling RPATH did not resolve its dependency." >&2
+            exit 1
+          fi
+          grep -Fq \
+            "libprobe-dependency.so => $TEST_ROOT/lib/libprobe-dependency.so" \
+            <<<"$LIBRARY_DEPENDENCIES"
+          # shellcheck disable=SC2016
+          printf 'PASS: shared-library $%s DT_RPATH resolves its private dependency without LD_LIBRARY_PATH.\n' ORIGIN
+          printf '%s\n' "PASS: literal \$ORIGIN/../lib DT_RPATH resolves the private library without LD_LIBRARY_PATH."
+
+  select_linux_matrix:
+    name: Select Linux qualification architecture(s)
+    needs: updater-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Create the requested architecture matrix
+        id: select
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ inputs.target_arch }}
+        run: |
+          set -euo pipefail
+          case "${TARGET_ARCH:-both}" in
+            both)
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              ;;
+            x64)
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"}]}'
+              ;;
+            ARM64)
+              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              ;;
+            *)
+              echo "Unsupported target_arch: ${TARGET_ARCH}" >&2
+              exit 2
+              ;;
+          esac
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
+  linux-native-qualification:
+    needs: [signing-preflight, select_linux_matrix, verify-private-ffmpeg-rpath]
+    name: Build and qualify Linux ${{ matrix.arch }} (no publish)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select_linux_matrix.outputs.matrix) }}
+    env:
+      BUILD_MARKER: ${{ matrix.marker }}
+      BUILD_ARCH: ${{ matrix.arch }}
+      CARGO_TERM_COLOR: always
+      CI: "true"
+      PYTHONUNBUFFERED: "1"
+      MODEL_UI_ID: mlx-community/whisper-large-v3-turbo
+      MODEL_LINUX_ID: large-v3-turbo
+      WHISPER_CPP_PIN: d1be6fde11ac6e0407606b4e42fe72d34add8037
+    steps:
+      - name: Checkout current branch
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Stamp isolated Linux build version
+        run: |
+          set -euo pipefail
+          node rdt_connect/scripts/stamp-platform-build.cjs linux "$BUILD_MARKER"
+          echo "Architecture=$BUILD_ARCH marker=$BUILD_MARKER"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Verify shared lifetime statistics and packaging contract
+        run: python backend/whisper_cpp/tests/test_lifetime_statistics.py
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Set up stable Rust
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: Install native Linux build and audio dependencies
+        run: |
+          set -euo pipefail
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install -y --no-install-recommends \
+            build-essential clang cmake git pkg-config curl wget file binutils \
+            libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            libwebkit2gtk-4.1-dev ffmpeg espeak-ng build-essential nasm gnupg xz-utils curl patchelf libgomp1 dpkg-dev squashfs-tools
+          mkdir -p "$RUNNER_TEMP/rdt-linux-qualification"
+          {
+            uname -a
+            lsb_release -a 2>&1 || true
+            rustc --version
+            cargo --version
+            node --version
+            npm --version
+            python3 --version
+            ffmpeg -version | head -n 2
+            cmake --version | head -n 1
+            printf 'git commit: '
+            git rev-parse HEAD
+            printf 'git status:\n'
+            git status --short
+          } | tee "$RUNNER_TEMP/rdt-linux-qualification/environment.txt"
+
+      - name: Create isolated qualification Python environment
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/rdt-python"
+          "$RUNNER_TEMP/rdt-python/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/rdt-python/bin/python" -m pip install \
+            -r backend/linux/requirements-linux.txt
+          "$RUNNER_TEMP/rdt-python/bin/python" -m pip check
+          "$RUNNER_TEMP/rdt-python/bin/python" -c \
+            'import fastapi, starlette, uvicorn, multipart, qrcode, numpy, httpx, backports.tarfile, PyInstaller; print("qualification Python imports OK")'
+
+      - name: Install isolated Linux regression-test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_deps="$RUNNER_TEMP/rdt-test-deps"
+          mkdir -p "$test_deps"
+          "$RUNNER_TEMP/rdt-python/bin/python" -m pip install --disable-pip-version-check --ignore-installed --target "$test_deps" -r backend/linux/requirements-test.txt
+          PYTHONPATH="$test_deps" "$RUNNER_TEMP/rdt-python/bin/python" -c 'import pytest, yaml'
+
+      - name: Run native Linux OpenMP private-runtime staging tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$RUNNER_TEMP/rdt-test-deps:$GITHUB_WORKSPACE/backend/whisper_cpp${PYTHONPATH:+:$PYTHONPATH}"
+          "$RUNNER_TEMP/rdt-python/bin/python" -m pytest --color=yes -v backend/whisper_cpp/tests/test_linux_openmp_runtime_staging.py
+
+      - name: Generate and verify embedded Dev13/R99 resources before Rust tests
+        run: python3 rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
+
+      - name: Run Linux server regression suite
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$RUNNER_TEMP/rdt-test-deps:$GITHUB_WORKSPACE/backend/whisper_cpp${PYTHONPATH:+:$PYTHONPATH}"
+          mkdir -p "$RUNNER_TEMP/rdt-linux-qualification"
+          PYTHONTRACEMALLOC=3 "$RUNNER_TEMP/rdt-python/bin/python" \
+            -W always::ResourceWarning backend/linux/tests/test_linux_transcription_regressions.py -v
+          PYTHONPATH=backend/whisper_cpp "$RUNNER_TEMP/rdt-python/bin/python" \
+            backend/whisper_cpp/tests/test_model_registry.py -v
+          "$RUNNER_TEMP/rdt-python/bin/python" backend/linux/tests/test_python_qualification.py -v
+          "$RUNNER_TEMP/rdt-python/bin/python" -m unittest discover \
+            -s backend/whisper_cpp/tests -p 'test_*.py' -v
+          "$RUNNER_TEMP/rdt-python/bin/python" -m py_compile \
+            backend/linux/server.py backend/whisper_cpp/engine.py \
+            backend/whisper_cpp/model_registry.py \
+            backend/whisper_cpp/qualification_support.py \
+            backend/whisper_cpp/scripts/native_cpu_smoke.py \
+            .github/scripts/qualify-packaged-linux-backend.py
+          bash -n backend/linux/run-server.sh
+          bash -n backend/whisper_cpp/scripts/build-linux-worker.sh
+          bash -n rdt_connect/scripts/prepare-linux-bundle.sh
+          git diff --check
+
+      - name: Run shared Rust Linux TLS tests
+        run: |
+          set -euo pipefail
+          RESOURCE_ROOT="rdt_connect/src-tauri/resources"
+          TEMP_BACKEND="$RESOURCE_ROOT/rdt_voice_backend"
+          TEMP_LINUX_NOTICES="$RESOURCE_ROOT/linux-third-party-notices"
+
+          if [[ -e "$TEMP_BACKEND" || -e "$TEMP_LINUX_NOTICES" ]]; then
+            echo "STOP: A temporary Tauri Rust-test resource path already exists." >&2
+            exit 1
+          fi
+
+          # Tauri validates configured resource paths during cargo test.
+          # These placeholders are test-only and removed before this step exits.
+          # The real platform notice inventory is merged later for packaging.
+          trap 'rm -rf -- "$TEMP_BACKEND" "$TEMP_LINUX_NOTICES"' EXIT
+          mkdir -p "$TEMP_BACKEND" "$TEMP_LINUX_NOTICES"
+          printf '%s\n' \
+            "Temporary Rust-test placeholder; never package this directory." \
+            > "$TEMP_BACKEND/.qualification-placeholder"
+          printf '%s\n' \
+            "Temporary Rust-test placeholder; never package this directory." \
+            > "$TEMP_LINUX_NOTICES/.qualification-placeholder"
+
+          python3 backend/linux/tests/test_linux_tls_resource_contract.py -v
+
+          cargo test --locked --manifest-path rdt_connect/src-tauri/Cargo.toml \
+            linux_tls::tests --no-fail-fast
+
+      - name: Verify and cache the approved Large-v3-Turbo GGML artifact
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rdt-models"
+          RDT_GGML_MODEL_DIR="$RUNNER_TEMP/rdt-models" \
+          WHISPER_MODEL_ID="$MODEL_UI_ID" \
+            "$RUNNER_TEMP/rdt-python/bin/python" backend/linux/server.py \
+              --download-model "$MODEL_UI_ID"
+          MODEL="$RUNNER_TEMP/rdt-models/ggml-large-v3-turbo-q5_0.bin"
+          test -f "$MODEL"
+          test -f "$MODEL.rdt-verified.json"
+          sha256sum "$MODEL" | tee "$RUNNER_TEMP/rdt-linux-qualification/verified-model-sha256.txt"
+          cp "$MODEL.rdt-verified.json" "$RUNNER_TEMP/rdt-linux-qualification/model-verification-sidecar.json"
+          "$RUNNER_TEMP/rdt-python/bin/python" - "$MODEL" <<'PY'
+          import pathlib, sys
+          p=pathlib.Path(sys.argv[1])
+          print(f"verified_model_file={p.name}")
+          print(f"verified_model_size_bytes={p.stat().st_size}")
+          PY
+
+      - name: Generate deterministic English speech fixture
+        run: |
+          set -euo pipefail
+          espeak-ng -v en-us -s 145 -w "$RUNNER_TEMP/rdt-linux-raw.wav" \
+            "The quick brown fox jumps over the lazy dog. This is a real transcription test for RDT Connect."
+          ffmpeg -hide_banner -loglevel error -y -i "$RUNNER_TEMP/rdt-linux-raw.wav" \
+            -ac 1 -ar 16000 -c:a pcm_s16le "$RUNNER_TEMP/rdt-linux-qualification.wav"
+          file "$RUNNER_TEMP/rdt-linux-qualification.wav" | tee "$RUNNER_TEMP/rdt-linux-qualification/fixture-file.txt"
+          sha256sum "$RUNNER_TEMP/rdt-linux-qualification.wav" | tee "$RUNNER_TEMP/rdt-linux-qualification/fixture-sha256.txt"
+
+      - name: Validate approved CUDA architecture targets
+        shell: bash
+        env:
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/cuda_architecture_policy.py --value "$RDT_CUDA_ARCHITECTURES"
+      - name: Find reusable Linux backend bundle from a prior qualification run
+        id: backend-bundle-candidate
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$BUILD_ARCH" in
+            x64) artifact_base='rdt-connect-backend-bundle-linux-x64' ;;
+            ARM64) artifact_base='rdt-connect-backend-bundle-linux-ARM64' ;;
+            *) echo "Unsupported Linux backend bundle architecture: $BUILD_ARCH" >&2; exit 1 ;;
+          esac
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py select \
+            --artifact-name "$artifact_base" \
+            --job-name "Build and qualify Linux $BUILD_ARCH (no publish)" \
+            --job-step-name "Upload reusable native backend bundle"
+
+      - name: Download reusable Linux backend bundle
+        id: backend-bundle-download
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v7.0.0
+        with:
+          artifact-ids: ${{ steps.backend-bundle-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/candidate
+          run-id: ${{ steps.backend-bundle-candidate.outputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Prepare exact Linux package-only reuse inputs
+        id: backend-bundle-reuse-inputs
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' }}
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py prepare-package-only \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --platform linux --architecture "$BUILD_ARCH" \
+            --manifest "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle-manifest.json" \
+            --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
+            --expected-run-id "${{ steps.backend-bundle-candidate.outputs.run_id }}" \
+            --expected-attempt "${{ steps.backend-bundle-candidate.outputs.run_attempt }}" \
+            --expected-ref "$GITHUB_REF" \
+            --expected-commit-sha "${{ steps.backend-bundle-candidate.outputs.commit_sha }}" \
+            --cuda-architectures "$RDT_CUDA_ARCHITECTURES" \
+            --whisper-commit "$WHISPER_CPP_PIN" \
+            --output "$RUNNER_TEMP/rdt-backend-bundle/reuse-inputs.json"
+
+      - name: Verify and stage reusable Linux backend bundle
+        id: backend-bundle-stage
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' && steps.backend-bundle-reuse-inputs.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py stage \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/reuse-inputs.json" \
+            --manifest "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle-manifest.json" \
+            --archive "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle.tar.gz" \
+            --expected-run-id "${{ steps.backend-bundle-candidate.outputs.run_id }}" \
+            --expected-attempt "${{ steps.backend-bundle-candidate.outputs.run_attempt }}" \
+            --expected-ref "$GITHUB_REF" --expected-repository "$GITHUB_REPOSITORY" \
+            --expected-job-id linux-native-qualification \
+            --expected-job-name "Build and qualify Linux $BUILD_ARCH (no publish)" \
+            --expected-commit-sha "${{ steps.backend-bundle-candidate.outputs.commit_sha }}" \
+            --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
+            --upload-directory "$RUNNER_TEMP/rdt-backend-bundle/upload"
+
+      - name: Enforce Linux package-only reuse before component compilation
+        if: ${{ inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        run: |
+          echo "STOP: package-only Linux run could not verify and stage a compatible backend bundle." >&2
+          echo "No CPU, CUDA, Vulkan, or ARM dotprod component build will be attempted." >&2
+          exit 1
+
+      - name: Fetch and validate pinned whisper.cpp source
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/whisper.cpp"
+          git clone --filter=blob:none https://github.com/ggerganov/whisper.cpp.git "$SRC"
+          git -C "$SRC" checkout --detach "$WHISPER_CPP_PIN"
+          git -C "$SRC" submodule update --init --recursive
+          ACTUAL="$(git -C "$SRC" rev-parse HEAD)"
+          test "$ACTUAL" = "$WHISPER_CPP_PIN"
+          test -z "$(git -C "$SRC" status --porcelain --untracked-files=all)"
+          GGML_OBJECT_TYPE="$(git -C "$SRC" cat-file -t HEAD:ggml)"
+          case "$GGML_OBJECT_TYPE" in
+            tree)
+              printf 'ggml_layout=tracked-tree\n'
+              ;;
+            commit)
+              GGML_HEAD="$(git -C "$SRC/ggml" rev-parse HEAD)"
+              GGML_PIN="$(git -C "$SRC" rev-parse HEAD:ggml)"
+              test "$GGML_HEAD" = "$GGML_PIN"
+              printf 'ggml_layout=git-submodule\n'
+              printf 'ggml_submodule_head=%s\n' "$GGML_HEAD"
+              printf 'ggml_gitlink_pin=%s\n' "$GGML_PIN"
+              ;;
+            *)
+              echo "STOP: unsupported GGML source topology: $GGML_OBJECT_TYPE" >&2
+              exit 1
+              ;;
+          esac
+          {
+            printf 'whisper_cpp_commit=%s\n' "$ACTUAL"
+            printf 'ggml_object_type=%s\n' "$GGML_OBJECT_TYPE"
+            git -C "$SRC" log -1 --format='%H%n%s'
+            git -C "$SRC" submodule status --recursive
+          } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
+
+      - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch="$(dpkg --print-architecture)"
+          case "$arch" in
+            amd64) repo_arch="x86_64" ;;
+            arm64) repo_arch="sbsa" ;;
+            *) echo "Unsupported CUDA runner architecture: $arch" >&2; exit 1 ;;
+          esac
+          repo="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/$repo_arch"
+          curl --fail --location --retry 5 --retry-all-errors "$repo/cuda-keyring_1.1-1_all.deb" -o "$RUNNER_TEMP/cuda-keyring.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cuda-keyring.deb"
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install -y cuda-toolkit-13-5
+          test -x /usr/local/cuda-13.5/bin/nvcc
+          echo "/usr/local/cuda-13.5/bin" >> "$GITHUB_PATH"
+          echo "CUDAToolkit_ROOT=/usr/local/cuda-13.5" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          /usr/local/cuda-13.5/bin/nvcc --version
+
+      - name: Install Linux Vulkan build dependencies
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install -y libvulkan-dev glslc spirv-headers
+
+      - name: Capture Linux backend bundle build inputs
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$RUNNER_TEMP/rdt-backend-bundle"
+          mkdir -p "$BUNDLE_DIR"
+          python3 rdt_connect/scripts/native_backend_bundle_environment.py \
+            --platform linux --architecture "$BUILD_ARCH" \
+            --python "$RUNNER_TEMP/rdt-python/bin/python" \
+            --whisper-source "$RUNNER_TEMP/whisper.cpp" \
+            --output "$BUNDLE_DIR/environment.json"
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py prepare \
+            --repo-root "$GITHUB_WORKSPACE" --platform linux --architecture "$BUILD_ARCH" \
+            --environment-json "$BUNDLE_DIR/environment.json" \
+            --output "$BUNDLE_DIR/inputs.json"
+
+      - name: Derive exact Linux worker component cache keys
+        id: worker-component-keys
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_backend_component_cache.py keys \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --cache-root "$RUNNER_TEMP/rdt-linux-worker-cache"
+      - name: Restore verified portable CPU worker cache
+        id: cache-linux-cpu-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cpu
+          key: ${{ steps.worker-component-keys.outputs.cpu_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.cpu_restore_prefix }}
+      - name: Derive Linux CPU CMake build-tree checkpoint key
+        id: linux-cpu-build-tree-key
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py key \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component cpu \
+            --worker-cache-dir "$RUNNER_TEMP/rdt-linux-worker-cache/cpu" \
+            --output "$GITHUB_OUTPUT"
+      - name: Restore resumable Linux CPU CMake build tree
+        id: linux-cpu-build-tree-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-cpu-build-tree-key.outputs.enabled == 'true' && steps.linux-cpu-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/cpu/cpu
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/cpu
+          key: ${{ steps.linux-cpu-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.linux-cpu-build-tree-key.outputs.cache_key_prefix }}-
+      - name: Verify restored Linux CPU CMake build tree
+        id: linux-cpu-build-tree-verify
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-cpu-build-tree-key.outputs.enabled == 'true' && steps.linux-cpu-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py verify \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component cpu \
+            --output "$GITHUB_OUTPUT"
+      - name: Verify or build portable CPU worker component
+        id: cache-linux-cpu-ready
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-cpu-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cpu-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cpu-build-tree-verify.outcome }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=30s 45m env \
+          CMAKE_GENERATOR="Unix Makefiles" \
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          BUILD_ARCH="$BUILD_ARCH" \
+          RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+            bash .github/scripts/prepare-linux-worker-component.sh cpu \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/cpu"
+      - name: Save reusable portable CPU worker component
+        id: cache-linux-cpu-save
+        if: ${{ steps.cache-linux-cpu-ready.outcome == 'success' && steps.cache-linux-cpu-restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cpu
+          key: ${{ steps.worker-component-keys.outputs.cpu_key }}
+      - name: Stamp Linux CPU CMake checkpoint after interrupted work
+        id: linux-cpu-build-tree-stamp
+        if: ${{ always() && (steps.cache-linux-cpu-ready.outcome == 'failure' || steps.cache-linux-cpu-save.outcome == 'failure') && steps.linux-cpu-build-tree-key.outputs.enabled == 'true' && steps.linux-cpu-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py stamp \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component cpu \
+            --output "$GITHUB_OUTPUT"
+      - name: Save resumable Linux CPU CMake build tree
+        id: linux-cpu-build-tree-save
+        if: ${{ always() && steps.linux-cpu-build-tree-stamp.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/cpu/cpu
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/cpu
+          key: ${{ steps.linux-cpu-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore verified CUDA worker cache
+        id: cache-linux-cuda-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cuda
+          key: ${{ steps.worker-component-keys.outputs.cuda_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.cuda_restore_prefix }}
+      - name: Derive Linux CUDA CMake build-tree checkpoint key
+        id: linux-cuda-build-tree-key
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py key \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component cuda \
+            --worker-cache-dir "$RUNNER_TEMP/rdt-linux-worker-cache/cuda" \
+            --output "$GITHUB_OUTPUT"
+      - name: Restore resumable Linux CUDA CMake build tree
+        id: linux-cuda-build-tree-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-cuda-build-tree-key.outputs.enabled == 'true' && steps.linux-cuda-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/cuda/cmake-cuda
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/cuda
+          key: ${{ steps.linux-cuda-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.linux-cuda-build-tree-key.outputs.cache_key_prefix }}-
+      - name: Verify restored Linux CUDA CMake build tree
+        id: linux-cuda-build-tree-verify
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-cuda-build-tree-key.outputs.enabled == 'true' && steps.linux-cuda-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py verify \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component cuda \
+            --output "$GITHUB_OUTPUT"
+      - name: Verify or build CUDA worker component
+        id: cache-linux-cuda-ready
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-cuda-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cuda-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cuda-build-tree-verify.outcome }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=30s 300m env \
+          CMAKE_GENERATOR="Unix Makefiles" \
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          BUILD_ARCH="$BUILD_ARCH" \
+          RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+            bash .github/scripts/prepare-linux-worker-component.sh cuda \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/cuda"
+      - name: Save reusable CUDA worker component
+        id: cache-linux-cuda-save
+        if: ${{ steps.cache-linux-cuda-ready.outcome == 'success' && steps.cache-linux-cuda-restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/cuda
+          key: ${{ steps.worker-component-keys.outputs.cuda_key }}
+      - name: Stamp Linux CUDA CMake checkpoint after interrupted work
+        id: linux-cuda-build-tree-stamp
+        if: ${{ always() && (steps.cache-linux-cuda-ready.outcome == 'failure' || steps.cache-linux-cuda-save.outcome == 'failure') && steps.linux-cuda-build-tree-key.outputs.enabled == 'true' && steps.linux-cuda-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py stamp \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component cuda \
+            --output "$GITHUB_OUTPUT"
+      - name: Save resumable Linux CUDA CMake build tree
+        id: linux-cuda-build-tree-save
+        if: ${{ always() && steps.linux-cuda-build-tree-stamp.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/cuda/cmake-cuda
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/cuda
+          key: ${{ steps.linux-cuda-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore verified Vulkan worker cache
+        id: cache-linux-vulkan-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/vulkan
+          key: ${{ steps.worker-component-keys.outputs.vulkan_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.vulkan_restore_prefix }}
+      - name: Derive Linux VULKAN CMake build-tree checkpoint key
+        id: linux-vulkan-build-tree-key
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py key \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component vulkan \
+            --worker-cache-dir "$RUNNER_TEMP/rdt-linux-worker-cache/vulkan" \
+            --output "$GITHUB_OUTPUT"
+      - name: Restore resumable Linux VULKAN CMake build tree
+        id: linux-vulkan-build-tree-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-vulkan-build-tree-key.outputs.enabled == 'true' && steps.linux-vulkan-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/vulkan/cmake-vulkan
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/vulkan
+          key: ${{ steps.linux-vulkan-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.linux-vulkan-build-tree-key.outputs.cache_key_prefix }}-
+      - name: Verify restored Linux VULKAN CMake build tree
+        id: linux-vulkan-build-tree-verify
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-vulkan-build-tree-key.outputs.enabled == 'true' && steps.linux-vulkan-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py verify \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component vulkan \
+            --output "$GITHUB_OUTPUT"
+      - name: Verify or build Vulkan worker component
+        id: cache-linux-vulkan-ready
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-vulkan-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-vulkan-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-vulkan-build-tree-verify.outcome }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=30s 45m env \
+          CMAKE_GENERATOR="Unix Makefiles" \
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          BUILD_ARCH="$BUILD_ARCH" \
+          RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+            bash .github/scripts/prepare-linux-worker-component.sh vulkan \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/vulkan"
+      - name: Save reusable Vulkan worker component
+        id: cache-linux-vulkan-save
+        if: ${{ steps.cache-linux-vulkan-ready.outcome == 'success' && steps.cache-linux-vulkan-restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/vulkan
+          key: ${{ steps.worker-component-keys.outputs.vulkan_key }}
+      - name: Stamp Linux VULKAN CMake checkpoint after interrupted work
+        id: linux-vulkan-build-tree-stamp
+        if: ${{ always() && (steps.cache-linux-vulkan-ready.outcome == 'failure' || steps.cache-linux-vulkan-save.outcome == 'failure') && steps.linux-vulkan-build-tree-key.outputs.enabled == 'true' && steps.linux-vulkan-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py stamp \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component vulkan \
+            --output "$GITHUB_OUTPUT"
+      - name: Save resumable Linux VULKAN CMake build tree
+        id: linux-vulkan-build-tree-save
+        if: ${{ always() && steps.linux-vulkan-build-tree-stamp.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/vulkan/cmake-vulkan
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/vulkan
+          key: ${{ steps.linux-vulkan-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore verified ARM64 dot-product worker cache
+        id: cache-linux-dotprod-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/dotprod
+          key: ${{ steps.worker-component-keys.outputs.dotprod_key }}
+          restore-keys: |
+            ${{ steps.worker-component-keys.outputs.dotprod_restore_prefix }}
+      - name: Derive Linux DOTPROD CMake build-tree checkpoint key
+        id: linux-dotprod-build-tree-key
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py key \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component dotprod \
+            --worker-cache-dir "$RUNNER_TEMP/rdt-linux-worker-cache/dotprod" \
+            --output "$GITHUB_OUTPUT"
+      - name: Restore resumable Linux DOTPROD CMake build tree
+        id: linux-dotprod-build-tree-restore
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' && steps.linux-dotprod-build-tree-key.outputs.enabled == 'true' && steps.linux-dotprod-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/dotprod/cmake-dotprod
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/dotprod
+          key: ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-
+      - name: Verify restored Linux DOTPROD CMake build tree
+        id: linux-dotprod-build-tree-verify
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' && steps.linux-dotprod-build-tree-key.outputs.enabled == 'true' && steps.linux-dotprod-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py verify \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component dotprod \
+            --output "$GITHUB_OUTPUT"
+      - name: Verify or build ARM64 dot-product worker component
+        id: cache-linux-dotprod-ready
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
+        shell: bash
+        env:
+          RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-dotprod-build-tree-key.outcome }}
+          RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-dotprod-build-tree-key.outputs.enabled }}
+          RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-dotprod-build-tree-verify.outcome }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=30s 45m env \
+          CMAKE_GENERATOR="Unix Makefiles" \
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          BUILD_ARCH="$BUILD_ARCH" \
+          RDT_BUILD_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+            bash .github/scripts/prepare-linux-worker-component.sh dotprod \
+              "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+              "$RUNNER_TEMP/rdt-linux-worker-cache/dotprod"
+      - name: Save reusable ARM64 dot-product worker component
+        id: cache-linux-dotprod-save
+        if: ${{ steps.cache-linux-dotprod-ready.outcome == 'success' && steps.cache-linux-dotprod-restore.outputs.cache-hit != 'true' && matrix.arch == 'ARM64' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/rdt-linux-worker-cache/dotprod
+          key: ${{ steps.worker-component-keys.outputs.dotprod_key }}
+      - name: Stamp Linux DOTPROD CMake checkpoint after interrupted work
+        id: linux-dotprod-build-tree-stamp
+        if: ${{ always() && (steps.cache-linux-dotprod-ready.outcome == 'failure' || steps.cache-linux-dotprod-save.outcome == 'failure') && steps.linux-dotprod-build-tree-key.outputs.enabled == 'true' && steps.linux-dotprod-build-tree-key.outputs.worker_cache_hit != 'true' }}
+        shell: bash
+        env:
+          CMAKE_GENERATOR: "Unix Makefiles"
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_tree_checkpoint.py stamp \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --source "$RUNNER_TEMP/whisper.cpp" \
+            --component dotprod \
+            --output "$GITHUB_OUTPUT"
+      - name: Save resumable Linux DOTPROD CMake build tree
+        id: linux-dotprod-build-tree-save
+        if: ${{ always() && steps.linux-dotprod-build-tree-stamp.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/rdt-linux-component-build/dotprod/cmake-dotprod
+            ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/dotprod
+          key: ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Build one-folder Linux backend bundle
+        id: backend-bundle-create-build
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          WHISPER_CPP_SOURCE="$RUNNER_TEMP/whisper.cpp" \
+          RDT_PYTHON="$RUNNER_TEMP/rdt-python/bin/python" \
+          RDT_LINUX_WORKER_VARIANTS_DIR="$RUNNER_TEMP/rdt-linux-workers/variants" \
+          RDT_REQUIRE_CUDA=ON RDT_REQUIRE_VULKAN=ON \
+            bash rdt_connect/scripts/prepare-linux-bundle.sh
+          test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_voice_backend
+          test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker
+          test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker_vulkan
+          test -x rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker_cuda
+          test -s rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_benchmark_fixture.wav
+          sha256sum \
+            rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_voice_backend \
+            rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker \
+            rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_whisper_worker_vulkan \
+            rdt_connect/src-tauri/resources/rdt_voice_backend/rdt_benchmark_fixture.wav
+
+      - name: Create reusable Linux backend bundle manifest
+        id: backend-bundle-create
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.backend-bundle-create-build.outcome == 'success' }}
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rdt-backend-bundle/upload"
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py create \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --bundle-path rdt_connect/src-tauri/resources/linux-third-party-notices \
+            --bundle-path rdt_connect/src-tauri/resources/rdt_voice_backend \
+            --archive "$RUNNER_TEMP/rdt-backend-bundle/upload/native-backend-bundle.tar.gz" \
+            --manifest "$RUNNER_TEMP/rdt-backend-bundle/upload/native-backend-bundle-manifest.json" \
+            --job-name "Build and qualify Linux $BUILD_ARCH (no publish)"
+
+      - name: Upload reusable native backend bundle
+        if: ${{ steps.backend-bundle-stage.outcome == 'success' || steps.backend-bundle-create.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-connect-backend-bundle-linux-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Install locked frontend dependencies
+        working-directory: rdt_connect
+        run: |
+          set -euo pipefail
+          if [[ -f package-lock.json ]]; then
+            npm ci
+          elif [[ -f pnpm-lock.yaml ]]; then
+            corepack enable
+            corepack pnpm install --frozen-lockfile
+          elif [[ -f yarn.lock ]]; then
+            corepack enable
+            PM="$(node -p "require('./package.json').packageManager || ''")"
+            if [[ "$PM" == yarn@1* ]]; then
+              corepack yarn install --frozen-lockfile
+            else
+              corepack yarn install --immutable
+            fi
+          else
+            echo "STOP: no npm/pnpm/yarn lockfile; reproducible frontend install is unavailable." >&2
+            exit 1
+          fi
+          test -x node_modules/.bin/tauri || {
+            echo "STOP: local Tauri CLI was not installed from the project lockfile." >&2
+            exit 1
+          }
+
+      - name: Merge shared RDT Voice notices into Linux package inventory
+        run: python3 rdt_connect/scripts/merge-platform-third-party-notices.py --repo-root "$GITHUB_WORKSPACE" --platform linux
+
+      - name: Build Linux Debian and signed AppImage artifacts (no publish)
+        env:
+          VITE_RDT_LAZY_LOCALES: "true"
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libcuda.so*"
+          PATCHELF: ${{ github.workspace }}/.github/scripts/rdt-linuxdeploy-patchelf.sh
+          RDT_LINUXDEPLOY_REAL_PATCHELF: /usr/bin/patchelf
+          RDT_LINUXDEPLOY_PATCHELF_TRACE: ${{ runner.temp }}/rdt-linuxdeploy-patchelf-trace.log
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x "$PATCHELF"
+          test -x "$RDT_LINUXDEPLOY_REAL_PATCHELF"
+          test -x "$PATCHELF"
+          "$PATCHELF" --version
+          RDT_LINUXDEPLOY_BIN="$RUNNER_TEMP/rdt-linuxdeploy-bin"
+          mkdir -p "$RDT_LINUXDEPLOY_BIN"
+          ln -s "$PATCHELF" "$RDT_LINUXDEPLOY_BIN/patchelf"
+          export PATH="$RDT_LINUXDEPLOY_BIN:$PATH"
+          hash -r
+          test "$(command -v patchelf)" = "$RDT_LINUXDEPLOY_BIN/patchelf"
+          patchelf --version
+          test -d rdt_connect/src-tauri/resources/third_party_notices
+          test -f rdt_connect/src-tauri/resources/rdt_voice_web/index.html
+          test -f rdt_connect/src-tauri/resources/rdt_voice_web/worker.js
+          TRAY_LIBRARY_PATH="$(ldconfig -p | awk '$1 == "libayatana-appindicator3.so.1" { print $NF; exit }')"
+          test -f "$TRAY_LIBRARY_PATH"
+          export TRAY_LIBRARY_PATH
+          rm -f "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
+          (cd rdt_connect && npx --no-install tauri build --config src-tauri/tauri.linux.conf.json --bundles deb,appimage --verbose)
+          if [[ ! -s "$RDT_LINUXDEPLOY_PATCHELF_TRACE" ]]; then
+            echo "RDT_LINUXDEPLOY_PATCHELF_TRACE=FAIL: wrapper recorded no private libgomp operations" >&2
+            exit 1
+          fi
+          if ! grep -Eq 'RDT_LINUXDEPLOY_OPENMP_PRINT_RPATH=PASS path=.*/rdt_voice_backend/lib/libgomp\.so\.1 ' "$RDT_LINUXDEPLOY_PATCHELF_TRACE"; then
+            echo "RDT_LINUXDEPLOY_PATCHELF_TRACE=FAIL: private libgomp print-rpath interception missing" >&2
+            cat "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
+            exit 1
+          fi
+          if ! grep -Eq 'RDT_LINUXDEPLOY_OPENMP_SET_RPATH_SKIPPED=PASS path=.*/rdt_voice_backend/lib/libgomp\.so\.1 ' "$RDT_LINUXDEPLOY_PATCHELF_TRACE"; then
+            echo "RDT_LINUXDEPLOY_PATCHELF_TRACE=FAIL: private libgomp set-rpath interception missing" >&2
+            cat "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
+            exit 1
+          fi
+          cat "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
+          DEB="$(find rdt_connect/src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -type f -print -quit)"
+          test -n "$DEB"
+          APPIMAGE_DIR="rdt_connect/src-tauri/target/release/bundle/appimage"
+          APPIMAGE="$(find "$APPIMAGE_DIR" -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
+          test -n "$APPIMAGE"
+          # Tauri 2.10.6 follows symlinks while serializing Debian data.tar.
+          # Rebuild only the .deb so the four private FFmpeg aliases are real links.
+          DEB_SYMLINK_REBUILD_ROOT="$RUNNER_TEMP/rdt-linux-deb-rebuild"
+          DEB_REBUILT="${DEB%.deb}.symlink-repaired.deb"
+          DEB_ARCHIVE_VERIFY_ROOT="$RUNNER_TEMP/rdt-linux-deb-archive-verify"
+          test ! -e "$DEB_SYMLINK_REBUILD_ROOT"
+          test ! -e "$DEB_REBUILT"
+          test ! -e "$DEB_ARCHIVE_VERIFY_ROOT"
+          DEB_IDENTITY_BEFORE="$(dpkg-deb --field "$DEB" Package Version Architecture Depends)"
+          dpkg-deb --raw-extract "$DEB" "$DEB_SYMLINK_REBUILD_ROOT"
+          DEB_REBUILD_BACKEND_EXE="$(find "$DEB_SYMLINK_REBUILD_ROOT" -type f -path '*/rdt_voice_backend/rdt_voice_backend' -print -quit)"
+          test -n "$DEB_REBUILD_BACKEND_EXE"
+          DEB_REBUILD_BACKEND_DIR="$(dirname "$DEB_REBUILD_BACKEND_EXE")"
+          DEB_REBUILD_FFMPEG_LIB="$DEB_REBUILD_BACKEND_DIR/ffmpeg/lib"
+          test -d "$DEB_REBUILD_FFMPEG_LIB"
+          test ! -L "$DEB_REBUILD_FFMPEG_LIB"
+          test -s "$DEB_SYMLINK_REBUILD_ROOT/DEBIAN/md5sums"
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py repair \
+            --backend-dir "$DEB_REBUILD_BACKEND_DIR" \
+            --package-root "$DEB_SYMLINK_REBUILD_ROOT"
+          dpkg-deb --root-owner-group --build "$DEB_SYMLINK_REBUILD_ROOT" "$DEB_REBUILT"
+          DEB_IDENTITY_AFTER="$(dpkg-deb --field "$DEB_REBUILT" Package Version Architecture Depends)"
+          test "$DEB_IDENTITY_BEFORE" = "$DEB_IDENTITY_AFTER"
+          mv -- "$DEB_REBUILT" "$DEB"
+          dpkg-deb --info "$DEB"
+          DEB_DEPENDS="$(dpkg-deb -f "$DEB" Depends)"
+          if grep -Eq "(^|[,[:space:]])libgomp1([,[:space:]()]|$)" <<<"$DEB_DEPENDS"; then
+            echo "STOP: Debian package must use its private OpenMP runtime." >&2
+            exit 1
+          fi
+          dpkg-deb --extract "$DEB" "$DEB_ARCHIVE_VERIFY_ROOT"
+          DEB_ARCHIVE_BACKEND_EXE="$(find "$DEB_ARCHIVE_VERIFY_ROOT" -type f -path '*/rdt_voice_backend/rdt_voice_backend' -print -quit)"
+          test -n "$DEB_ARCHIVE_BACKEND_EXE"
+          DEB_ARCHIVE_BACKEND_DIR="$(dirname "$DEB_ARCHIVE_BACKEND_EXE")"
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py verify \
+            --backend-dir "$DEB_ARCHIVE_BACKEND_DIR"
+          echo "DEB_ARCHIVE_PRIVATE_FFMPEG_SYMLINKS=PASS"
+          python3 backend/linux/scripts/stage_openmp_runtime.py verify \
+            --stage-root "$DEB_ARCHIVE_BACKEND_DIR" \
+            --notices-root "$DEB_ARCHIVE_BACKEND_DIR/third-party-notices"
+          echo "DEB_ARCHIVE_PRIVATE_OPENMP=PASS"
+          if ! command -v minisign >/dev/null 2>&1; then
+            sudo bash .github/scripts/ubuntu-apt.sh update
+            sudo bash .github/scripts/ubuntu-apt.sh install -y minisign
+          fi
+          test -s "$APPIMAGE.sig"
+          mkdir -p "$RUNNER_TEMP/rdt-linux-qualification"
+          PUBLIC_KEY_FILE="$RUNNER_TEMP/rdt-linux-qualification/tauri-updater.pub"
+          python3 - "$PUBLIC_KEY_FILE" <<'PY'
+          import base64, json, pathlib, sys
+          config = json.loads(pathlib.Path("rdt_connect/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          encoded = "".join(config["plugins"]["updater"]["pubkey"].split())
+          public_key = base64.b64decode(encoded, validate=True)
+          pathlib.Path(sys.argv[1]).write_bytes(public_key)
+          PY
+          base64 --decode "$APPIMAGE.sig" > "$APPIMAGE.minisig"
+          minisign -V -m "$APPIMAGE" -x "$APPIMAGE.minisig" -p "$PUBLIC_KEY_FILE"
+          rm -f "$APPIMAGE.minisig" "$PUBLIC_KEY_FILE"
+          APPIMAGE_OFFSET="$("$APPIMAGE" --appimage-offset)"
+          test -n "$APPIMAGE_OFFSET"
+          unsquashfs -ll -offset "$APPIMAGE_OFFSET" "$APPIMAGE" > "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py verify-listing \
+            --backend-dir "$DEB_ARCHIVE_BACKEND_DIR" \
+            --listing "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
+          echo "APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS"
+          APPIMAGE_OPENMP_ROOT="$RUNNER_TEMP/rdt-linux-appimage-openmp-verify"
+          test ! -e "$APPIMAGE_OPENMP_ROOT"
+          unsquashfs -no-progress -d "$APPIMAGE_OPENMP_ROOT" -offset "$APPIMAGE_OFFSET" "$APPIMAGE"
+          APPIMAGE_OPENMP_BACKEND_EXE="$(find "$APPIMAGE_OPENMP_ROOT" -type f -path "*/rdt_voice_backend/rdt_voice_backend" -print -quit)"
+          test -n "$APPIMAGE_OPENMP_BACKEND_EXE"
+          APPIMAGE_OPENMP_BACKEND_DIR="$(dirname "$APPIMAGE_OPENMP_BACKEND_EXE")"
+          python3 backend/linux/scripts/stage_openmp_runtime.py verify \
+            --stage-root "$APPIMAGE_OPENMP_BACKEND_DIR" \
+            --notices-root "$APPIMAGE_OPENMP_BACKEND_DIR/third-party-notices"
+          echo "APPIMAGE_PRIVATE_OPENMP=PASS"
+          if grep -Eq '(^|/)libcuda\.so(\.[0-9]+)*([[:space:]]|$)' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
+             echo "STOP: signed AppImage contains host NVIDIA driver library libcuda." >&2
+             exit 1
+           fi
+          if ! grep -Eq 'libayatana-appindicator3\.so\.1|libappindicator3\.so\.1' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
+            echo "AppImage tray library is missing"
+            exit 1
+          fi
+          printf '%s\n' "$APPIMAGE" > "$RUNNER_TEMP/rdt-linux-qualification/appimage-path.txt"
+          sha256sum "$APPIMAGE" | tee "$APPIMAGE.sha256"
+          sha256sum "$APPIMAGE.sig" | tee "$APPIMAGE.sig.sha256"
+          sha256sum "$APPIMAGE" "$APPIMAGE.sig" | tee "$RUNNER_TEMP/rdt-linux-qualification/appimage-updater-sha256.txt"
+          dpkg-deb --info "$DEB" | tee "$RUNNER_TEMP/rdt-linux-qualification/deb-info.txt"
+          dpkg-deb -f "$DEB" Depends | tee "$RUNNER_TEMP/rdt-linux-qualification/deb-depends.txt"
+          grep -Eq '(^|[,[:space:]])libvulkan1([,[:space:]()]|$)' "$RUNNER_TEMP/rdt-linux-qualification/deb-depends.txt"
+          grep -Eq '(^|[,[:space:]])libayatana-appindicator3-1([,[:space:]\()]|$)' "$RUNNER_TEMP/rdt-linux-qualification/deb-depends.txt"
+          mkdir -p "$RUNNER_TEMP/rdt-linux-deb-root"
+          dpkg-deb -x "$DEB" "$RUNNER_TEMP/rdt-linux-deb-root"
+          DEB_BACKEND_EXE="$(find "$RUNNER_TEMP/rdt-linux-deb-root" -type f -path '*/rdt_voice_backend/rdt_voice_backend' -print -quit)"
+          test -n "$DEB_BACKEND_EXE"
+          DEB_BACKEND_DIR="$(dirname "$DEB_BACKEND_EXE")"
+          python3 .github/scripts/repair-packaged-linux-ffmpeg-symlinks.py verify \
+            --backend-dir "$DEB_BACKEND_DIR"
+          echo "DEB_PRIVATE_FFMPEG_SYMLINKS=PASS"
+          printf '%s\n' "$DEB" > "$RUNNER_TEMP/rdt-linux-qualification/deb-path.txt"
+          find "$RUNNER_TEMP/rdt-linux-deb-root" -type f \
+            \( -path '*/rdt_voice_backend/rdt_voice_backend' \
+               -o -path '*/rdt_voice_backend/rdt_whisper_worker' \
+               -o -path '*/rdt_voice_backend/rdt_whisper_worker_vulkan' \
+               -o -path '*/rdt_voice_backend/rdt_whisper_worker_dotprod' \
+               -o -path '*/rdt_voice_backend/rdt_benchmark_fixture.wav' \
+               -o -path '*/rdt_voice_web/index.html' \
+               -o -path '*/rdt_voice_web/worker.js' \) \
+            -print | sort | tee "$RUNNER_TEMP/rdt-linux-qualification/packaged-resource-paths.txt"
+          grep -q '/rdt_voice_backend/rdt_voice_backend$' "$RUNNER_TEMP/rdt-linux-qualification/packaged-resource-paths.txt"
+          grep -q '/rdt_voice_backend/rdt_whisper_worker$' "$RUNNER_TEMP/rdt-linux-qualification/packaged-resource-paths.txt"
+          grep -q '/rdt_voice_backend/rdt_whisper_worker_vulkan$' "$RUNNER_TEMP/rdt-linux-qualification/packaged-resource-paths.txt"
+          grep -q '/rdt_voice_backend/rdt_benchmark_fixture.wav$' "$RUNNER_TEMP/rdt-linux-qualification/packaged-resource-paths.txt"
+          grep -q '/rdt_voice_web/index.html$' "$RUNNER_TEMP/rdt-linux-qualification/packaged-resource-paths.txt"
+          BACKEND_EXE="$(find "$RUNNER_TEMP/rdt-linux-deb-root" -type f -path '*/rdt_voice_backend/rdt_voice_backend' -print -quit)"
+          test -n "$BACKEND_EXE"
+          BACKEND_DIR="$(dirname "$BACKEND_EXE")"
+          find "$BACKEND_DIR" -maxdepth 1 -type f -name 'rdt_whisper_worker*' -printf '%f\n' \
+            | LC_ALL=C sort > "$RUNNER_TEMP/rdt-linux-qualification/packaged-worker-inventory.txt"
+          printf '%s\n' rdt_whisper_worker > "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt"
+          printf '%s\n' rdt_whisper_worker_cuda >> "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt"
+          case "$(uname -m)" in
+            aarch64|arm64)
+              printf '%s\n' rdt_whisper_worker_dotprod >> "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt"
+              ;;
+          esac
+          printf '%s\n' rdt_whisper_worker_vulkan >> "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt"
+          diff -u \
+            "$RUNNER_TEMP/rdt-linux-qualification/expected-packaged-worker-inventory.txt" \
+            "$RUNNER_TEMP/rdt-linux-qualification/packaged-worker-inventory.txt"
+          mkdir -p "$RUNNER_TEMP/rdt-linux-qualification/package"
+          cp "$DEB" "$APPIMAGE" "$APPIMAGE.sig" "$APPIMAGE.sha256" "$APPIMAGE.sig.sha256" "$RUNNER_TEMP/rdt-linux-qualification/package/"
+
+      - name: Launch signed Linux AppImage under Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install --no-install-recommends --yes xvfb xauth dbus-x11
+          shopt -s globstar nullglob
+          APPIMAGES=(rdt_connect/src-tauri/target/**/bundle/appimage/*.AppImage)
+          if [[ "${#APPIMAGES[@]}" -ne 1 ]]; then
+            printf 'FAIL: expected exactly one current AppImage, found %s.\n' "${#APPIMAGES[@]}"
+            printf 'Discovered: %s\n' "${APPIMAGES[@]}"
+            exit 1
+          fi
+          APPIMAGE="${APPIMAGES[0]}"
+          if [[ ! -s "$APPIMAGE" || ! -x "$APPIMAGE" ]]; then
+            printf 'FAIL: AppImage is missing, empty or not executable: %s\n' "$APPIMAGE"
+            exit 1
+          fi
+          printf 'Launching verified AppImage under Xvfb: %s\n' "$APPIMAGE"
+          set +e
+          timeout --signal=TERM --kill-after=5s 20s xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" dbus-run-session -- env APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 "$APPIMAGE"
+          APPIMAGE_STATUS=$?
+          set -e
+          if [[ "$APPIMAGE_STATUS" -ne 124 ]]; then
+            printf 'FAIL: AppImage exited before the 20-second launch window; status=%s\n' "$APPIMAGE_STATUS"
+            exit 1
+          fi
+          printf 'PASS: signed AppImage remained running under Xvfb for 20 seconds.\n'
+
+      - name: Verify localized model names in compiled frontend
+        shell: bash
+        run: python3 rdt_connect/scripts/test_model_localization_build.py
+
+      - name: Install Debian package in a clean native container and run real inference
+        run: |
+          set -euo pipefail
+          docker version
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
+            --volume "$RUNNER_TEMP/rdt-models:/models:ro" \
+            --volume "$RUNNER_TEMP/rdt-linux-qualification.wav:/fixture.wav:ro" \
+            --volume "$RUNNER_TEMP/rdt-linux-qualification:/evidence" \
+            --env MODEL_UI_ID="$MODEL_UI_ID" \
+            ubuntu:24.04 bash -euo pipefail -c '
+              bash /workspace/.github/scripts/ubuntu-apt.sh update
+              DEB="$(find /workspace/rdt_connect/src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name "*.deb" -print -quit)"
+              test -n "$DEB"
+              PACKAGE="$(dpkg-deb -f "$DEB" Package)"
+              DEPENDS="$(dpkg-deb -f "$DEB" Depends)"
+              printf "%s\n" "$DEPENDS" | tee /evidence/clean-container-deb-depends.txt
+              grep -Eq "(^|[,[:space:]])libvulkan1([,[:space:]()]|$)" <<<"$DEPENDS"
+              grep -Eq "(^|[,[:space:]])libayatana-appindicator3-1([,[:space:]\()]|$)" <<<"$DEPENDS"
+              if grep -Eq "(^|[,[:space:]])libgomp1([,[:space:]()]|$)" <<<"$DEPENDS"; then
+                echo "STOP: clean Debian package declares system libgomp1." >&2
+                exit 1
+              fi
+              bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends python3 python3-httpx procps binutils patchelf ca-certificates
+              if dpkg-query -W -f="\${db:Status-Status}" libgomp1 2>/dev/null | grep -Fxq installed; then
+                echo "STOP: system libgomp1 is installed in the clean container." >&2
+                exit 1
+              fi
+              PRE_INSTALL_ROOT="$(mktemp -d /tmp/rdt-deb-preinstall.XXXXXX)"
+              dpkg-deb -x "$DEB" "$PRE_INSTALL_ROOT"
+              PRE_INSTALL_BACKEND="$(find "$PRE_INSTALL_ROOT" -type f -path "*/rdt_voice_backend/rdt_voice_backend" -print -quit)"
+              test -n "$PRE_INSTALL_BACKEND"
+              PRE_INSTALL_BACKEND_DIR="$(dirname "$PRE_INSTALL_BACKEND")"
+              python3 /workspace/.github/scripts/verify-packaged-linux-ffmpeg.py \
+                --backend-dir "$PRE_INSTALL_BACKEND_DIR" \
+                --phase preinstall --inventory-only
+              python3 /workspace/backend/linux/scripts/stage_openmp_runtime.py verify \
+                --stage-root "$PRE_INSTALL_BACKEND_DIR" \
+                --notices-root "$PRE_INSTALL_BACKEND_DIR/third-party-notices"
+              echo "CLEAN_CONTAINER_PREINSTALL_PRIVATE_OPENMP=PASS"
+              bash /workspace/.github/scripts/ubuntu-apt.sh install -y --no-install-recommends "$DEB"
+              dpkg --status "$PACKAGE" | grep -Fx "Status: install ok installed"
+              if dpkg-query -W -f="\${db:Status-Status}" libgomp1 2>/dev/null | grep -Fxq installed; then
+                echo "STOP: application installation pulled system libgomp1 into the container." >&2
+                exit 1
+              fi
+              dpkg-query -W -f="\${Version}\\n" libvulkan1 | tee /evidence/clean-container-libvulkan-version.txt
+              dpkg-query -W -f="\${Version}\n" libayatana-appindicator3-1 | tee /evidence/clean-container-libayatana-appindicator-version.txt
+              FILES="$(dpkg-query -L "$PACKAGE")"
+              BACKEND="$(printf "%s\n" "$FILES" | grep -E "/rdt_voice_backend/rdt_voice_backend$" | head -n 1)"
+              FRONTEND="$(printf "%s\n" "$FILES" | grep -E "/rdt_voice_web/index.html$" | head -n 1)"
+              test -n "$BACKEND" && test -x "$BACKEND"
+              test -n "$FRONTEND" && test -f "$FRONTEND"
+              BACKEND_DIR="$(dirname "$BACKEND")"
+              python3 /workspace/backend/linux/scripts/stage_openmp_runtime.py verify \
+                --stage-root "$BACKEND_DIR" \
+                --notices-root "$BACKEND_DIR/third-party-notices"
+              echo "CLEAN_CONTAINER_INSTALLED_PRIVATE_OPENMP=PASS"
+              if command -v ffmpeg >/dev/null 2>&1 || command -v ffprobe >/dev/null 2>&1; then
+                echo "STOP: system FFmpeg/FFprobe is installed in the clean container." >&2
+                exit 1
+              fi
+              python3 /workspace/.github/scripts/verify-packaged-linux-ffmpeg.py --backend-dir "$BACKEND_DIR"
+              WORKER="$BACKEND_DIR/rdt_whisper_worker"
+              VULKAN_WORKER="$BACKEND_DIR/rdt_whisper_worker_vulkan"
+              FIXTURE="$BACKEND_DIR/rdt_benchmark_fixture.wav"
+              test -x "$WORKER" && test -x "$VULKAN_WORKER" && test -s "$FIXTURE"
+              find "$BACKEND_DIR" -maxdepth 1 -type f -name "rdt_whisper_worker*" -printf "%f\n" | LC_ALL=C sort > /evidence/installed-worker-inventory.txt
+              printf "%s\n" rdt_whisper_worker > /evidence/expected-installed-worker-inventory.txt
+              printf "%s\n" rdt_whisper_worker_cuda >> /evidence/expected-installed-worker-inventory.txt
+              if [ "$(uname -m)" = "aarch64" ]; then
+                test -x "$BACKEND_DIR/rdt_whisper_worker_dotprod"
+                printf "%s\n" rdt_whisper_worker_dotprod >> /evidence/expected-installed-worker-inventory.txt
+              fi
+              printf "%s\n" rdt_whisper_worker_vulkan >> /evidence/expected-installed-worker-inventory.txt
+              diff -u /evidence/expected-installed-worker-inventory.txt /evidence/installed-worker-inventory.txt
+              for binary in "$BACKEND" "$BACKEND_DIR"/rdt_whisper_worker*; do
+                test -x "$binary"
+                LDD_OUT="$(ldd "$binary" 2>&1)" || {
+                  printf "%s\n" "$LDD_OUT"
+                  exit 1
+                }
+                printf "%s\n%s\n" "=== $binary ===" "$LDD_OUT"
+                if grep -q "not found" <<<"$LDD_OUT"; then
+                  echo "STOP: installed package has an unresolved shared-library dependency: $binary" >&2
+                  exit 1
+                fi
+              done
+              python3 /workspace/.github/scripts/qualify-packaged-linux-backend.py \
+                --backend "$BACKEND" \
+                --worker "$WORKER" \
+                --frontend-dir "$(dirname "$FRONTEND")" \
+                --model-dir /models \
+                --fixture /fixture.wav \
+                --output-json /evidence/clean-container-installed-inference.json \
+                --model-id "$MODEL_UI_ID" \
+                --timeout-seconds 900
+            '
+
+      - name: Create Linux release identity manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact_name="rdt-connect-linux-${BUILD_ARCH}-qualification-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          args=(
+            rdt_connect/scripts/release_artifact_manifest.py
+            --platform linux --architecture "$BUILD_ARCH" --marker "$BUILD_MARKER"
+            --tauri-config rdt_connect/src-tauri/tauri.conf.json
+            --repository "$GITHUB_REPOSITORY" --source-sha "$GITHUB_SHA"
+            --source-ref "$GITHUB_REF" --run-id "$GITHUB_RUN_ID"
+            --run-attempt "$GITHUB_RUN_ATTEMPT" --workflow-name "$GITHUB_WORKFLOW"
+            --output "$RUNNER_TEMP/rdt-linux-qualification/release-manifest.json"
+            --artifact-name "$artifact_name"
+            --qualification-artifact-name "$artifact_name"
+            --evidence "$RUNNER_TEMP/rdt-linux-qualification"
+          )
+          while IFS= read -r -d '' asset; do args+=(--asset "$asset"); done < <(find "$RUNNER_TEMP/rdt-linux-qualification/package" -maxdepth 1 -type f -print0 | sort -z)
+          python3 "${args[@]}"
+      - name: Upload qualification evidence and Linux package (never model weights)
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          retention-days: 7
+          name: rdt-connect-linux-${{ matrix.arch }}-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/rdt-linux-qualification/**

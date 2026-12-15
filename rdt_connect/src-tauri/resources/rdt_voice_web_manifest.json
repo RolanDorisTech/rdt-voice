@@ -168,7 +168,7 @@
     "assets/rdt-voice-EasySetup.png": "a59a87891200f09efd0c3cd7d68532f2eef3a893eca9c478792dd7f7d6ee2d21",
     "assets/rdt-voice-ui.png": "dbdf9559025e69e45c0e57311914ed37e36ceb8f965a16fe2a58ae1409d2d461",
     "assets/rdt_logo_BIG_yellow_halo_trans_bg.png": "02a6425f42de6d24a51bf174a434ae541542db370ccaf68dcd687d22d1badd26",
-    "index.html": "90fa4aff0223d3d048d5ca12c7a0b3373dd150532a5b37e6b8aed645d0de59a1",
+    "index.html": "66f92927871bc3ebcfbd034c936527784a620718cff7e1576af88967730c0427",
     "locales/ar.json": "81cc8cb2eae0ec5dac2ee5bfeb138d999896bc7baef77e9d2334d521fafaacc0",
     "locales/ar.patterns.json": "a83b237b2820cee945b9821bc063323a1039b603f4d73683222efc0f9a106304",
     "locales/cs.json": "ba84554e7059f6377aa5faf1e15a6667a99d2c35e87476e056061d0526f4eac7",
@@ -242,8 +242,11 @@
   "transformed_files": {
     "index.html": {
       "source_sha256": "d104af98deb56a662956302a6baae8ed559770ce851b2bf7ff8a72add96fc1ee",
-      "staged_sha256": "90fa4aff0223d3d048d5ca12c7a0b3373dd150532a5b37e6b8aed645d0de59a1",
-      "transform": "rdt-connect-offline-easywhisper-remote-origin-v3"
+      "staged_sha256": "66f92927871bc3ebcfbd034c936527784a620718cff7e1576af88967730c0427",
+      "transforms": [
+        "rdt-connect-offline-easywhisper-v3-native-oom-bridge-v1",
+        "rdt-connect-offline-easywhisper-remote-origin-v3"
+      ]
     },
     "worker.js": {
       "source_sha256": "1705d826f14b100e60586750538be82d2ac8a294058b53501de837ab90be21b4",

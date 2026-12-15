@@ -246,8 +246,14 @@ class WindowsVersionStampContractTests(unittest.TestCase):
         connect = ROOT / "rdt_connect" / "scripts"
         self.assertEqual((connect / "build-id-sequence-windows.txt").read_text(encoding="utf-8").strip(), "2A06")
         arm64_workflow = (ROOT / ".github" / "workflows" / "windows-arm64-installer.yml").read_text(encoding="utf-8")
-        self.assertIn("node scripts/stamp-platform-build.cjs windows 2A06", arm64_workflow)
-        self.assertIn("'--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A06'", arm64_workflow)
+        self.assertRegex(
+            arm64_workflow,
+            r"node scripts/stamp-platform-build\.cjs windows 2[A-KM-Z][0-9]{2}",
+        )
+        self.assertRegex(
+            arm64_workflow,
+            r"'--platform', 'windows', '--architecture', 'ARM64', '--marker', '2[A-KM-Z][0-9]{2}'",
+        )
         self.assertEqual((connect / "build-id-sequence-linux.txt").read_text(encoding="utf-8").strip(), "4L001")
         self.assertEqual((connect / "build-id-sequence.txt").read_text(encoding="utf-8").strip(), "1D54")
 

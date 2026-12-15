@@ -129,3 +129,21 @@ def test_native_cmake_checkpoint_save_policy_is_target_specific_and_worker_gates
             assert "Write-Warning" in readiness
             assert "WINDOWS_X64_CMAKE_CHECKPOINT=BEST_EFFORT_SAVE_UNAVAILABLE" in readiness
             assert "WINDOWS_X64_CMAKE_CHECKPOINT=RESUMABLE_STATE_SAVED" in readiness
+
+def test_component_cache_provenance_uses_called_workflow_identity():
+    for filename, (architecture, components) in WORKFLOWS.items():
+        workflow_path = f".github/workflows/{filename}"
+        expected_ref = (
+            "${{ format('{0}/"
+            + workflow_path
+            + "@{1}', github.repository, github.ref) }}"
+        )
+        by_id = steps_by_id(filename)
+
+        for component in components:
+            step = by_id[f"worker_{architecture}_{component}_inputs"]
+            env = step["env"]
+            assert env["RDT_WORKFLOW_FILE_PATH"] == workflow_path
+            assert env["RDT_WORKFLOW_REPOSITORY"] == "${{ github.repository }}"
+            assert env["RDT_WORKFLOW_REF"] == expected_ref
+            assert env["RDT_WORKFLOW_SHA"] == "${{ github.sha }}"

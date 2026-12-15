@@ -419,6 +419,10 @@ jobs:
         id: backend-bundle-inputs
         shell: pwsh
         env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -447,6 +451,10 @@ jobs:
         id: backend-bundle-candidate
         shell: pwsh
         env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -485,6 +493,11 @@ jobs:
         if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.extract-arm64-backend-bundle-artifact.outcome == 'success' }}
         continue-on-error: true
         shell: pwsh
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'
@@ -625,8 +638,8 @@ jobs:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
           RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-arm64-cpu-inputs.json'\n\
@@ -758,8 +771,8 @@ jobs:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
           RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -801,8 +814,8 @@ jobs:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
           RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-arm64-dotprod-inputs.json'\n\
@@ -936,8 +949,8 @@ jobs:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
           RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -979,8 +992,8 @@ jobs:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
           RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$inputs = Join-Path $env:RUNNER_TEMP 'rdt-windows-worker-arm64-vulkan-inputs.json'\n\
@@ -1114,8 +1127,8 @@ jobs:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
           RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1233,8 +1246,8 @@ jobs:
           RDT_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
           RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ github.workflow_ref }}
-          RDT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         shell: pwsh
         run: "$ErrorActionPreference = 'Stop'\n$arch = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()\n\
@@ -1254,6 +1267,11 @@ jobs:
         id: backend-bundle-create
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.backend-bundle-build.outcome == 'success' }}
         shell: pwsh
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/windows-arm64-installer.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/windows-arm64-installer.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $bundleDir = Join-Path $env:RUNNER_TEMP 'rdt-backend-bundle'

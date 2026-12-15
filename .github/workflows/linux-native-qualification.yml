@@ -478,6 +478,10 @@ jobs:
 
       - name: Capture Linux backend bundle build inputs
         env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
         run: |
           set -euo pipefail
@@ -496,6 +500,10 @@ jobs:
       - name: Find reusable Linux backend bundle from a prior qualification run
         id: backend-bundle-candidate
         env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -525,6 +533,11 @@ jobs:
         id: backend-bundle-stage
         if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' }}
         continue-on-error: true
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           python3 rdt_connect/scripts/native_backend_bundle_artifact.py stage \
@@ -989,6 +1002,11 @@ jobs:
       - name: Create reusable Linux backend bundle manifest
         id: backend-bundle-create
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.backend-bundle-create-build.outcome == 'success' }}
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rdt-backend-bundle/upload"

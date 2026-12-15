@@ -293,6 +293,29 @@ def test_stage_runtime_copies_library_and_writes_verified_manifest(tmp_path, mon
     assert any(command[1] == "--add-rpath" for command in commands)
 
 
+def test_find_runtime_license_file_uses_gcc_base_shared_notice(tmp_path):
+    gcc_base = tmp_path / "gcc-14-base"
+    gcc_base.mkdir()
+    copyright_file = gcc_base / "copyright"
+    copyright_file.write_text(
+        "GCC copyright notice including libgomp runtime terms\\n",
+        encoding="utf-8",
+    )
+
+    found = OPENMP.find_runtime_license_file(
+        "/usr/share/doc/libgomp1\\n",
+        docs_root=tmp_path,
+    )
+    assert found == copyright_file.resolve()
+
+
+def test_find_runtime_license_file_returns_none_when_no_notice_exists(tmp_path):
+    assert OPENMP.find_runtime_license_file(
+        "/usr/share/doc/libgomp1\\n",
+        docs_root=tmp_path,
+    ) is None
+
+
 @pytest.mark.skipif(platform.system() != "Linux", reason="Requires native Debian Linux tooling")
 def test_native_linux_stages_and_loads_private_openmp_runtime(tmp_path):
     for executable in ("gcc", "patchelf", "dpkg", "dpkg-query", "readelf", "ldd"):

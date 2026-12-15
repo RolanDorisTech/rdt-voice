@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import platform
 import shutil
 import stat
@@ -151,7 +152,53 @@ class BundleArtifactError(ValueError):
 
 
 def _current_workflow_path() -> str:
-    """Resolve the workflow file that owns this run, including reusable calls."""
+    """Resolve the called workflow when running through workflow_call.
+
+    In a reusable workflow, GITHUB_WORKFLOW_REF identifies the caller
+    workflow. The explicit RDT_WORKFLOW_* values are supplied by each
+    target workflow step and are validated against the current repository,
+    ref, and commit before they can influence artifact provenance.
+    """
+    explicit_path = os.environ.get("RDT_WORKFLOW_FILE_PATH", "").strip()
+    if explicit_path:
+        candidate = pathlib.PurePosixPath(explicit_path)
+        if (
+            candidate.is_absolute()
+            or ".." in candidate.parts
+            or candidate.parts[:2] != (".github", "workflows")
+            or candidate.suffix not in (".yml", ".yaml")
+            or candidate.as_posix() != explicit_path
+        ):
+            raise BundleArtifactError(
+                "RDT_WORKFLOW_FILE_PATH does not identify a safe workflow file"
+            )
+
+        relative = candidate.as_posix()
+        repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
+        declared_repository = os.environ.get(
+            "RDT_WORKFLOW_REPOSITORY", ""
+        ).strip()
+        ref = os.environ.get("GITHUB_REF", "").strip()
+        declared_ref = os.environ.get("RDT_WORKFLOW_REF", "").strip()
+        commit_sha = os.environ.get("GITHUB_SHA", "").strip()
+        declared_sha = os.environ.get("RDT_WORKFLOW_SHA", "").strip()
+
+        expected_ref = f"{repository}/{relative}@{ref}"
+        if (
+            not repository
+            or declared_repository.casefold() != repository.casefold()
+            or not ref.startswith("refs/")
+            or declared_ref.casefold() != expected_ref.casefold()
+            or not re.fullmatch(r"[0-9a-fA-F]{40}", commit_sha)
+            or declared_sha.casefold() != commit_sha.casefold()
+        ):
+            raise BundleArtifactError(
+                "Explicit called-workflow repository/ref/commit provenance "
+                "does not match the current GitHub job"
+            )
+        return relative
+
+    # Retain compatibility for jobs that execute a workflow directly.
     workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
     if workflow_ref:
         workflow_file = workflow_ref.split("@", 1)[0]
@@ -163,11 +210,14 @@ def _current_workflow_path() -> str:
             if (
                 not candidate.is_absolute()
                 and ".." not in candidate.parts
+                and candidate.parts[:2] == (".github", "workflows")
                 and candidate.suffix in (".yml", ".yaml")
                 and candidate.as_posix() == relative
             ):
                 return relative
-        raise BundleArtifactError("GITHUB_WORKFLOW_REF does not identify a safe workflow file")
+        raise BundleArtifactError(
+            "GITHUB_WORKFLOW_REF does not identify a safe workflow file"
+        )
     return DEFAULT_WORKFLOW_PATH
 
 

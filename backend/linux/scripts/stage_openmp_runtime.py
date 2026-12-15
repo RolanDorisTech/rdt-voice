@@ -83,6 +83,36 @@ def parse_dpkg_owners(output):
     return sorted(set(owners))
 
 
+def find_runtime_license_file(
+    package_files,
+    docs_root=Path("/usr/share/doc"),
+):
+    """Find the libgomp notice, including GCC's shared base-package notice.
+
+    Ubuntu/Debian may place the GCC copyright document in gcc-N-base rather
+    than listing it as a file owned directly by libgomp1.
+    """
+    candidates = [
+        Path(line.strip())
+        for line in package_files.splitlines()
+        if line.strip() and Path(line.strip()).name == "copyright"
+    ]
+    candidates.extend(sorted(Path(docs_root).glob("gcc-*-base/copyright")))
+
+    seen = set()
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve(strict=True)
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            if resolved.is_file() and resolved.stat().st_size > 0:
+                return resolved
+        except OSError:
+            continue
+    return None
+
+
 def parse_ldd_resolution(output, soname=SONAME):
     for line in output.splitlines():
         stripped = line.strip()
@@ -207,18 +237,15 @@ def locate_target_runtime(expected_dpkg_arch, expected_elf_machine):
         package_version = run_command(
             ["dpkg-query", "-W", "-f=${Version}", "libgomp1"]
         )
-        package_files = run_command(["dpkg-query", "-L", "libgomp1"])
-        license_candidates = [
-            Path(line.strip())
-            for line in package_files.splitlines()
-            if Path(line.strip()).name == "copyright"
-        ]
-        license_path = next(
-            (path for path in license_candidates if path.is_file()),
-            None,
+        package_files = run_command(
+            ["dpkg-query", "-L", package.split(":", 1)[0]]
         )
+        license_path = find_runtime_license_file(package_files)
         if license_path is None:
-            raise RuntimeError("The target-native libgomp1 package has no readable copyright file")
+            raise RuntimeError(
+                "The target-native libgomp1 package and installed GCC base "
+                "packages have no readable copyright file"
+            )
 
         return resolved, package, package_version, license_path
 

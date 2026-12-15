@@ -192,6 +192,24 @@ function Get-FreeLoopbackPort {
     }
 }
 
+function Get-OptionalObjectPropertyValue {
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowNull()]
+        [object]$InputObject,
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Name
+    )
+    if ($null -eq $InputObject) {
+        return $null
+    }
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -eq $property) {
+        return $null
+    }
+    return $property.Value
+}
 function Assert-ResponseSuccess {
     param(
         [Parameter(Mandatory = $true)]
@@ -663,19 +681,27 @@ try {
     $transcriptNonempty = -not [string]::IsNullOrWhiteSpace($transcriptText)
     $transcriptCharacterCount = $transcriptText.Length
     $transcriptWordCount = [regex]::Matches($transcriptText, '\S+').Count
+    $detectedLanguage = Get-OptionalObjectPropertyValue `
+        -InputObject $transcription -Name "language"
+    $audioDurationSeconds = Get-OptionalObjectPropertyValue `
+        -InputObject $transcription -Name "duration_original"
+    if ($null -eq $audioDurationSeconds) {
+        $audioDurationSeconds = Get-OptionalObjectPropertyValue `
+            -InputObject $transcription -Name "duration"
+    }
     $report.transcription = [ordered]@{
         http_status = $transcriptionStatusCode
         elapsed_ms = [Math]::Round($inferenceStart.Elapsed.TotalMilliseconds, 1)
         transcript_nonempty = $transcriptNonempty
         transcript_character_count = $transcriptCharacterCount
         transcript_word_count = $transcriptWordCount
-        detected_language = [string]$transcription.language
+        detected_language = $detectedLanguage
         quick_anchor_verified = $hasQuick
         fox_anchor_verified = $hasFox
         missing_quality_anchors = @($missingQualityAnchors)
         segment_count = $segments.Count
         segment_timestamps_valid = $false
-        audio_duration_seconds = $transcription.duration_original
+        audio_duration_seconds = $audioDurationSeconds
         transcript_text_recorded = $false
     }
     if ([string]::IsNullOrWhiteSpace($transcriptText) -or -not $hasQuick -or -not $hasFox) {

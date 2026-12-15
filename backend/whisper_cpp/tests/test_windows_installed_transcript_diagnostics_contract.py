@@ -19,13 +19,13 @@ class WindowsInstalledTranscriptDiagnosticsContractTests(unittest.TestCase):
             "transcript_nonempty = $transcriptNonempty",
             "transcript_character_count = $transcriptCharacterCount",
             "transcript_word_count = $transcriptWordCount",
-            "detected_language = [string]$transcription.language",
+            "detected_language = $detectedLanguage",
             "quick_anchor_verified = $hasQuick",
             "fox_anchor_verified = $hasFox",
             "missing_quality_anchors = @($missingQualityAnchors)",
             "segment_count = $segments.Count",
             "segment_timestamps_valid = $false",
-            "audio_duration_seconds = $transcription.duration_original",
+            "audio_duration_seconds = $audioDurationSeconds",
             "transcript_text_recorded = $false",
         ):
             self.assertIn(field, script)

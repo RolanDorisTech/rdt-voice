@@ -13,12 +13,14 @@ on:
     paths:
       - "backend/whisper_cpp/**"
       - "backend/windows/**"
+      - "backend/linux/requirements-test.txt"
       - "rdt_connect/**"
       - ".github/workflows/native-ggml-cpu-smoke.yml"
   pull_request:
     paths:
       - "backend/whisper_cpp/**"
       - "backend/windows/**"
+      - "backend/linux/requirements-test.txt"
       - "rdt_connect/**"
       - ".github/workflows/native-ggml-cpu-smoke.yml"
 
@@ -38,22 +40,56 @@ jobs:
             runner: windows-latest
             os: windows
             cmake_arch: x64
+            python-version: "3.12"
+            python-architecture: x64
           - label: Windows ARM64
             runner: windows-11-arm
             os: windows
             cmake_arch: ARM64
+            python-version: "3.13"
+            python-architecture: arm64
           - label: Ubuntu 24.04 x64
             runner: ubuntu-24.04
             os: linux
             cmake_arch: ""
+            python-version: "3.12"
+            python-architecture: x64
           - label: Ubuntu 24.04 ARM64
             runner: ubuntu-24.04-arm
             os: linux
             cmake_arch: ""
+            python-version: "3.12"
+            python-architecture: arm64
 
     steps:
       - name: Checkout RDT source
         uses: actions/checkout@v7.0.1
+      - name: Set up Python for contract tests
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: ${{ matrix.python-architecture }}
+          cache: pip
+          cache-dependency-path: backend/linux/requirements-test.txt
+      - name: Install isolated Python contract-test dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $testVenv = Join-Path $env:RUNNER_TEMP 'rdt-contract-test-env'
+          python -m venv $testVenv
+          if ($LASTEXITCODE -ne 0) { throw 'Contract-test virtual environment creation failed.' }
+          $testPython = Join-Path $testVenv 'Scripts\python.exe'
+          & $testPython -m pip install --disable-pip-version-check --retries 3 --timeout 30 -r backend/linux/requirements-test.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned contract-test dependency installation failed.' }
+      - name: Install isolated Python contract-test dependencies (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/rdt-contract-test-env"
+          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m pip install \
+            --disable-pip-version-check --retries 3 --timeout 30 \
+            -r backend/linux/requirements-test.txt
 
       - name: Run cross-platform GGML/backend contract tests
         shell: pwsh
@@ -61,11 +97,12 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
         run: |
-          python -m unittest discover -s backend/whisper_cpp/tests -v
+          $testPython = Join-Path (Join-Path $env:RUNNER_TEMP 'rdt-contract-test-env') 'Scripts\python.exe'
+          & $testPython -m unittest discover -s backend/whisper_cpp/tests -v
           if ($LASTEXITCODE -ne 0) { throw 'Shared GGML registry tests failed.' }
-          python -m unittest discover -s backend/windows/tests -v
+          & $testPython -m unittest discover -s backend/windows/tests -v
           if ($LASTEXITCODE -ne 0) { throw 'Backend contract tests failed.' }
-          python rdt_connect/scripts/test_windows_desktop_contract.py -v
+          & $testPython rdt_connect/scripts/test_windows_desktop_contract.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Windows browser/TLS static contract tests failed.' }
 
       - name: Run cross-platform GGML/backend contract tests
@@ -75,8 +112,8 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s backend/whisper_cpp/tests -v
-          python3 -m unittest discover -s backend/windows/tests -v
+          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/whisper_cpp/tests -v
+          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/windows/tests -v
 
       - name: Checkout immutable whisper.cpp qualification source
         shell: pwsh

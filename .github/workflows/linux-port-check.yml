@@ -14,6 +14,7 @@ on:
       - "rdt_connect/**"
       - "backend/whisper_cpp/**"
       - "backend/windows/**"
+      - "backend/linux/requirements-test.txt"
       - ".github/workflows/linux-port-check.yml"
       - ".github/scripts/ubuntu-apt.sh"
       - ".github/workflows/native-ggml-cpu-smoke.yml"
@@ -22,6 +23,7 @@ on:
       - "rdt_connect/**"
       - "backend/whisper_cpp/**"
       - "backend/windows/**"
+      - "backend/linux/requirements-test.txt"
       - ".github/workflows/linux-port-check.yml"
       - ".github/scripts/ubuntu-apt.sh"
       - ".github/workflows/native-ggml-cpu-smoke.yml"
@@ -43,13 +45,22 @@ jobs:
             build-marker: 5L001
             runner: ubuntu-24.04
             rust-target: x86_64-unknown-linux-gnu
+            python-architecture: x64
           - arch: ARM64
             build-marker: 4L001
             runner: ubuntu-24.04-arm
             rust-target: aarch64-unknown-linux-gnu
+            python-architecture: arm64
     steps:
       - name: Checkout source
         uses: actions/checkout@v7.0.1
+      - name: Set up Python for contract tests
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python-architecture }}
+          cache: pip
+          cache-dependency-path: backend/linux/requirements-test.txt
 
       - name: Install Linux desktop build dependencies
         run: |
@@ -105,12 +116,20 @@ jobs:
         working-directory: rdt_connect
         run: python3 scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
 
+      - name: Install isolated Python contract-test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/rdt-contract-test-env"
+          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m pip install \
+            --disable-pip-version-check --retries 3 --timeout 30 \
+            -r backend/linux/requirements-test.txt
       - name: Test shared GGML and backend contracts
         env:
           PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
         run: |
-          python3 -m unittest discover -s backend/whisper_cpp/tests -v
-          python3 -m unittest discover -s backend/windows/tests -v
+          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/whisper_cpp/tests -v
+          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/windows/tests -v
 
       - name: Build frontend
         working-directory: rdt_connect

@@ -15,11 +15,13 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v7.0.0'
         - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'dtolnay/rust-toolchain@1.100.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/native-ggml-cpu-smoke.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/platform-contracts.yml':
         - 'actions/checkout@v7.0.1'

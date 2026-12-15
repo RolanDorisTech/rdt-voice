@@ -38,11 +38,16 @@ def load_module(name, path):
 class NativeQualificationFailureRepairTests(unittest.TestCase):
     def test_windows_worker_steps_receive_called_job_workflow_identity(self):
         for filename in ("windows-x64-installer.yml", "windows-arm64-installer.yml"):
+            workflow_path = f".github/workflows/{filename}"
             fields = {
-                "RDT_WORKFLOW_FILE_PATH": f".github/workflows/{filename}",
+                "RDT_WORKFLOW_FILE_PATH": workflow_path,
                 "RDT_WORKFLOW_REPOSITORY": "${{ github.repository }}",
-                "RDT_WORKFLOW_REF": "${{ github.workflow_ref }}",
-                "RDT_WORKFLOW_SHA": "${{ github.workflow_sha }}",
+                "RDT_WORKFLOW_REF": (
+                    "${{ format('{0}/"
+                    + workflow_path
+                    + "@{1}', github.repository, github.ref) }}"
+                ),
+                "RDT_WORKFLOW_SHA": "${{ github.sha }}",
             }
             document = yaml.safe_load(
                 (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")

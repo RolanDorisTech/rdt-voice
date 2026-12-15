@@ -68,7 +68,7 @@ jobs:
           sudo bash .github/scripts/ubuntu-apt.sh install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev cmake ninja-build
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: rdt_connect/.nvmrc
           cache: npm

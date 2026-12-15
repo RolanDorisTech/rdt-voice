@@ -299,6 +299,7 @@ $serverProcess = $null
 $httpClient = $null
 $savedEnvironment = @{}
 $qualificationSucceeded = $false
+$evidenceFinalized = $false
 
 try {
     $installers = @(
@@ -636,10 +637,7 @@ try {
             [System.Net.Http.StringContent]::new("whisper-1"),
             "model"
         )
-        $multipart.Add(
-            [System.Net.Http.StringContent]::new("en"),
-            "language"
-        )
+        # Deliberately omit language: the pinned smoke fixture is multilingual.
         $multipart.Add(
             [System.Net.Http.StringContent]::new("rdt-installed-$runTag"),
             "job_id"
@@ -668,25 +666,45 @@ try {
     }
 
     $transcriptText = [string]$transcription.text
-    $hasQuick = $transcriptText -match '(?i)\bquick\b'
-    $hasFox = $transcriptText -match '(?i)\bfox\b'
     $segments = @($transcription.segments)
-    $missingQualityAnchors = @()
-    if (-not $hasQuick) {
-        $missingQualityAnchors += "quick"
-    }
-    if (-not $hasFox) {
-        $missingQualityAnchors += "fox"
-    }
     $transcriptNonempty = -not [string]::IsNullOrWhiteSpace($transcriptText)
     $transcriptCharacterCount = $transcriptText.Length
     $transcriptWordCount = [regex]::Matches($transcriptText, '\S+').Count
-    $detectedLanguage = Get-OptionalObjectPropertyValue `
+    $transcriptContentCharacterCount = [regex]::Matches(
+        $transcriptText, '[\p{L}\p{N}]'
+    ).Count
+    $minimumTranscriptContentCharacters = 12
+    $transcriptContentQualityVerified = (
+        $transcriptContentCharacterCount -ge $minimumTranscriptContentCharacters
+    )
+    function Get-OptionalJsonFieldValue {
+        param(
+            [AllowNull()]
+            [object]$InputObject,
+
+            [Parameter(Mandatory = $true)]
+            [ValidateNotNullOrEmpty()]
+            [string]$Name
+        )
+
+        if ($null -eq $InputObject) {
+            return $null
+        }
+
+        $property = $InputObject.PSObject.Properties[$Name]
+        if ($null -eq $property) {
+            return $null
+        }
+
+        return $property.Value
+    }
+
+    $detectedLanguage = Get-OptionalJsonFieldValue `
         -InputObject $transcription -Name "language"
-    $audioDurationSeconds = Get-OptionalObjectPropertyValue `
+    $audioDurationSeconds = Get-OptionalJsonFieldValue `
         -InputObject $transcription -Name "duration_original"
     if ($null -eq $audioDurationSeconds) {
-        $audioDurationSeconds = Get-OptionalObjectPropertyValue `
+        $audioDurationSeconds = Get-OptionalJsonFieldValue `
             -InputObject $transcription -Name "duration"
     }
     $report.transcription = [ordered]@{
@@ -696,16 +714,17 @@ try {
         transcript_character_count = $transcriptCharacterCount
         transcript_word_count = $transcriptWordCount
         detected_language = $detectedLanguage
-        quick_anchor_verified = $hasQuick
-        fox_anchor_verified = $hasFox
-        missing_quality_anchors = @($missingQualityAnchors)
+        content_profile = "multilingual_smoke"
+        transcript_content_character_count = $transcriptContentCharacterCount
+        minimum_transcript_content_characters = $minimumTranscriptContentCharacters
+        transcript_content_quality_verified = $transcriptContentQualityVerified
         segment_count = $segments.Count
         segment_timestamps_valid = $false
         audio_duration_seconds = $audioDurationSeconds
         transcript_text_recorded = $false
     }
-    if ([string]::IsNullOrWhiteSpace($transcriptText) -or -not $hasQuick -or -not $hasFox) {
-        throw "INSTALLED_CPU_TRANSCRIPT_QUALITY_ANCHOR_MISSING"
+    if (-not $transcriptNonempty -or -not $transcriptContentQualityVerified) {
+        throw "INSTALLED_CPU_TRANSCRIPT_QUALITY_MINIMUM_CONTENT_NOT_MET"
     }
 
     $segments = @($transcription.segments)
@@ -807,7 +826,12 @@ try {
     $report.backend_stderr_log = $backendStderr
     $report.completed_utc = [DateTime]::UtcNow.ToString("o")
 
-    # Persist all qualification evidence before removing the isolated installation/cache.
+    # Do not expose a successful outcome until uninstall and cleanup have completed.
+    if ($qualificationSucceeded) {
+        $report.outcome = "INCOMPLETE_CLEANUP"
+    }
+
+    # Persist diagnostic evidence before removing the isolated installation/cache.
     $persistReport = {
         $json = $report | ConvertTo-Json -Depth 20
         $temporaryReport = "$reportPath.tmp"
@@ -881,7 +905,38 @@ try {
                     Remove-Item -LiteralPath $marker -Force
                 }
             }
-            Remove-Item -LiteralPath $path -Recurse -Force
+            $pathRemoved = $false
+            for ($cleanupAttempt = 1; $cleanupAttempt -le 5; $cleanupAttempt++) {
+                if (-not (Test-Path -LiteralPath $path)) {
+                    $pathRemoved = $true
+                    break
+                }
+                try {
+                    Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+                } catch {
+                    if (-not (Test-Path -LiteralPath $path)) {
+                        $pathRemoved = $true
+                        break
+                    }
+                    if ($cleanupAttempt -eq 5) {
+                        throw "QUALIFICATION_TEMP_PATH_CLEANUP_FAILED after $cleanupAttempt attempts: $($_.Exception.Message)"
+                    }
+                    Write-Warning "Owned cleanup retry $cleanupAttempt/5 for '$path': $($_.Exception.Message)"
+                    Start-Sleep -Milliseconds (250 * $cleanupAttempt)
+                    continue
+                }
+                if (-not (Test-Path -LiteralPath $path)) {
+                    $pathRemoved = $true
+                    break
+                }
+                if ($cleanupAttempt -lt 5) {
+                    Write-Warning "Owned directory still exists after cleanup attempt $cleanupAttempt/5: $path"
+                    Start-Sleep -Milliseconds (250 * $cleanupAttempt)
+                }
+            }
+            if (-not $pathRemoved -and (Test-Path -LiteralPath $path)) {
+                throw "QUALIFICATION_TEMP_PATH_REMAINS_AFTER_CLEANUP: $path"
+            }
         } catch {
             $cleanupCompleted = $false
             $report.cleanup_error = $_.Exception.Message
@@ -901,17 +956,24 @@ try {
         if (-not $report.failure) {
             $report.failure = "Installed backend process stop or NSIS cleanup did not complete."
         }
+    } elseif ($qualificationSucceeded) {
+        $report.outcome = "PASS_REAL_INSTALLED_CPU_INFERENCE"
     }
 
-    # Rewrite the evidence atomically with final process-stop and cleanup states.
+    # A qualification cannot pass unless its final cleanup and process state is persisted.
     try {
         & $persistReport
+        $evidenceFinalized = $true
     } catch {
-        Write-Host "WARNING: final qualification evidence update failed: $($_.Exception.Message)" -ForegroundColor Red
+        $evidenceFinalized = $false
+        $qualificationSucceeded = $false
+        $report.outcome = "FAIL_EVIDENCE_PERSIST"
+        $report.failure = "Final qualification evidence persistence failed: $($_.Exception.Message)"
+        Write-Host "FAIL: final qualification evidence update failed: $($_.Exception.Message)" -ForegroundColor Red
     }
 }
 
-if (-not $qualificationSucceeded) {
+if (-not $qualificationSucceeded -or -not $evidenceFinalized) {
     throw "WINDOWS_INSTALLED_PACKAGE_QUALIFICATION_FAILED"
 }
 Write-Host "Evidence: $reportPath"

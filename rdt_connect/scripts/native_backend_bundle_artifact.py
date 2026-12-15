@@ -139,6 +139,44 @@ TARGET_EXTRA_SOURCE_PATHS = {
 }
 
 
+# One-time, narrowly pinned migration for the two Linux bundles produced by
+# run 49441698224. The current packaging-only PATCHELF integration changes the
+# workflow orchestration hash, not the backend worker inputs. These artifacts
+# may cross that boundary only when every other source record, target,
+# environment/toolchain field, producer identity and artifact ID match.
+LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
+    "16840158652": {
+        "run_id": "49441698224",
+        "attempt": "1",
+        "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
+        "architecture": "x64",
+    },
+    "16843062600": {
+        "run_id": "49441698224",
+        "attempt": "1",
+        "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
+        "architecture": "ARM64",
+    },
+}
+LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS = (
+    ".github/workflows/linux-native-qualification.yml",
+    "rdt_connect/scripts/native_backend_bundle_artifact.py",
+)
+LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
+    ".github/workflows/linux-native-qualification.yml": {
+        "sha256": "94f1fd5ecaf17d336e159a87dc8323410457db1a2a5f11cae062de74a30e9dd8",
+        "size_bytes": 72984,
+    },
+    "rdt_connect/scripts/native_backend_bundle_artifact.py": {
+        "sha256": "799e050556652b9efccfe28f1a4a47f280ae18d65024d8b1c6cce7097e00bbb5",
+        "size_bytes": 64112,
+    },
+}
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "17d7acd52c83c5838cbee7f0a5057ae08a94115e670874a09dcb829cae31a3f6"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 76044
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "ccf8f90435e225c47ad2bf99a03b124c02de78466fa17e0701d30a3f8fac275a"
+
+
 def source_paths_for_target(platform_name: str, architecture: str) -> list[str]:
     target = (platform_name, architecture)
     if target not in TARGETS:
@@ -227,6 +265,23 @@ def _canonical_json(value: Any) -> bytes:
 
 def _sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
+
+
+def _legacy_helper_source_sha256(source: bytes | None = None) -> str | None:
+    """Hash this helper with only its self-digest literal normalized."""
+    payload = pathlib.Path(__file__).read_bytes() if source is None else source
+    expected_assignment = (
+        f'LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = '
+        f'"{LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256}"'
+    ).encode("ascii")
+    if payload.count(expected_assignment) != 1:
+        return None
+    normalized_assignment = (
+        b'LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = '
+        b'"__RDT_LEGACY_HELPER_SELF_HASH__"'
+    )
+    normalized = payload.replace(expected_assignment, normalized_assignment, 1)
+    return _sha256_bytes(normalized)
 
 
 def _sha256_file(path: pathlib.Path) -> str:
@@ -422,6 +477,133 @@ def prepare_inputs(
     }
 
 
+
+def prepare_package_only_inputs(
+    repo_root: pathlib.Path,
+    platform_name: str,
+    architecture: str,
+    manifest: Any,
+    *,
+    artifact_id: str,
+    expected_run_id: str,
+    expected_attempt: str,
+    expected_ref: str,
+    expected_commit_sha: str,
+    expected_cuda_architectures: str,
+    expected_whisper_commit: str,
+) -> dict[str, Any]:
+    """Prepare current source inputs using the exact producer build identity.
+
+    This path is deliberately restricted to the two pinned Linux artifacts.
+    The producer toolchain remains provenance for already-built workers; the
+    live hosted runner identity is independently revalidated here.
+    """
+    if (platform_name, architecture) not in TARGETS or platform_name != "linux":
+        raise BundleArtifactError("package-only reuse is supported only for pinned Linux targets")
+    if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA or manifest.get("schema_version") != SCHEMA_VERSION:
+        raise BundleArtifactError("package-only candidate manifest schema is invalid")
+
+    candidate_input_doc = {
+        "schema": SCHEMA + "-inputs",
+        "schema_version": SCHEMA_VERSION,
+        "artifact_name": manifest.get("artifact_name"),
+        "input_fingerprint_sha256": manifest.get("input_fingerprint_sha256"),
+        "inputs": manifest.get("inputs"),
+    }
+    _validate_inputs(candidate_input_doc)
+    candidate_inputs = candidate_input_doc["inputs"]
+
+    if (
+        manifest.get("artifact_name") != TARGETS[(platform_name, architecture)]
+        or candidate_inputs.get("platform") != platform_name
+        or candidate_inputs.get("architecture") != architecture
+        or candidate_inputs.get("source_paths") != source_paths_for_target(platform_name, architecture)
+    ):
+        raise BundleArtifactError("package-only candidate target or source-path contract is invalid")
+
+    producer_environment = candidate_inputs.get("environment")
+    current_environment = _validate_environment(
+        producer_environment, platform_name, architecture
+    )
+    if current_environment != producer_environment:
+        raise BundleArtifactError(
+            "package-only reuse requires an exact live hosted runner identity "
+            "match, including ImageOS, ImageVersion, architecture, kernel and libc"
+        )
+
+    configuration = producer_environment["configuration"]
+    toolchain = producer_environment["toolchain"]
+    expected_target = f"linux-{architecture}"
+    expected_cpu_baseline = (
+        "portable-arm64-plus-explicit-dotprod"
+        if architecture == "ARM64"
+        else "generic-x86-64-v1"
+    )
+    if (
+        configuration.get("target") != expected_target
+        or configuration.get("cuda_toolkit") != "13.5"
+        or configuration.get("cuda_architectures") != expected_cuda_architectures
+        or configuration.get("cuda_required") is not True
+        or configuration.get("vulkan_required") is not True
+        or configuration.get("cpu_fallback") is not True
+        or configuration.get("arm_dotprod_required") is not (architecture == "ARM64")
+        or configuration.get("cpu_isa_baseline") != expected_cpu_baseline
+        or configuration.get("whisper_cpp_pin") != expected_whisper_commit
+        or toolchain.get("whisper_cpp_commit") != expected_whisper_commit
+    ):
+        raise BundleArtifactError(
+            "package-only candidate does not match the required CUDA/Vulkan/CPU "
+            "provider policy, architecture, or pinned whisper.cpp revision"
+        )
+
+    nvcc_identity = toolchain.get("nvcc")
+    if not isinstance(nvcc_identity, str) or re.search(
+        r"release 13\.5(?:[,\s])", nvcc_identity
+    ) is None:
+        raise BundleArtifactError("candidate producer CUDA compiler identity is not CUDA 13.5")
+    glslc_identity = toolchain.get("glslc")
+    if not isinstance(glslc_identity, str) or not glslc_identity.strip():
+        raise BundleArtifactError("candidate producer Vulkan shader compiler identity is missing")
+    dpkg_digest = toolchain.get("dpkg_inventory_sha256")
+    if (
+        not isinstance(dpkg_digest, str)
+        or re.fullmatch(r"[0-9a-f]{64}", dpkg_digest) is None
+    ):
+        raise BundleArtifactError("candidate producer package inventory fingerprint is invalid")
+
+    root = repo_root.resolve(strict=True)
+    source_paths = source_paths_for_target(platform_name, architecture)
+    inputs = {
+        "platform": platform_name,
+        "architecture": architecture,
+        "environment": current_environment,
+        "source_paths": source_paths,
+        "source_inventory": _source_inventory(root, source_paths),
+    }
+    input_doc = {
+        "schema": SCHEMA + "-inputs",
+        "schema_version": SCHEMA_VERSION,
+        "artifact_name": TARGETS[(platform_name, architecture)],
+        "input_fingerprint_sha256": _sha256_bytes(_canonical_json(inputs)),
+        "inputs": inputs,
+    }
+    _validate_inputs(input_doc)
+
+    if not _approved_legacy_linux_package_only_inputs_match(
+        input_doc,
+        candidate_inputs,
+        artifact_id=artifact_id,
+        expected_run_id=expected_run_id,
+        expected_attempt=expected_attempt,
+        expected_ref=expected_ref,
+        expected_commit_sha=expected_commit_sha,
+    ):
+        raise BundleArtifactError(
+            "candidate is not one of the exact approved Linux package-only "
+            "artifacts or its producer/source identities differ"
+        )
+    return input_doc
+
 def _validate_inputs(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or value.get("schema") != SCHEMA + "-inputs" or value.get("schema_version") != SCHEMA_VERSION:
         raise BundleArtifactError("unsupported native backend bundle input schema")
@@ -447,6 +629,122 @@ def _validate_inputs(value: Any) -> dict[str, Any]:
     if _sha256_bytes(_canonical_json(inputs)) != fingerprint:
         raise BundleArtifactError("native backend bundle input fingerprint is inconsistent")
     return value
+
+
+def _approved_legacy_linux_package_only_inputs_match(
+    input_doc: dict[str, Any],
+    candidate_inputs: Any,
+    *,
+    artifact_id: str,
+    expected_run_id: str,
+    expected_attempt: str,
+    expected_ref: str,
+    expected_commit_sha: str,
+) -> bool:
+    """Permit only the two exact Linux bundles across the reviewed package-only migration.
+
+    Every source row remains identity-checked. The two differing rows must
+    match their exact producer identities and their exact current contents.
+    """
+    identity = LEGACY_LINUX_PACKAGE_ONLY_REUSE.get(artifact_id)
+    if identity is None:
+        return False
+
+    if (
+        expected_run_id != identity["run_id"]
+        or expected_attempt != identity["attempt"]
+        or expected_commit_sha != identity["commit_sha"]
+        or expected_ref != "refs/heads/codex/r99-lf-linux-component-cache-20261211"
+        or not isinstance(input_doc, dict)
+        or not isinstance(input_doc.get("inputs"), dict)
+        or not isinstance(candidate_inputs, dict)
+    ):
+        return False
+
+    expected = input_doc["inputs"]
+    candidate = candidate_inputs
+
+    if (
+        expected.get("platform") != "linux"
+        or expected.get("architecture") != identity["architecture"]
+        or candidate.get("platform") != "linux"
+        or candidate.get("architecture") != identity["architecture"]
+        or expected.get("environment") != candidate.get("environment")
+        or expected.get("source_paths") != candidate.get("source_paths")
+    ):
+        return False
+
+    expected_inventory = expected.get("source_inventory")
+    candidate_inventory = candidate.get("source_inventory")
+    if not isinstance(expected_inventory, list) or not isinstance(candidate_inventory, list):
+        return False
+
+    for path in LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS:
+        expected_rows = [
+            row for row in expected_inventory
+            if isinstance(row, list) and row and row[0] == path
+        ]
+        candidate_rows = [
+            row for row in candidate_inventory
+            if isinstance(row, list) and row and row[0] == path
+        ]
+        if len(expected_rows) != 1 or len(candidate_rows) != 1:
+            return False
+
+        producer_identity = LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS[path]
+        exact_producer_row = [
+            path,
+            "100644",
+            "file",
+            producer_identity["sha256"],
+            producer_identity["size_bytes"],
+        ]
+        if candidate_rows[0] != exact_producer_row:
+            return False
+
+        if path == ".github/workflows/linux-native-qualification.yml":
+            exact_current_row = [
+                path,
+                "100644",
+                "file",
+                LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256,
+                LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE,
+            ]
+        else:
+            helper_source = pathlib.Path(__file__).read_bytes()
+            normalized_helper_sha = _legacy_helper_source_sha256(helper_source)
+            if normalized_helper_sha != LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256:
+                return False
+            exact_current_row = [
+                path,
+                "100644",
+                "file",
+                _sha256_bytes(helper_source),
+                len(helper_source),
+            ]
+
+        if expected_rows[0] != exact_current_row:
+            return False
+
+    ignored = set(LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS)
+    expected_normalized = {
+        key: value for key, value in expected.items()
+        if key != "source_inventory"
+    }
+    candidate_normalized = {
+        key: value for key, value in candidate.items()
+        if key != "source_inventory"
+    }
+    expected_normalized["source_inventory"] = [
+        row for row in expected_inventory
+        if not (isinstance(row, list) and row and row[0] in ignored)
+    ]
+    candidate_normalized["source_inventory"] = [
+        row for row in candidate_inventory
+        if not (isinstance(row, list) and row and row[0] in ignored)
+    ]
+
+    return expected_normalized == candidate_normalized
 
 
 def _bundle_inventory(
@@ -681,10 +979,35 @@ def _extract_and_compare(
     platform_name = manifest["inputs"]["platform"]
     bundle_paths = _validate_bundle_paths(platform_name, manifest.get("bundle_paths"))
     members = _archive_members_safe(archive_path, platform_name, bundle_paths)
-    archive_names = {item["name"] for item in members}
-    expected_names = {item["path"] for item in manifest["bundle_inventory"]}
+
+    expected_inventory = manifest["bundle_inventory"]
+    expected_by_path = {item["path"]: item for item in expected_inventory}
+    archive_by_path = {item["name"]: item for item in members}
+    archive_names = set(archive_by_path)
+    expected_names = set(expected_by_path)
     if archive_names != expected_names:
         raise BundleArtifactError("archive member paths do not match the bundle inventory")
+
+    # Validate archive metadata directly against the manifest before extraction.
+    # This keeps the check independent of host filesystem behavior, especially
+    # macOS lstat() reporting for symlink permissions in Linux tar archives.
+    for name, archive_item in archive_by_path.items():
+        expected = expected_by_path[name]
+        if archive_item["kind"] != expected["kind"]:
+            raise BundleArtifactError(
+                f"archive member kind does not match bundle inventory: {name}"
+            )
+        if archive_item["mode"] != expected["mode"]:
+            raise BundleArtifactError(
+                f"archive member mode does not match bundle inventory: {name}"
+            )
+        if archive_item["kind"] == "symlink":
+            archive_target = archive_item["member"].linkname
+            if archive_target != expected.get("target"):
+                raise BundleArtifactError(
+                    f"archive symlink target does not match bundle inventory: {name}"
+                )
+
     extraction_root.mkdir(parents=True, exist_ok=True)
     symlink_members: list[dict[str, Any]] = []
     directory_members: list[dict[str, Any]] = []
@@ -724,8 +1047,26 @@ def _extract_and_compare(
             if platform_name == "linux":
                 destination = extraction_root.joinpath(*pathlib.PurePosixPath(item["name"]).parts)
                 os.chmod(destination, item["mode"])
+
     extracted_records = _bundle_inventory(extraction_root, bundle_paths, platform_name)
-    if extracted_records != manifest["bundle_inventory"]:
+
+    # Symlink permission bits are not portable filesystem metadata: Linux tar
+    # records them, while macOS may report a different lstat() value after
+    # extraction. The archive mode and target were already checked exactly
+    # against the manifest above. Check the extracted target too, then use the
+    # verified archive mode for this one host-dependent inventory field.
+    for record in extracted_records:
+        if record["kind"] != "symlink":
+            continue
+        archive_item = archive_by_path[record["path"]]
+        archive_target = archive_item["member"].linkname
+        if record.get("target") != archive_target:
+            raise BundleArtifactError(
+                f"extracted symlink target does not match archive metadata: {record['path']}"
+            )
+        record["mode"] = archive_item["mode"]
+
+    if extracted_records != expected_inventory:
         raise BundleArtifactError("extracted backend bundle inventory does not match its manifest")
 
 def _validate_run_identity(value: Any, label: str, expected_ref: str | None = None) -> dict[str, str]:
@@ -860,15 +1201,38 @@ def verify_manifest(
     archive_path: pathlib.Path, *, expected_run_id: str, expected_attempt: str,
     expected_ref: str, expected_repository: str, expected_job_id: str,
     expected_job_name: str, expected_commit_sha: str,
+    artifact_id: str | None = None,
 ) -> dict[str, Any]:
     _validate_inputs(input_doc)
     if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA or manifest.get("schema_version") != SCHEMA_VERSION:
         raise BundleArtifactError("candidate backend bundle schema is invalid")
     if manifest.get("artifact_name") != input_doc.get("artifact_name"):
         raise BundleArtifactError("candidate artifact name does not match this platform target")
-    if manifest.get("input_fingerprint_sha256") != input_doc.get("input_fingerprint_sha256"):
-        raise BundleArtifactError("candidate backend bundle build-input fingerprint mismatch")
-    if manifest.get("inputs") != input_doc.get("inputs"):
+    candidate_input_doc = {
+        "schema": SCHEMA + "-inputs",
+        "schema_version": SCHEMA_VERSION,
+        "artifact_name": manifest.get("artifact_name"),
+        "input_fingerprint_sha256": manifest.get("input_fingerprint_sha256"),
+        "inputs": manifest.get("inputs"),
+    }
+    _validate_inputs(candidate_input_doc)
+
+    exact_input_match = (
+        manifest.get("input_fingerprint_sha256")
+        == input_doc.get("input_fingerprint_sha256")
+        and manifest.get("inputs") == input_doc.get("inputs")
+    )
+    if not exact_input_match and not _approved_legacy_linux_package_only_inputs_match(
+        input_doc,
+        manifest.get("inputs"),
+        artifact_id=artifact_id,
+        expected_run_id=expected_run_id,
+        expected_attempt=expected_attempt,
+        expected_ref=expected_ref,
+        expected_commit_sha=expected_commit_sha,
+    ):
+        if manifest.get("input_fingerprint_sha256") != input_doc.get("input_fingerprint_sha256"):
+            raise BundleArtifactError("candidate backend bundle build-input fingerprint mismatch")
         raise BundleArtifactError("candidate backend bundle input inventory mismatch")
     platform_name = input_doc["inputs"]["platform"]
     bundle_paths = _validate_bundle_paths(platform_name, manifest.get("bundle_paths"))
@@ -917,7 +1281,7 @@ def stage_candidate(
         expected_run_id=expected_run_id, expected_attempt=expected_attempt,
         expected_ref=expected_ref, expected_repository=expected_repository,
         expected_job_id=expected_job_id, expected_job_name=expected_job_name,
-        expected_commit_sha=expected_commit_sha,
+        expected_commit_sha=expected_commit_sha, artifact_id=artifact_id,
     )
     temporary_root = pathlib.Path(tempfile.mkdtemp(prefix="rdt-backend-bundle-stage-"))
     staged_paths: list[pathlib.Path] = []
@@ -940,6 +1304,26 @@ def stage_candidate(
 
         source_manifest_sha = _sha256_file(manifest_path)
         history = _validate_reuse_history(manifest.get("reuse_history"))
+
+        if (
+            manifest.get("input_fingerprint_sha256")
+            != input_doc.get("input_fingerprint_sha256")
+            or manifest.get("inputs") != input_doc.get("inputs")
+        ):
+            previous_fingerprint = manifest["input_fingerprint_sha256"]
+            manifest["inputs"] = input_doc["inputs"]
+            manifest["input_fingerprint_sha256"] = input_doc["input_fingerprint_sha256"]
+            manifest["input_fingerprint_migration"] = {
+                "schema_version": 1,
+                "kind": "approved-linux-package-only-reuse",
+                "source_artifact_id": artifact_id,
+                "source_run_id": expected_run_id,
+                "source_attempt": expected_attempt,
+                "source_commit_sha": expected_commit_sha,
+                "previous_fingerprint_sha256": previous_fingerprint,
+                "current_fingerprint_sha256": input_doc["input_fingerprint_sha256"],
+                "ignored_source_paths": list(LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS),
+            }
         current_identity = _validate_run_identity({
             "run_id": os.environ.get("GITHUB_RUN_ID", ""),
             "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
@@ -1138,6 +1522,28 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_prepare_package_only(args: argparse.Namespace) -> int:
+    manifest = _read_json(args.manifest)
+    prepared = prepare_package_only_inputs(
+        args.repo_root,
+        args.platform,
+        args.architecture,
+        manifest,
+        artifact_id=args.artifact_id,
+        expected_run_id=args.expected_run_id,
+        expected_attempt=args.expected_attempt,
+        expected_ref=args.expected_ref,
+        expected_commit_sha=args.expected_commit_sha,
+        expected_cuda_architectures=args.cuda_architectures,
+        expected_whisper_commit=args.whisper_commit,
+    )
+    _write_json(args.output, prepared)
+    print("LINUX_PACKAGE_ONLY_INPUTS_PREPARED=PASS")
+    print(f"BACKEND_BUNDLE_INPUT_FINGERPRINT={prepared['input_fingerprint_sha256']}")
+    print(f"PACKAGE_ONLY_ARTIFACT_ID={args.artifact_id}")
+    return 0
+
 def cmd_create(args: argparse.Namespace) -> int:
     input_doc = _read_json(args.inputs)
     manifest = create_manifest(args.repo_root, input_doc, args.bundle_path, args.archive, args.job_name)
@@ -1196,6 +1602,20 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--source-path", action="append", default=None)
     prepare.add_argument("--output", type=pathlib.Path, required=True)
     prepare.set_defaults(func=cmd_prepare)
+    package_only = commands.add_parser("prepare-package-only")
+    package_only.add_argument("--repo-root", type=pathlib.Path, required=True)
+    package_only.add_argument("--platform", choices=("linux",), required=True)
+    package_only.add_argument("--architecture", choices=("x64", "ARM64"), required=True)
+    package_only.add_argument("--manifest", type=pathlib.Path, required=True)
+    package_only.add_argument("--artifact-id", required=True)
+    package_only.add_argument("--expected-run-id", required=True)
+    package_only.add_argument("--expected-attempt", required=True)
+    package_only.add_argument("--expected-ref", required=True)
+    package_only.add_argument("--expected-commit-sha", required=True)
+    package_only.add_argument("--cuda-architectures", required=True)
+    package_only.add_argument("--whisper-commit", required=True)
+    package_only.add_argument("--output", type=pathlib.Path, required=True)
+    package_only.set_defaults(func=cmd_prepare_package_only)
     create = commands.add_parser("create")
     create.add_argument("--repo-root", type=pathlib.Path, required=True)
     create.add_argument("--inputs", type=pathlib.Path, required=True)

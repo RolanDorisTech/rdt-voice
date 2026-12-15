@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import os
@@ -7,6 +8,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import tarfile
 import unittest
 import zipfile
 from unittest import mock
@@ -231,6 +233,63 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                 expected_job_name=self.job_name, expected_commit_sha=self.commit,
             )
         self.assertEqual(verified["artifact_produced_in"]["run_id"], "101")
+
+    def test_linux_archive_verification_is_independent_of_host_symlink_mode(self):
+        _input_doc, manifest, _manifest_path, archive = self._source_artifact("linux", "x64")
+        symlink_entry = next(
+            entry for entry in manifest["bundle_inventory"]
+            if entry["kind"] == "symlink"
+        )
+        extraction_root = self.base / "host-specific-extraction"
+        original_inventory = MODULE._bundle_inventory
+        simulated_host_mode = (
+            0o755 if symlink_entry["mode"] != 0o755 else 0o700
+        )
+
+        def host_inventory(root, bundle_paths, platform_name):
+            records = original_inventory(root, bundle_paths, platform_name)
+            if pathlib.Path(root).resolve() == extraction_root.resolve():
+                for record in records:
+                    if record["kind"] == "symlink":
+                        record["mode"] = simulated_host_mode
+            return records
+
+        self.assertNotEqual(simulated_host_mode, symlink_entry["mode"])
+        with mock.patch.object(MODULE, "_bundle_inventory", side_effect=host_inventory):
+            MODULE._extract_and_compare(manifest, archive, extraction_root)
+
+        extracted_link = extraction_root / symlink_entry["path"]
+        self.assertTrue(extracted_link.is_symlink())
+        self.assertEqual(os.readlink(extracted_link), symlink_entry["target"])
+
+    def test_linux_archive_rejects_symlink_mode_mismatch_with_manifest(self):
+        _input_doc, manifest, _manifest_path, archive = self._source_artifact("linux", "x64")
+        tampered_archive = self.base / "symlink-mode-tampered.tar.gz"
+        changed = False
+
+        with tarfile.open(archive, "r:gz") as source:
+            with tarfile.open(tampered_archive, "w:gz") as output:
+                for member in source.getmembers():
+                    rewritten = copy.copy(member)
+                    if rewritten.issym() and not changed:
+                        rewritten.mode = (rewritten.mode ^ 0o044) & 0o777
+                        changed = True
+                    if rewritten.isfile():
+                        payload = source.extractfile(member)
+                        self.assertIsNotNone(payload)
+                        with payload:
+                            output.addfile(rewritten, payload)
+                    else:
+                        output.addfile(rewritten)
+
+        self.assertTrue(changed, "fixture archive must contain a symlink")
+        with self.assertRaisesRegex(
+            MODULE.BundleArtifactError,
+            "archive member mode does not match bundle inventory",
+        ):
+            MODULE._extract_and_compare(
+                manifest, tampered_archive, self.base / "tampered-extraction"
+            )
 
     def test_windows_bundle_round_trip_preserves_all_four_resource_roots(self):
         input_doc, manifest, manifest_path, archive = self._source_artifact("windows", "ARM64")

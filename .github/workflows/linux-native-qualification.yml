@@ -8,8 +8,18 @@ on:
         required: false
         type: string
         default: both
+      reuse_only:
+        description: "Require a verified prior backend bundle; stop before any component build on a cache miss."
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
+      reuse_only:
+        description: "Require a verified existing backend bundle and stop before component compilation on a cache miss."
+        required: false
+        default: false
+        type: boolean
       target_arch:
         description: Linux architecture to qualify
         type: choice
@@ -378,41 +388,6 @@ jobs:
           cargo test --locked --manifest-path rdt_connect/src-tauri/Cargo.toml \
             linux_tls::tests --no-fail-fast
 
-      - name: Fetch and validate pinned whisper.cpp source
-        run: |
-          set -euo pipefail
-          SRC="$RUNNER_TEMP/whisper.cpp"
-          git clone --filter=blob:none https://github.com/ggerganov/whisper.cpp.git "$SRC"
-          git -C "$SRC" checkout --detach "$WHISPER_CPP_PIN"
-          git -C "$SRC" submodule update --init --recursive
-          ACTUAL="$(git -C "$SRC" rev-parse HEAD)"
-          test "$ACTUAL" = "$WHISPER_CPP_PIN"
-          test -z "$(git -C "$SRC" status --porcelain --untracked-files=all)"
-          GGML_OBJECT_TYPE="$(git -C "$SRC" cat-file -t HEAD:ggml)"
-          case "$GGML_OBJECT_TYPE" in
-            tree)
-              printf 'ggml_layout=tracked-tree\n'
-              ;;
-            commit)
-              GGML_HEAD="$(git -C "$SRC/ggml" rev-parse HEAD)"
-              GGML_PIN="$(git -C "$SRC" rev-parse HEAD:ggml)"
-              test "$GGML_HEAD" = "$GGML_PIN"
-              printf 'ggml_layout=git-submodule\n'
-              printf 'ggml_submodule_head=%s\n' "$GGML_HEAD"
-              printf 'ggml_gitlink_pin=%s\n' "$GGML_PIN"
-              ;;
-            *)
-              echo "STOP: unsupported GGML source topology: $GGML_OBJECT_TYPE" >&2
-              exit 1
-              ;;
-          esac
-          {
-            printf 'whisper_cpp_commit=%s\n' "$ACTUAL"
-            printf 'ggml_object_type=%s\n' "$GGML_OBJECT_TYPE"
-            git -C "$SRC" log -1 --format='%H%n%s'
-            git -C "$SRC" submodule status --recursive
-          } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
-
       - name: Verify and cache the approved Large-v3-Turbo GGML artifact
         run: |
           set -euo pipefail
@@ -450,53 +425,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 rdt_connect/scripts/cuda_architecture_policy.py --value "$RDT_CUDA_ARCHITECTURES"
-      - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        shell: bash
-        run: |
-          set -euo pipefail
-          arch="$(dpkg --print-architecture)"
-          case "$arch" in
-            amd64) repo_arch="x86_64" ;;
-            arm64) repo_arch="sbsa" ;;
-            *) echo "Unsupported CUDA runner architecture: $arch" >&2; exit 1 ;;
-          esac
-          repo="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/$repo_arch"
-          curl --fail --location --retry 5 --retry-all-errors "$repo/cuda-keyring_1.1-1_all.deb" -o "$RUNNER_TEMP/cuda-keyring.deb"
-          sudo dpkg -i "$RUNNER_TEMP/cuda-keyring.deb"
-          sudo bash .github/scripts/ubuntu-apt.sh update
-          sudo bash .github/scripts/ubuntu-apt.sh install -y cuda-toolkit-13-5
-          test -x /usr/local/cuda-13.5/bin/nvcc
-          echo "/usr/local/cuda-13.5/bin" >> "$GITHUB_PATH"
-          echo "CUDAToolkit_ROOT=/usr/local/cuda-13.5" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-          /usr/local/cuda-13.5/bin/nvcc --version
-      - name: Install Linux Vulkan build dependencies
-        run: |
-          set -euo pipefail
-          sudo bash .github/scripts/ubuntu-apt.sh update
-          sudo bash .github/scripts/ubuntu-apt.sh install -y libvulkan-dev glslc spirv-headers
-
-      - name: Capture Linux backend bundle build inputs
-        env:
-          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
-          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
-          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
-          RDT_WORKFLOW_SHA: ${{ github.sha }}
-          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
-        run: |
-          set -euo pipefail
-          BUNDLE_DIR="$RUNNER_TEMP/rdt-backend-bundle"
-          mkdir -p "$BUNDLE_DIR"
-          python3 rdt_connect/scripts/native_backend_bundle_environment.py \
-            --platform linux --architecture "$BUILD_ARCH" \
-            --python "$RUNNER_TEMP/rdt-python/bin/python" \
-            --whisper-source "$RUNNER_TEMP/whisper.cpp" \
-            --output "$BUNDLE_DIR/environment.json"
-          python3 rdt_connect/scripts/native_backend_bundle_artifact.py prepare \
-            --repo-root "$GITHUB_WORKSPACE" --platform linux --architecture "$BUILD_ARCH" \
-            --environment-json "$BUNDLE_DIR/environment.json" \
-            --output "$BUNDLE_DIR/inputs.json"
-
       - name: Find reusable Linux backend bundle from a prior qualification run
         id: backend-bundle-candidate
         env:
@@ -529,9 +457,34 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
 
+      - name: Prepare exact Linux package-only reuse inputs
+        id: backend-bundle-reuse-inputs
+        continue-on-error: true
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' }}
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py prepare-package-only \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --platform linux --architecture "$BUILD_ARCH" \
+            --manifest "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle-manifest.json" \
+            --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
+            --expected-run-id "${{ steps.backend-bundle-candidate.outputs.run_id }}" \
+            --expected-attempt "${{ steps.backend-bundle-candidate.outputs.run_attempt }}" \
+            --expected-ref "$GITHUB_REF" \
+            --expected-commit-sha "${{ steps.backend-bundle-candidate.outputs.commit_sha }}" \
+            --cuda-architectures "$RDT_CUDA_ARCHITECTURES" \
+            --whisper-commit "$WHISPER_CPP_PIN" \
+            --output "$RUNNER_TEMP/rdt-backend-bundle/reuse-inputs.json"
+
       - name: Verify and stage reusable Linux backend bundle
         id: backend-bundle-stage
-        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' }}
+        if: ${{ steps.backend-bundle-candidate.outputs.found == 'true' && steps.backend-bundle-download.outcome == 'success' && steps.backend-bundle-reuse-inputs.outcome == 'success' }}
         continue-on-error: true
         env:
           RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
@@ -542,7 +495,7 @@ jobs:
           set -euo pipefail
           python3 rdt_connect/scripts/native_backend_bundle_artifact.py stage \
             --repo-root "$GITHUB_WORKSPACE" \
-            --inputs "$RUNNER_TEMP/rdt-backend-bundle/inputs.json" \
+            --inputs "$RUNNER_TEMP/rdt-backend-bundle/reuse-inputs.json" \
             --manifest "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle-manifest.json" \
             --archive "$RUNNER_TEMP/rdt-backend-bundle/candidate/native-backend-bundle.tar.gz" \
             --expected-run-id "${{ steps.backend-bundle-candidate.outputs.run_id }}" \
@@ -553,6 +506,101 @@ jobs:
             --expected-commit-sha "${{ steps.backend-bundle-candidate.outputs.commit_sha }}" \
             --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
             --upload-directory "$RUNNER_TEMP/rdt-backend-bundle/upload"
+
+      - name: Enforce Linux package-only reuse before component compilation
+        if: ${{ inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        run: |
+          echo "STOP: package-only Linux run could not verify and stage a compatible backend bundle." >&2
+          echo "No CPU, CUDA, Vulkan, or ARM dotprod component build will be attempted." >&2
+          exit 1
+
+      - name: Fetch and validate pinned whisper.cpp source
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/whisper.cpp"
+          git clone --filter=blob:none https://github.com/ggerganov/whisper.cpp.git "$SRC"
+          git -C "$SRC" checkout --detach "$WHISPER_CPP_PIN"
+          git -C "$SRC" submodule update --init --recursive
+          ACTUAL="$(git -C "$SRC" rev-parse HEAD)"
+          test "$ACTUAL" = "$WHISPER_CPP_PIN"
+          test -z "$(git -C "$SRC" status --porcelain --untracked-files=all)"
+          GGML_OBJECT_TYPE="$(git -C "$SRC" cat-file -t HEAD:ggml)"
+          case "$GGML_OBJECT_TYPE" in
+            tree)
+              printf 'ggml_layout=tracked-tree\n'
+              ;;
+            commit)
+              GGML_HEAD="$(git -C "$SRC/ggml" rev-parse HEAD)"
+              GGML_PIN="$(git -C "$SRC" rev-parse HEAD:ggml)"
+              test "$GGML_HEAD" = "$GGML_PIN"
+              printf 'ggml_layout=git-submodule\n'
+              printf 'ggml_submodule_head=%s\n' "$GGML_HEAD"
+              printf 'ggml_gitlink_pin=%s\n' "$GGML_PIN"
+              ;;
+            *)
+              echo "STOP: unsupported GGML source topology: $GGML_OBJECT_TYPE" >&2
+              exit 1
+              ;;
+          esac
+          {
+            printf 'whisper_cpp_commit=%s\n' "$ACTUAL"
+            printf 'ggml_object_type=%s\n' "$GGML_OBJECT_TYPE"
+            git -C "$SRC" log -1 --format='%H%n%s'
+            git -C "$SRC" submodule status --recursive
+          } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
+
+      - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch="$(dpkg --print-architecture)"
+          case "$arch" in
+            amd64) repo_arch="x86_64" ;;
+            arm64) repo_arch="sbsa" ;;
+            *) echo "Unsupported CUDA runner architecture: $arch" >&2; exit 1 ;;
+          esac
+          repo="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/$repo_arch"
+          curl --fail --location --retry 5 --retry-all-errors "$repo/cuda-keyring_1.1-1_all.deb" -o "$RUNNER_TEMP/cuda-keyring.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cuda-keyring.deb"
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install -y cuda-toolkit-13-5
+          test -x /usr/local/cuda-13.5/bin/nvcc
+          echo "/usr/local/cuda-13.5/bin" >> "$GITHUB_PATH"
+          echo "CUDAToolkit_ROOT=/usr/local/cuda-13.5" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          /usr/local/cuda-13.5/bin/nvcc --version
+
+      - name: Install Linux Vulkan build dependencies
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install -y libvulkan-dev glslc spirv-headers
+
+      - name: Capture Linux backend bundle build inputs
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        env:
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+          RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$RUNNER_TEMP/rdt-backend-bundle"
+          mkdir -p "$BUNDLE_DIR"
+          python3 rdt_connect/scripts/native_backend_bundle_environment.py \
+            --platform linux --architecture "$BUILD_ARCH" \
+            --python "$RUNNER_TEMP/rdt-python/bin/python" \
+            --whisper-source "$RUNNER_TEMP/whisper.cpp" \
+            --output "$BUNDLE_DIR/environment.json"
+          python3 rdt_connect/scripts/native_backend_bundle_artifact.py prepare \
+            --repo-root "$GITHUB_WORKSPACE" --platform linux --architecture "$BUILD_ARCH" \
+            --environment-json "$BUNDLE_DIR/environment.json" \
+            --output "$BUNDLE_DIR/inputs.json"
 
       - name: Derive exact Linux worker component cache keys
         id: worker-component-keys
@@ -1061,17 +1109,47 @@ jobs:
         env:
           VITE_RDT_LAZY_LOCALES: "true"
           LINUXDEPLOY_EXCLUDED_LIBRARIES: "libcuda.so*"
+          PATCHELF: ${{ github.workspace }}/.github/scripts/rdt-linuxdeploy-patchelf.sh
+          RDT_LINUXDEPLOY_REAL_PATCHELF: /usr/bin/patchelf
+          RDT_LINUXDEPLOY_PATCHELF_TRACE: ${{ runner.temp }}/rdt-linuxdeploy-patchelf-trace.log
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          chmod +x "$PATCHELF"
+          test -x "$RDT_LINUXDEPLOY_REAL_PATCHELF"
+          test -x "$PATCHELF"
+          "$PATCHELF" --version
+          RDT_LINUXDEPLOY_BIN="$RUNNER_TEMP/rdt-linuxdeploy-bin"
+          mkdir -p "$RDT_LINUXDEPLOY_BIN"
+          ln -s "$PATCHELF" "$RDT_LINUXDEPLOY_BIN/patchelf"
+          export PATH="$RDT_LINUXDEPLOY_BIN:$PATH"
+          hash -r
+          test "$(command -v patchelf)" = "$RDT_LINUXDEPLOY_BIN/patchelf"
+          patchelf --version
           test -d rdt_connect/src-tauri/resources/third_party_notices
           test -f rdt_connect/src-tauri/resources/rdt_voice_web/index.html
           test -f rdt_connect/src-tauri/resources/rdt_voice_web/worker.js
           TRAY_LIBRARY_PATH="$(ldconfig -p | awk '$1 == "libayatana-appindicator3.so.1" { print $NF; exit }')"
           test -f "$TRAY_LIBRARY_PATH"
           export TRAY_LIBRARY_PATH
+          rm -f "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
           (cd rdt_connect && npx --no-install tauri build --config src-tauri/tauri.linux.conf.json --bundles deb,appimage --verbose)
+          if [[ ! -s "$RDT_LINUXDEPLOY_PATCHELF_TRACE" ]]; then
+            echo "RDT_LINUXDEPLOY_PATCHELF_TRACE=FAIL: wrapper recorded no private libgomp operations" >&2
+            exit 1
+          fi
+          if ! grep -Eq 'RDT_LINUXDEPLOY_OPENMP_PRINT_RPATH=PASS path=.*/rdt_voice_backend/lib/libgomp\.so\.1 ' "$RDT_LINUXDEPLOY_PATCHELF_TRACE"; then
+            echo "RDT_LINUXDEPLOY_PATCHELF_TRACE=FAIL: private libgomp print-rpath interception missing" >&2
+            cat "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
+            exit 1
+          fi
+          if ! grep -Eq 'RDT_LINUXDEPLOY_OPENMP_SET_RPATH_SKIPPED=PASS path=.*/rdt_voice_backend/lib/libgomp\.so\.1 ' "$RDT_LINUXDEPLOY_PATCHELF_TRACE"; then
+            echo "RDT_LINUXDEPLOY_PATCHELF_TRACE=FAIL: private libgomp set-rpath interception missing" >&2
+            cat "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
+            exit 1
+          fi
+          cat "$RDT_LINUXDEPLOY_PATCHELF_TRACE"
           DEB="$(find rdt_connect/src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -type f -print -quit)"
           test -n "$DEB"
           APPIMAGE_DIR="rdt_connect/src-tauri/target/release/bundle/appimage"

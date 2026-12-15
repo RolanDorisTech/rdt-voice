@@ -190,8 +190,8 @@ class WindowsBackendContractTests(unittest.TestCase):
         self.assertIn("EXPECTEDMODELREVISION", script.replace("$ExpectedModelRevision", "EXPECTEDMODELREVISION"))
         self.assertIn("PINNED_MODEL_METADATA_OR_HASH_MISMATCH", script)
         self.assertIn('$base/v1/audio/transcriptions', script)
-        self.assertIn("quick", script)
-        self.assertIn("fox", script)
+        self.assertIn("multilingual_smoke", script)
+        self.assertIn("INSTALLED_CPU_TRANSCRIPT_QUALITY_MINIMUM_CONTENT_NOT_MET", script)
         self.assertIn("inference_verified", script)
         self.assertIn("worker_identity", script)
         self.assertIn('transcript_text_recorded = $false', script)
@@ -219,6 +219,55 @@ class WindowsBackendContractTests(unittest.TestCase):
             self.assertIn("installed-qualification", workflow)
             self.assertIn("actions/upload-artifact@v7.0.2", workflow)
             self.assertIn("if: always()", workflow)
+
+
+    def test_windows_worker_diagnostic_artifacts_warn_when_missing(self):
+        from pathlib import Path
+        import yaml
+
+        root = Path(__file__).resolve().parents[3]
+        cases = (
+            (
+                "windows-arm64-installer.yml",
+                "windows-arm64-native-worker-diagnostics",
+                "rdt-ARM64-worker-",
+            ),
+            (
+                "windows-x64-installer.yml",
+                "windows-x64-native-worker-diagnostics",
+                "rdt-x64-worker-",
+            ),
+        )
+
+        for filename, artifact_name, worker_prefix in cases:
+            workflow = yaml.safe_load(
+                (root / ".github/workflows" / filename).read_text(encoding="utf-8")
+            )
+            matching_steps = []
+
+            for job in workflow["jobs"].values():
+                for step in job.get("steps", []):
+                    upload = step.get("with", {})
+                    if upload.get("name") == artifact_name:
+                        matching_steps.append(step)
+
+            self.assertEqual(
+                len(matching_steps),
+                1,
+                f"{filename}: expected exactly one {artifact_name} upload",
+            )
+
+            step = matching_steps[0]
+            upload = step.get("with", {})
+            upload_path = upload.get("path", "")
+
+            self.assertIn("cmake-diagnostics", upload_path, filename)
+            self.assertIn(worker_prefix, upload_path, filename)
+            self.assertEqual(
+                upload.get("if-no-files-found"),
+                "warn",
+                f"{filename}: {artifact_name}",
+            )
 
 
 if __name__ == "__main__":

@@ -150,12 +150,18 @@ LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
         "attempt": "1",
         "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
         "architecture": "x64",
+        "ref": "refs/heads/codex/r99-lf-linux-component-cache-20261211",
+        "workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
+        "size_bytes": 712696869,
     },
     "16843062600": {
         "run_id": "49441698224",
         "attempt": "1",
         "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
         "architecture": "ARM64",
+        "ref": "refs/heads/codex/r99-lf-linux-component-cache-20261211",
+        "workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
+        "size_bytes": 824276687,
     },
 }
 LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS = (
@@ -172,9 +178,9 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
         "size_bytes": 64112,
     },
 }
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "17d7acd52c83c5838cbee7f0a5057ae08a94115e670874a09dcb829cae31a3f6"
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 76044
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "ccf8f90435e225c47ad2bf99a03b124c02de78466fa17e0701d30a3f8fac275a"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "ce9273423a36caa40c9adf08b09447775a2e6d5c7c3f45c07852d62b1722b4d1"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 77602
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "e836fecdefc99874062de35cb2c62ce21047df0e824d1d0016d97d81b4ac5c95"
 
 
 def source_paths_for_target(platform_name: str, architecture: str) -> list[str]:
@@ -268,19 +274,23 @@ def _sha256_bytes(value: bytes) -> str:
 
 
 def _legacy_helper_source_sha256(source: bytes | None = None) -> str | None:
-    """Hash this helper with only its self-digest literal normalized."""
+    """Hash this helper after replacing exactly one self-digest assignment."""
     payload = pathlib.Path(__file__).read_bytes() if source is None else source
-    expected_assignment = (
-        f'LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = '
-        f'"{LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256}"'
-    ).encode("ascii")
-    if payload.count(expected_assignment) != 1:
+    assignment_pattern = re.compile(
+        rb'(?m)^LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "[0-9a-f]{64}"$'
+    )
+    matches = list(assignment_pattern.finditer(payload))
+    if len(matches) != 1:
         return None
     normalized_assignment = (
         b'LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = '
         b'"__RDT_LEGACY_HELPER_SELF_HASH__"'
     )
-    normalized = payload.replace(expected_assignment, normalized_assignment, 1)
+    normalized = assignment_pattern.sub(
+        normalized_assignment,
+        payload,
+        count=1,
+    )
     return _sha256_bytes(normalized)
 
 
@@ -589,7 +599,12 @@ def prepare_package_only_inputs(
     }
     _validate_inputs(input_doc)
 
-    if not _approved_legacy_linux_package_only_inputs_match(
+    exact_input_match = (
+        candidate_input_doc["input_fingerprint_sha256"]
+        == input_doc["input_fingerprint_sha256"]
+        and candidate_inputs == input_doc["inputs"]
+    )
+    if not exact_input_match and not _approved_legacy_linux_package_only_inputs_match(
         input_doc,
         candidate_inputs,
         artifact_id=artifact_id,
@@ -654,7 +669,7 @@ def _approved_legacy_linux_package_only_inputs_match(
         expected_run_id != identity["run_id"]
         or expected_attempt != identity["attempt"]
         or expected_commit_sha != identity["commit_sha"]
-        or expected_ref != "refs/heads/codex/r99-lf-linux-component-cache-20261211"
+        or expected_ref != identity["ref"]
         or not isinstance(input_doc, dict)
         or not isinstance(input_doc.get("inputs"), dict)
         or not isinstance(candidate_inputs, dict)
@@ -1196,6 +1211,62 @@ def _validate_reuse_history(value: Any) -> list[dict[str, str]]:
     return validated
 
 
+
+
+def _approved_legacy_linux_origin(
+    origin: Any,
+    reuse_history: list[dict[str, str]],
+    *,
+    artifact_id: str | None,
+    platform_name: str,
+    architecture: str,
+    expected_repository: str,
+    expected_job_id: str,
+    expected_job_name: str,
+) -> dict[str, str] | None:
+    if platform_name != "linux" or not isinstance(origin, dict):
+        return None
+
+    for source_artifact_id, identity in LEGACY_LINUX_PACKAGE_ONLY_REUSE.items():
+        if identity["architecture"] != architecture:
+            continue
+
+        lineage_match = False
+        expected_name = _attempt_artifact_name(
+            TARGETS[("linux", architecture)],
+            identity["run_id"],
+            identity["attempt"],
+        )
+        for row in reuse_history:
+            if (
+                row.get("source_artifact_id") == source_artifact_id
+                and row.get("source_run_id") == identity["run_id"]
+                and row.get("source_attempt") == identity["attempt"]
+                and row.get("source_artifact_name") == expected_name
+            ):
+                lineage_match = True
+                break
+
+        if artifact_id != source_artifact_id and not lineage_match:
+            continue
+
+        origin_repository = origin.get("repository")
+        if not isinstance(origin_repository, str):
+            continue
+        if (
+            origin_repository.casefold() == expected_repository.casefold()
+            and origin.get("workflow_path") == identity["workflow_path"]
+            and origin.get("run_id") == identity["run_id"]
+            and origin.get("run_attempt") == identity["attempt"]
+            and origin.get("ref") == identity["ref"]
+            and origin.get("commit_sha") == identity["commit_sha"]
+            and origin.get("job_id") == expected_job_id
+            and origin.get("job_name") == expected_job_name
+        ):
+            return identity
+
+    return None
+
 def verify_manifest(
     repo_root: pathlib.Path, input_doc: dict[str, Any], manifest: Any,
     archive_path: pathlib.Path, *, expected_run_id: str, expected_attempt: str,
@@ -1250,12 +1321,30 @@ def verify_manifest(
         raise BundleArtifactError("candidate backend bundle origin is missing")
     if not isinstance(origin.get("repository"), str) or origin["repository"].casefold() != expected_repository.casefold():
         raise BundleArtifactError("candidate backend bundle belongs to a different repository")
-    if origin.get("workflow_path") != _current_workflow_path():
-        raise BundleArtifactError("candidate backend bundle came from a different workflow")
+
+    reuse_history = _validate_reuse_history(manifest.get("reuse_history"))
+    if origin.get("workflow_path") == _current_workflow_path():
+        origin_ref = expected_ref
+    else:
+        legacy_origin = _approved_legacy_linux_origin(
+            origin,
+            reuse_history,
+            artifact_id=artifact_id,
+            platform_name=input_doc["inputs"]["platform"],
+            architecture=input_doc["inputs"]["architecture"],
+            expected_repository=expected_repository,
+            expected_job_id=expected_job_id,
+            expected_job_name=expected_job_name,
+        )
+        if legacy_origin is None:
+            raise BundleArtifactError(
+                "candidate backend bundle has an unapproved original producer origin"
+            )
+        origin_ref = legacy_origin["ref"]
+
     if origin.get("job_id") != expected_job_id or origin.get("job_name") != expected_job_name:
         raise BundleArtifactError("candidate backend bundle came from a different job")
-    _validate_run_identity(origin, "original bundle origin", expected_ref)
-    _validate_reuse_history(manifest.get("reuse_history"))
+    _validate_run_identity(origin, "original bundle origin", origin_ref)
     archive = manifest.get("archive")
     if not isinstance(archive, dict) or archive.get("filename") != archive_path.name:
         raise BundleArtifactError("candidate bundle archive metadata is missing or incorrect")
@@ -1273,6 +1362,7 @@ def stage_candidate(
     expected_ref: str, expected_repository: str, expected_job_id: str,
     expected_job_name: str, expected_commit_sha: str, artifact_id: str,
     upload_directory: pathlib.Path,
+    expected_consumer_ref: str | None = None,
 ) -> dict[str, Any]:
     if not artifact_id.isdigit() or int(artifact_id) <= 0:
         raise BundleArtifactError("selected backend bundle artifact ID is invalid")
@@ -1329,7 +1419,7 @@ def stage_candidate(
             "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
             "ref": os.environ.get("GITHUB_REF", ""),
             "commit_sha": os.environ.get("GITHUB_SHA", ""),
-        }, "current consuming run", expected_ref)
+        }, "current consuming run", expected_consumer_ref or expected_ref)
         current_repository = os.environ.get("GITHUB_REPOSITORY", "")
         if current_repository.casefold() != expected_repository.casefold():
             raise BundleArtifactError("current consuming run repository differs from the verified artifact repository")
@@ -1401,109 +1491,164 @@ def find_candidate(
         raise BundleArtifactError("GitHub candidate selection context is incomplete")
     if branch.startswith("refs/") or not branch.strip():
         raise BundleArtifactError("backend bundle reuse is restricted to named branches")
-    query = urllib.parse.urlencode({"branch": branch, "per_page": 100})
+
     expected_workflow_path = workflow_path or _current_workflow_path()
     safe_workflow_path = _safe_relative(expected_workflow_path, "workflow")
     if len(safe_workflow_path.parts) != 3 or safe_workflow_path.parts[:2] != (".github", "workflows"):
         raise BundleArtifactError("backend bundle candidate lookup requires a canonical .github/workflows file")
-    # The REST workflow-runs endpoint accepts the workflow file name (or numeric
-    # workflow ID), not the repository-relative path. Filter the returned `path`
-    # value as well so a same-named workflow outside this exact path cannot match.
-    workflow_file = urllib.parse.quote(safe_workflow_path.name, safe="")
-    runs_doc = _api_json(api_url, token, f"/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}")
-    runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
-    if not isinstance(runs, list):
-        raise BundleArtifactError("GitHub returned a malformed workflow-run list")
-    runs = [row for row in runs if isinstance(row, dict)]
-    runs.sort(key=lambda row: (str(row.get("created_at", "")), int(row.get("id") or 0)), reverse=True)
 
-    for run in runs[:40]:
-        run_id = str(run.get("id", ""))
-        if run_id == current_run_id or not run_id.isdigit() or int(run_id) <= 0:
-            continue
-        # The overall workflow/job may have failed after the bundle was uploaded.
-        # Only the completed job and its explicit upload step must have succeeded.
-        if run.get("status") != "completed" or run.get("head_branch") != branch:
-            continue
-        if run.get("event") == "pull_request" or run.get("pull_requests"):
-            continue
-        run_path = run.get("path")
-        if not isinstance(run_path, str):
-            continue
-        if run_path.split("@", 1)[0] != safe_workflow_path.as_posix():
-            continue
-        run_attempt = str(run.get("run_attempt", ""))
-        head_sha = run.get("head_sha")
-        if not run_attempt.isdigit() or int(run_attempt) <= 0:
-            continue
-        if not isinstance(head_sha, str) or len(head_sha) != 40 or any(ch not in "0123456789abcdef" for ch in head_sha):
-            continue
-        head_repository = run.get("head_repository")
-        base_repository = run.get("repository")
-        if not isinstance(head_repository, dict) or not isinstance(base_repository, dict):
-            continue
-        if str(head_repository.get("full_name", "")).casefold() != repository.casefold():
-            continue
-        if str(base_repository.get("full_name", "")).casefold() != repository.casefold():
-            continue
+    search_specs = [(safe_workflow_path, branch, None, None)]
+    if branch == "main":
+        legacy_record = next(
+            (
+                (source_id, record)
+                for source_id, record in LEGACY_LINUX_PACKAGE_ONLY_REUSE.items()
+                if artifact_name == TARGETS[("linux", record["architecture"])]
+            ),
+            None,
+        )
+        if legacy_record is not None:
+            source_id, record = legacy_record
+            source_path = _safe_relative(record["workflow_path"], "legacy workflow")
+            if len(source_path.parts) == 3 and source_path.parts[:2] == (".github", "workflows"):
+                source_branch = record["ref"].removeprefix("refs/heads/")
+                search_specs.append((source_path, source_branch, source_id, record))
 
-        jobs_doc = _api_json(api_url, token, f"/repos/{repository}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100")
-        jobs = jobs_doc.get("jobs", []) if isinstance(jobs_doc, dict) else []
-        if not isinstance(jobs, list):
-            continue
-        matching_jobs = [
-            job for job in jobs
-            if isinstance(job, dict)
-            and str(job.get("run_attempt")) == run_attempt
-            and (
-                job.get("name") == job_name
-                or (isinstance(job.get("name"), str) and job["name"].endswith(" / " + job_name))
-            )
-            and job.get("status") == "completed"
-        ]
-        eligible_job = None
-        for job in matching_jobs:
-            steps = job.get("steps", [])
-            if any(
-                isinstance(step, dict)
-                and step.get("name") == job_step_name
-                and step.get("conclusion") == "success"
-                for step in steps
+    for source_path, source_branch, legacy_artifact_id, legacy_identity in search_specs:
+        query = urllib.parse.urlencode({"branch": source_branch, "per_page": 100})
+        workflow_file = urllib.parse.quote(source_path.name, safe="")
+        runs_doc = _api_json(
+            api_url,
+            token,
+            f"/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}",
+        )
+        runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
+        if not isinstance(runs, list):
+            raise BundleArtifactError("GitHub returned a malformed workflow-run list")
+        runs = [row for row in runs if isinstance(row, dict)]
+        runs.sort(
+            key=lambda row: (str(row.get("created_at", "")), int(row.get("id") or 0)),
+            reverse=True,
+        )
+
+        for run in runs[:40]:
+            run_id = str(run.get("id", ""))
+            if run_id == current_run_id or not run_id.isdigit() or int(run_id) <= 0:
+                continue
+            if run.get("status") != "completed" or run.get("head_branch") != source_branch:
+                continue
+            if run.get("event") == "pull_request" or run.get("pull_requests"):
+                continue
+
+            run_path = run.get("path")
+            if not isinstance(run_path, str) or run_path.split("@", 1)[0] != source_path.as_posix():
+                continue
+
+            run_attempt = str(run.get("run_attempt", ""))
+            head_sha = run.get("head_sha")
+            if not run_attempt.isdigit() or int(run_attempt) <= 0:
+                continue
+            if not isinstance(head_sha, str) or re.fullmatch(r"[0-9a-f]{40}", head_sha) is None:
+                continue
+
+            if legacy_identity is not None and (
+                run_id != legacy_identity["run_id"]
+                or run_attempt != legacy_identity["attempt"]
+                or head_sha != legacy_identity["commit_sha"]
+                or run.get("event") != "workflow_dispatch"
             ):
-                eligible_job = job
-                break
-        if eligible_job is None:
-            continue
+                continue
 
-        artifact_doc = _api_json(api_url, token, f"/repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100")
-        artifacts = artifact_doc.get("artifacts", []) if isinstance(artifact_doc, dict) else []
-        for artifact in artifacts if isinstance(artifacts, list) else []:
-            if not isinstance(artifact, dict):
+            head_repository = run.get("head_repository")
+            base_repository = run.get("repository")
+            if not isinstance(head_repository, dict) or not isinstance(base_repository, dict):
                 continue
-            expected_artifact_name = _attempt_artifact_name(artifact_name, run_id, run_attempt)
-            if artifact.get("name") != expected_artifact_name or artifact.get("expired") is not False:
+            if str(head_repository.get("full_name", "")).casefold() != repository.casefold():
                 continue
-            artifact_id = str(artifact.get("id", ""))
-            size = artifact.get("size_in_bytes")
-            if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            if str(base_repository.get("full_name", "")).casefold() != repository.casefold():
                 continue
-            if not artifact_id.isdigit() or int(artifact_id) <= 0:
+
+            jobs_doc = _api_json(
+                api_url,
+                token,
+                f"/repos/{repository}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100",
+            )
+            jobs = jobs_doc.get("jobs", []) if isinstance(jobs_doc, dict) else []
+            if not isinstance(jobs, list):
                 continue
-            source_run = artifact.get("workflow_run")
-            if not isinstance(source_run, dict):
+
+            matching_jobs = [
+                job for job in jobs
+                if isinstance(job, dict)
+                and str(job.get("run_attempt")) == run_attempt
+                and (
+                    job.get("name") == job_name
+                    or (
+                        isinstance(job.get("name"), str)
+                        and job["name"].endswith(" / " + job_name)
+                    )
+                )
+                and job.get("status") == "completed"
+            ]
+            eligible_job = None
+            for job in matching_jobs:
+                steps = job.get("steps", [])
+                if any(
+                    isinstance(step, dict)
+                    and step.get("name") == job_step_name
+                    and step.get("conclusion") == "success"
+                    for step in steps
+                ):
+                    eligible_job = job
+                    break
+            if eligible_job is None:
                 continue
-            if str(source_run.get("id")) != run_id:
-                continue
-            if source_run.get("head_branch") != branch or source_run.get("head_sha") != head_sha:
-                continue
-            return {
-                "found": "true",
-                "run_id": run_id,
-                "run_attempt": run_attempt,
-                "commit_sha": head_sha,
-                "artifact_id": artifact_id,
-                "artifact_name": expected_artifact_name,
-            }
+
+            artifact_doc = _api_json(
+                api_url,
+                token,
+                f"/repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100",
+            )
+            artifacts = artifact_doc.get("artifacts", []) if isinstance(artifact_doc, dict) else []
+            expected_name = _attempt_artifact_name(artifact_name, run_id, run_attempt)
+            for artifact in artifacts if isinstance(artifacts, list) else []:
+                if not isinstance(artifact, dict):
+                    continue
+                if artifact.get("name") != expected_name or artifact.get("expired") is not False:
+                    continue
+
+                artifact_id = str(artifact.get("id", ""))
+                size = artifact.get("size_in_bytes")
+                if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+                    continue
+                if not artifact_id.isdigit() or int(artifact_id) <= 0:
+                    continue
+
+                if legacy_identity is not None and (
+                    artifact_id != legacy_artifact_id
+                    or size != legacy_identity["size_bytes"]
+                ):
+                    continue
+
+                source_run = artifact.get("workflow_run")
+                if not isinstance(source_run, dict):
+                    continue
+                if str(source_run.get("id")) != run_id:
+                    continue
+                if source_run.get("head_branch") != source_branch or source_run.get("head_sha") != head_sha:
+                    continue
+
+                return {
+                    "found": "true",
+                    "run_id": run_id,
+                    "run_attempt": run_attempt,
+                    "commit_sha": head_sha,
+                    "artifact_id": artifact_id,
+                    "artifact_name": expected_name,
+                    "producer_ref": f"refs/heads/{source_branch}",
+                    "producer_workflow_path": source_path.as_posix(),
+                }
+
     return None
 
 def _append_github_output(values: dict[str, str]) -> None:
@@ -1554,7 +1699,16 @@ def cmd_create(args: argparse.Namespace) -> int:
 
 
 def cmd_select(args: argparse.Namespace) -> int:
-    values = {"found": "false", "run_id": "", "run_attempt": "", "commit_sha": "", "artifact_id": "", "artifact_name": ""}
+    values = {
+        "found": "false",
+        "run_id": "",
+        "run_attempt": "",
+        "commit_sha": "",
+        "artifact_id": "",
+        "artifact_name": "",
+        "producer_ref": "",
+        "producer_workflow_path": "",
+    }
     try:
         candidate = find_candidate(
             api_url=args.api_url, token=args.token, repository=args.repository,
@@ -1582,6 +1736,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
         expected_job_id=args.expected_job_id, expected_job_name=args.expected_job_name,
         expected_commit_sha=args.expected_commit_sha, artifact_id=args.artifact_id,
         upload_directory=args.upload_directory,
+        expected_consumer_ref=args.expected_consumer_ref,
     )
     print(
         "BACKEND_BUNDLE_REUSE_ACCEPTED: source run " + args.expected_run_id
@@ -1649,6 +1804,7 @@ def build_parser() -> argparse.ArgumentParser:
     stage.add_argument("--expected-commit-sha", required=True)
     stage.add_argument("--artifact-id", required=True)
     stage.add_argument("--upload-directory", type=pathlib.Path, required=True)
+    stage.add_argument("--expected-consumer-ref", default=os.environ.get("GITHUB_REF", ""))
     stage.set_defaults(func=cmd_stage)
     return parser
 

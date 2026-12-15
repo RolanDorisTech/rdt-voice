@@ -1378,11 +1378,11 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { throw 'Windows frontend dependency installation failed.' }
-      - name: Stamp isolated Windows build version (3A01 namespace)
+      - name: Stamp isolated Windows build version (3A02 namespace)
         working-directory: rdt_connect
         shell: pwsh
         run: |
-          node scripts/stamp-platform-build.cjs windows 3A01
+          node scripts/stamp-platform-build.cjs windows 3A02
           if ($LASTEXITCODE -ne 0) { throw 'Windows build marker/version stamping failed.' }
           node scripts/test-platform-build-stamping.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
@@ -1660,7 +1660,7 @@ jobs:
           foreach ($item in $installers) { $assets += @($item.FullName, ($item.FullName + '.sha256'), ($item.FullName + '.sig'), ($item.FullName + '.sig.sha256')) }
           $arguments = @(
             'rdt_connect/scripts/release_artifact_manifest.py',
-            '--platform', 'windows', '--architecture', 'x64', '--marker', '3A01',
+            '--platform', 'windows', '--architecture', 'x64', '--marker', '3A02',
             '--tauri-config', 'rdt_connect/src-tauri/tauri.conf.json',
             '--repository', $env:GITHUB_REPOSITORY, '--source-sha', $env:GITHUB_SHA,
             '--source-ref', $env:GITHUB_REF, '--run-id', $env:GITHUB_RUN_ID,

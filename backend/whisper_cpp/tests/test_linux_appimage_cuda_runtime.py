@@ -69,11 +69,26 @@ class LinuxAppImageCudaRuntimeWorkflowTests(unittest.TestCase):
         self.assertIn('CUDA_DEBIAN_RUNTIME_MANIFEST=PASS', workflow)
         self.assertIn('APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS', workflow)
         self.assertIn('all files, hashes, licenses', workflow)
-        self.assertIn('APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS', workflow)
-        self.assertIn('grep -Fq "/cuda-runtime/${CUDA_LIBRARY}"', workflow)
         self.assertIn('APPIMAGE_CUDA_RUNTIME_DIR="$APPIMAGE_OPENMP_BACKEND_DIR/cuda-runtime"', workflow)
         self.assertIn('libcudart.so.13', workflow)
         self.assertIn('libcublas.so.13', workflow)
+
+    def test_appimage_cuda_manifest_accounts_for_linuxdeploy_elf_rpath_rewrites(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        deb_start = workflow.index('DEB_CUDA_RUNTIME_DIR="$DEB_ARCHIVE_BACKEND_DIR/cuda-runtime"')
+        app_start = workflow.index('APPIMAGE_CUDA_RUNTIME_DIR="$APPIMAGE_OPENMP_BACKEND_DIR/cuda-runtime"')
+        app_end = workflow.index('\n          PY_CUDA_APPIMAGE\n', app_start)
+        deb_block = workflow[deb_start:app_start]
+        app_block = workflow[app_start:app_end]
+        self.assertIn('record.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest()', deb_block)
+        self.assertIn('file_bytes[:4] != b"\\x7fELF"', app_block)
+        self.assertIn('data/license hash/size mismatch', app_block)
+        self.assertIn('["readelf", "-h", str(path)]', app_block)
+        self.assertIn('["readelf", "-d", str(path)]', app_block)
+        self.assertIn('expected_machine', app_block)
+        self.assertIn('soname_match', app_block)
+        self.assertIn('"$ORIGIN"', app_block)
+        self.assertNotIn('CUDA AppImage runtime manifest hash/size mismatch', app_block)
 
     def test_legacy_helper_workflow_pins_match_current_workflow_bytes(self):
         import hashlib

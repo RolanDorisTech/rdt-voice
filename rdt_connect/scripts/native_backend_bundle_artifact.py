@@ -163,6 +163,46 @@ LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
         "workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
         "size_bytes": 824276687,
     },
+    "16997455196": {
+        "run_id": "49790994006",
+        "attempt": "1",
+        "commit_sha": "908bb482133ca7440fcb4a3797b4d0bb8cde1001",
+        "architecture": "x64",
+        "ref": "refs/heads/codex/linux-legacy-actions-lock-exception-20261215",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
+        "size_bytes": 712697195,
+    },
+    "16996178162": {
+        "run_id": "49790994006",
+        "attempt": "1",
+        "commit_sha": "908bb482133ca7440fcb4a3797b4d0bb8cde1001",
+        "architecture": "ARM64",
+        "ref": "refs/heads/codex/linux-legacy-actions-lock-exception-20261215",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
+        "size_bytes": 824277017,
+    },
+}
+LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS = frozenset({
+    "16997455196",
+    "16996178162",
+})
+LEGACY_LINUX_PACKAGE_ONLY_RECENT_PRODUCER_SOURCE_ROWS = {
+    ".github/workflows/actions.lock": {
+        "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
+        "size_bytes": 6348
+    },
+    ".github/workflows/linux-native-qualification.yml": {
+        "sha256": "5af765f2af1f8bbb270cb50c25bb5de0826f2e02b4919c33b0a0ad490a49658a",
+        "size_bytes": 110528
+    },
+    "backend/whisper_cpp/model_registry.py": {
+        "sha256": "2a71655bbaf5d50e8fd13d545f222c08e17648f7e0354a4d9479760eda41cc08",
+        "size_bytes": 16554
+    },
+    "rdt_connect/scripts/native_backend_bundle_artifact.py": {
+        "sha256": "7df5382845b053ac22a42dd98b2055b887173731c905f41d40a26b5786e61620",
+        "size_bytes": 93119
+    }
 }
 LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS = (
     ".github/workflows/linux-native-qualification.yml",
@@ -183,13 +223,17 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
         "size_bytes": 64112,
     },
 }
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "5af765f2af1f8bbb270cb50c25bb5de0826f2e02b4919c33b0a0ad490a49658a"
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 110528
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "d2720f2ec055dbe4547c1218b5ba3832b485b7134132575d3c1fb336301f58ed"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "a43960b67869503c539bbc8700a24eca4bb9d28162228a1b03bf2edc438dbe9e"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 121256
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "df1dce0fd5edc546c867ac8dd6c1104d1f4abf429008a35756c467f8c1d8b684"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
         "size_bytes": 6348,
+    },
+    "backend/whisper_cpp/model_registry.py": {
+        "sha256": "5dfad4825f6a4bfb55bd599475fd160dd857a733a6112725033bbf9d9caab487",
+        "size_bytes": 17813,
     },
 }
 
@@ -818,6 +862,14 @@ def _approved_legacy_linux_package_only_inputs_match(
 
     expected = input_doc["inputs"]
     candidate = candidate_inputs
+    ignored_source_paths = list(LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS)
+    if artifact_id in LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS:
+        ignored_source_paths.append("backend/whisper_cpp/model_registry.py")
+    producer_source_rows = (
+        LEGACY_LINUX_PACKAGE_ONLY_RECENT_PRODUCER_SOURCE_ROWS
+        if artifact_id in LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS
+        else LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS
+    )
 
     if (
         expected.get("platform") != "linux"
@@ -834,7 +886,7 @@ def _approved_legacy_linux_package_only_inputs_match(
     if not isinstance(expected_inventory, list) or not isinstance(candidate_inventory, list):
         return False
 
-    for path in LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS:
+    for path in ignored_source_paths:
         expected_rows = [
             row for row in expected_inventory
             if isinstance(row, list) and row and row[0] == path
@@ -846,7 +898,7 @@ def _approved_legacy_linux_package_only_inputs_match(
         if len(expected_rows) != 1 or len(candidate_rows) != 1:
             return False
 
-        producer_identity = LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS[path]
+        producer_identity = producer_source_rows[path]
         exact_producer_row = [
             path,
             "100644",
@@ -892,7 +944,7 @@ def _approved_legacy_linux_package_only_inputs_match(
         if expected_rows[0] != exact_current_row:
             return False
 
-    ignored = set(LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS)
+    ignored = set(ignored_source_paths)
     expected_normalized = {
         key: value for key, value in expected.items()
         if key != "source_inventory"

@@ -516,6 +516,223 @@ jobs:
           echo "No CPU, CUDA, Vulkan, or ARM dotprod component build will be attempted." >&2
           exit 1
 
+      - name: Refresh staged Linux Python backend and republish reusable bundle
+        id: backend-python-refresh
+        if: ${{ steps.backend-bundle-stage.outcome == 'success' }}
+        shell: bash
+        env:
+          RDT_PYTHON: ${{ runner.temp }}/rdt-python/bin/python
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          BACKEND_DIR="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources/rdt_voice_backend"
+          UPLOAD_DIR="$RUNNER_TEMP/rdt-backend-bundle/upload"
+          REUSE_INPUTS="$RUNNER_TEMP/rdt-backend-bundle/reuse-inputs.json"
+          REFRESH_ROOT="$RUNNER_TEMP/rdt-linux-python-backend-refresh"
+          BACKUP_ROOT="$REFRESH_ROOT/backup"
+          SWAP_ROOT="$BACKEND_DIR/.python-backend-refresh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          COMMITTED=0
+
+          test -x "$BACKEND_DIR/rdt_voice_backend"
+          test -d "$BACKEND_DIR/_internal"
+          test -s "$REUSE_INPUTS"
+          test -s "$UPLOAD_DIR/native-backend-bundle.tar.gz"
+          test -s "$UPLOAD_DIR/native-backend-bundle-manifest.json"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffmpeg"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffprobe"
+          test -s "$BACKEND_DIR/rdt_benchmark_fixture.wav"
+          test "$("$RDT_PYTHON" -c 'import PyInstaller; print(PyInstaller.__version__)')" = "6.22.3"
+
+          cleanup_refresh() {
+            status=$?
+            set +e
+            if [[ "$COMMITTED" != "1" ]]; then
+              if [[ -d "$BACKUP_ROOT/_internal" ]]; then
+                if [[ -e "$BACKEND_DIR/_internal" ]]; then
+                  mv "$BACKEND_DIR/_internal" "$BACKUP_ROOT/_internal.failed"
+                fi
+                mv "$BACKUP_ROOT/_internal" "$BACKEND_DIR/_internal"
+              fi
+              if [[ -f "$BACKUP_ROOT/rdt_voice_backend" ]]; then
+                if [[ -e "$BACKEND_DIR/rdt_voice_backend" ]]; then
+                  mv "$BACKEND_DIR/rdt_voice_backend" "$BACKUP_ROOT/rdt_voice_backend.failed"
+                fi
+                mv "$BACKUP_ROOT/rdt_voice_backend" "$BACKEND_DIR/rdt_voice_backend"
+              fi
+              if [[ -f "$BACKUP_ROOT/native-backend-bundle.tar.gz" ]]; then
+                rm -f "$UPLOAD_DIR/native-backend-bundle.tar.gz"
+                mv "$BACKUP_ROOT/native-backend-bundle.tar.gz" "$UPLOAD_DIR/native-backend-bundle.tar.gz"
+              fi
+              if [[ -f "$BACKUP_ROOT/native-backend-bundle-manifest.json" ]]; then
+                rm -f "$UPLOAD_DIR/native-backend-bundle-manifest.json"
+                mv "$BACKUP_ROOT/native-backend-bundle-manifest.json" "$UPLOAD_DIR/native-backend-bundle-manifest.json"
+              fi
+            fi
+            rm -rf -- "$SWAP_ROOT" "$REFRESH_ROOT"
+            exit "$status"
+          }
+          trap cleanup_refresh EXIT
+
+          mkdir -p "$REFRESH_ROOT/dist" "$REFRESH_ROOT/work" "$BACKUP_ROOT"
+          mkdir "$SWAP_ROOT"
+
+          worker_names=(rdt_whisper_worker rdt_whisper_worker_cuda rdt_whisper_worker_vulkan)
+          case "$(uname -m)" in
+            aarch64|arm64) worker_names+=(rdt_whisper_worker_dotprod) ;;
+            x86_64) ;;
+            *) echo "STOP: unsupported native Linux architecture for backend refresh." >&2; exit 2 ;;
+          esac
+
+          declare -A worker_hashes=()
+          for worker in "${worker_names[@]}"; do
+            test -x "$BACKEND_DIR/$worker" || {
+              echo "STOP: staged native worker is missing: $worker" >&2
+              exit 2
+            }
+            worker_hashes["$worker"]="$(sha256sum "$BACKEND_DIR/$worker" | cut -d ' ' -f 1)"
+          done
+          FIXTURE_SHA="$(sha256sum "$BACKEND_DIR/rdt_benchmark_fixture.wav" | cut -d ' ' -f 1)"
+          test "$FIXTURE_SHA" = "296b1feaacbcc9e75ef6ea7b326000e290ce38efb734841691193d26bb1dc017"
+
+          echo "=== BUILD CURRENT PYTHON BACKEND ONLY ==="
+          "$RDT_PYTHON" -m PyInstaller \
+            --noconfirm --clean --onedir --name rdt_voice_backend \
+            --contents-directory _internal \
+            --distpath "$REFRESH_ROOT/dist" \
+            --workpath "$REFRESH_ROOT/work" \
+            --specpath "$REFRESH_ROOT" \
+            --paths "$GITHUB_WORKSPACE/backend" \
+            --paths "$GITHUB_WORKSPACE/backend/linux" \
+            --paths "$GITHUB_WORKSPACE/backend/whisper_cpp" \
+            --hidden-import model_registry \
+            --hidden-import engine \
+            --hidden-import lifetime_statistics \
+            --hidden-import qrcode.image.svg \
+            --hidden-import python_multipart \
+            --hidden-import backports.tarfile \
+            --collect-all fastapi \
+            --collect-all starlette \
+            --collect-all uvicorn \
+            --collect-all numpy \
+            --collect-all qrcode \
+            --collect-all multipart \
+            --collect-all httpx \
+            --exclude-module mlx \
+            --exclude-module mlx_whisper \
+            "$GITHUB_WORKSPACE/backend/linux/server.py"
+
+          BUILT="$REFRESH_ROOT/dist/rdt_voice_backend"
+          test -x "$BUILT/rdt_voice_backend"
+          test -d "$BUILT/_internal"
+          ELF_MACHINE="$(readelf -h "$BUILT/rdt_voice_backend" | sed -n 's/.*Machine: *//p')"
+          case "$(uname -m)" in
+            x86_64)
+              [[ "$ELF_MACHINE" == *"X86-64"* ]] || {
+                echo "STOP: refreshed backend ELF is not x86-64: $ELF_MACHINE" >&2
+                exit 2
+              }
+              ;;
+            aarch64|arm64)
+              [[ "$ELF_MACHINE" == *"AArch64"* ]] || {
+                echo "STOP: refreshed backend ELF is not AArch64: $ELF_MACHINE" >&2
+                exit 2
+              }
+              ;;
+          esac
+          BACKEND_DEPS="$(ldd "$BUILT/rdt_voice_backend")"
+          printf '%s\n' "$BACKEND_DEPS"
+          if grep -q 'not found' <<<"$BACKEND_DEPS"; then
+            echo "STOP: refreshed Python backend has unresolved shared libraries." >&2
+            exit 1
+          fi
+
+          # Only the PyInstaller executable and its private Python runtime are
+          # replaced. Native workers, FFmpeg, CUDA runtime, OpenMP, fixture,
+          # notices, and all other staged resources remain in place.
+          cp -a "$BUILT/_internal" "$SWAP_ROOT/_internal"
+          install -m 0755 "$BUILT/rdt_voice_backend" "$SWAP_ROOT/rdt_voice_backend"
+
+          mv "$BACKEND_DIR/_internal" "$BACKUP_ROOT/_internal"
+          mv "$BACKEND_DIR/rdt_voice_backend" "$BACKUP_ROOT/rdt_voice_backend"
+          mv "$SWAP_ROOT/_internal" "$BACKEND_DIR/_internal"
+          mv "$SWAP_ROOT/rdt_voice_backend" "$BACKEND_DIR/rdt_voice_backend"
+
+          test -x "$BACKEND_DIR/rdt_voice_backend"
+          test -d "$BACKEND_DIR/_internal"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffmpeg"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffprobe"
+          test -s "$BACKEND_DIR/rdt_benchmark_fixture.wav"
+          for worker in "${worker_names[@]}"; do
+            actual="$(sha256sum "$BACKEND_DIR/$worker" | cut -d ' ' -f 1)"
+            test "$actual" = "${worker_hashes[$worker]}" || {
+              echo "STOP: Python backend refresh changed native worker $worker." >&2
+              exit 1
+            }
+            echo "PRESERVED_WORKER $worker $actual"
+          done
+
+          mv "$UPLOAD_DIR/native-backend-bundle.tar.gz" "$BACKUP_ROOT/native-backend-bundle.tar.gz"
+          mv "$UPLOAD_DIR/native-backend-bundle-manifest.json" "$BACKUP_ROOT/native-backend-bundle-manifest.json"
+
+          # Recreate the reusable bundle from the refreshed executable and the
+          # already-staged workers. No CMake, CUDA, Vulkan, CPU, or dotprod build
+          # is run in this step.
+          "$RDT_PYTHON" "$GITHUB_WORKSPACE/rdt_connect/scripts/native_backend_bundle_artifact.py" create \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$REUSE_INPUTS" \
+            --bundle-path rdt_connect/src-tauri/resources/linux-third-party-notices \
+            --bundle-path rdt_connect/src-tauri/resources/rdt_voice_backend \
+            --archive "$UPLOAD_DIR/native-backend-bundle.tar.gz" \
+            --manifest "$UPLOAD_DIR/native-backend-bundle-manifest.json" \
+            --job-name "Build and qualify Linux $BUILD_ARCH (no publish)"
+
+          # Retain the verified producer lineage written by stage_candidate().
+          "$RDT_PYTHON" - "$BACKUP_ROOT/native-backend-bundle-manifest.json" "$UPLOAD_DIR/native-backend-bundle-manifest.json" <<'PYTHON'
+          import json
+          import os
+          import pathlib
+          import sys
+
+          previous_path = pathlib.Path(sys.argv[1])
+          current_path = pathlib.Path(sys.argv[2])
+          previous = json.loads(previous_path.read_text(encoding="utf-8"))
+          current = json.loads(current_path.read_text(encoding="utf-8"))
+          for key in ("reuse_history", "input_fingerprint_migration"):
+              if key in previous:
+                  current[key] = previous[key]
+          temporary = current_path.with_name(current_path.name + ".tmp")
+          temporary.write_text(
+              json.dumps(current, sort_keys=True, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          os.replace(temporary, current_path)
+          PYTHON
+
+          "$RDT_PYTHON" - "$UPLOAD_DIR/native-backend-bundle-manifest.json" "$UPLOAD_DIR/native-backend-bundle.tar.gz" <<'PYTHON'
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          manifest = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          archive = pathlib.Path(sys.argv[2])
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          if manifest["archive"]["sha256"] != digest:
+              raise SystemExit("STOP: refreshed reusable bundle archive hash mismatch.")
+          if manifest["archive"]["size_bytes"] != archive.stat().st_size:
+              raise SystemExit("STOP: refreshed reusable bundle archive size mismatch.")
+          print("REFRESHED_BACKEND_BUNDLE_SHA256=" + digest)
+          print("REFRESHED_BACKEND_BUNDLE_BYTES=" + str(archive.stat().st_size))
+          PYTHON
+
+          echo "RDT_LINUX_PYTHON_BACKEND_REFRESH=PASS"
+          echo "RDT_MODEL_REGISTRY_SOURCE_SHA256=$(sha256sum "$GITHUB_WORKSPACE/backend/whisper_cpp/model_registry.py" | cut -d ' ' -f 1)"
+          echo "RDT_REFRESHED_BACKEND_EXECUTABLE_SHA256=$(sha256sum "$BACKEND_DIR/rdt_voice_backend" | cut -d ' ' -f 1)"
+          COMMITTED=1
+
       - name: Fetch and validate pinned whisper.cpp source
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         run: |

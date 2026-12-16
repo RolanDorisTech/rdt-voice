@@ -69,7 +69,12 @@ def test_every_bundle_helper_step_has_called_workflow_identity(workflow):
         for step in job.get("steps", [])
         if "native_backend_bundle_artifact.py" in str(step.get("run", ""))
     ]
-    assert len(steps) == 4
+    expected_step_counts = {
+        ".github/workflows/linux-native-qualification.yml": 6,
+        ".github/workflows/windows-x64-installer.yml": 4,
+        ".github/workflows/windows-arm64-installer.yml": 4,
+    }
+    assert len(steps) == expected_step_counts[workflow]
 
     expected_ref = (
         "${{ format('{0}/" + workflow

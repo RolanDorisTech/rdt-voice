@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shutil
+import sys
 import subprocess
 import tempfile
 import tarfile
@@ -781,6 +782,153 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                     )
                 )
 
+
+    def test_recent_linux_package_only_artifacts_allow_only_model_registry_source_update(self):
+        production_spec = importlib.util.spec_from_file_location(
+            "native_backend_bundle_artifact_production_test", MODULE_PATH
+        )
+        if production_spec is None or production_spec.loader is None:
+            raise AssertionError("could not load an unpatched production helper module")
+        production_module = importlib.util.module_from_spec(production_spec)
+        sys.modules[production_spec.name] = production_module
+        production_spec.loader.exec_module(production_module)
+        root = pathlib.Path(production_module.__file__).resolve().parents[2]
+        model_path = "backend/whisper_cpp/model_registry.py"
+        recent_rows = production_module.LEGACY_LINUX_PACKAGE_ONLY_RECENT_PRODUCER_SOURCE_ROWS
+        self.assertEqual(
+            set(recent_rows),
+            {
+                ".github/workflows/linux-native-qualification.yml",
+                "rdt_connect/scripts/native_backend_bundle_artifact.py",
+                ".github/workflows/actions.lock",
+                model_path,
+            },
+        )
+
+        cases = (
+            ("x64", "16997455196"),
+            ("ARM64", "16996178162"),
+        )
+        for architecture, artifact_id in cases:
+            with self.subTest(architecture=architecture):
+                identity = production_module.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]
+                self.assertEqual(identity["architecture"], architecture)
+                source_paths = production_module.source_paths_for_target("linux", architecture)
+                expected_inventory = production_module._source_inventory(root, source_paths)
+                candidate_inventory = [row.copy() for row in expected_inventory]
+
+                for row in candidate_inventory:
+                    if row[0] in recent_rows:
+                        producer = recent_rows[row[0]]
+                        row[:] = [
+                            row[0], "100644", "file",
+                            producer["sha256"], producer["size_bytes"],
+                        ]
+
+                expected_inputs = {
+                    "platform": "linux",
+                    "architecture": architecture,
+                    "environment": {"producer": "49790994006"},
+                    "source_paths": source_paths,
+                    "source_inventory": expected_inventory,
+                }
+                candidate_inputs = {
+                    **expected_inputs,
+                    "source_inventory": candidate_inventory,
+                }
+                arguments = {
+                    "artifact_id": artifact_id,
+                    "expected_run_id": identity["run_id"],
+                    "expected_attempt": identity["attempt"],
+                    "expected_ref": identity["ref"],
+                    "expected_commit_sha": identity["commit_sha"],
+                }
+
+                self.assertTrue(
+                    production_module._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs}, candidate_inputs, **arguments
+                    )
+                )
+
+                tampered_registry = {
+                    **candidate_inputs,
+                    "source_inventory": [row.copy() for row in candidate_inventory],
+                }
+                registry_row = next(
+                    row for row in tampered_registry["source_inventory"]
+                    if row[0] == model_path
+                )
+                registry_row[3] = "0" * 64
+                self.assertFalse(
+                    production_module._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs}, tampered_registry, **arguments
+                    )
+                )
+
+                tampered_other_source = {
+                    **candidate_inputs,
+                    "source_inventory": [row.copy() for row in candidate_inventory],
+                }
+                changed_row = next(
+                    row for row in tampered_other_source["source_inventory"]
+                    if row[0] not in recent_rows
+                )
+                changed_row[3] = "f" * 64
+                self.assertFalse(
+                    production_module._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs}, tampered_other_source, **arguments
+                    )
+                )
+
+                wrong_run = dict(arguments)
+                wrong_run["expected_run_id"] = "49790994007"
+                self.assertFalse(
+                    production_module._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs}, candidate_inputs, **wrong_run
+                    )
+                )
+
+                wrong_commit = dict(arguments)
+                wrong_commit["expected_commit_sha"] = "0" * 40
+                self.assertFalse(
+                    production_module._approved_legacy_linux_package_only_inputs_match(
+                        {"inputs": expected_inputs}, candidate_inputs, **wrong_commit
+                    )
+                )
+
+    def test_linux_package_only_refresh_rebuilds_python_backend_and_republishes_bundle(self):
+        root = pathlib.Path(MODULE.__file__).resolve().parents[2]
+        workflow_path = root / ".github/workflows/linux-native-qualification.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        marker = "      - name: Refresh staged Linux Python backend and republish reusable bundle\n"
+        self.assertEqual(workflow.count(marker), 1)
+        start = workflow.index(marker)
+        end = workflow.find("\n      - name:", start + len(marker))
+        self.assertNotEqual(end, -1)
+        block = workflow[start:end]
+
+        stage_position = workflow.index("      - name: Verify and stage reusable Linux backend bundle")
+        upload_position = workflow.index("      - name: Upload reusable native backend bundle")
+        refresh_position = start
+        frontend_position = workflow.index("      - name: Install locked frontend dependencies")
+        self.assertLess(stage_position, refresh_position)
+        self.assertLess(refresh_position, upload_position)
+        self.assertLess(upload_position, frontend_position)
+
+        self.assertIn("steps.backend-bundle-stage.outcome == 'success'", block)
+        self.assertIn("--onedir --name rdt_voice_backend", block)
+        self.assertIn("PyInstaller", block)
+        self.assertIn("model_registry", block)
+        self.assertIn('"$BACKEND_DIR/_internal"', block)
+        self.assertIn("rdt_whisper_worker_cuda", block)
+        self.assertIn("rdt_whisper_worker_vulkan", block)
+        self.assertIn("rdt_whisper_worker_dotprod", block)
+        self.assertIn("worker_hashes", block)
+        self.assertIn("native_backend_bundle_artifact.py", block)
+        self.assertIn("reuse_history", block)
+        self.assertNotIn("build-linux-worker.sh", block)
+        self.assertNotIn("cmake --build", block)
+
     def test_legacy_linux_origin_requires_exact_identity_and_surviving_lineage(self):
         artifact_id = "16840158652"
         identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]
@@ -923,6 +1071,42 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         for target in targets:
             with self.subTest(target=target):
                 self.assertNotEqual(before[target], after[target])
+
+
+    def test_linux_package_only_refresh_has_failure_rollback_before_commit(self):
+        root = pathlib.Path(MODULE.__file__).resolve().parents[2]
+        workflow_path = root / '.github/workflows/linux-native-qualification.yml'
+        workflow = workflow_path.read_text(encoding='utf-8')
+        newline = chr(10)
+
+        marker = '      - name: Refresh staged Linux Python backend and republish reusable bundle' + newline
+        assert workflow.count(marker) == 1
+        start = workflow.index(marker)
+        end = workflow.find(newline + '      - name:', start + len(marker))
+        assert end != -1
+        block = workflow[start:end]
+
+        cleanup_start = block.find('cleanup_refresh() {')
+        assert cleanup_start != -1
+        cleanup_lines = block[cleanup_start:].splitlines()
+        cleanup_end_line = next((i for i, line in enumerate(cleanup_lines[1:], start=1) if line.strip() == '}'), -1)
+        assert cleanup_end_line != -1
+        cleanup = newline.join(cleanup_lines[:cleanup_end_line + 1])
+
+        assert 'trap cleanup_refresh EXIT' in block
+        assert cleanup_start < block.index('trap cleanup_refresh EXIT')
+        assert 'status=$?' in cleanup
+        assert 'set +e' in cleanup
+        assert 'if [[ "$COMMITTED" != "1" ]]' in cleanup
+        assert 'mv "$BACKUP_ROOT/_internal" "$BACKEND_DIR/_internal"' in cleanup
+        assert 'mv "$BACKUP_ROOT/rdt_voice_backend" "$BACKEND_DIR/rdt_voice_backend"' in cleanup
+        assert 'mv "$BACKUP_ROOT/native-backend-bundle.tar.gz" "$UPLOAD_DIR/native-backend-bundle.tar.gz"' in cleanup
+        assert 'mv "$BACKUP_ROOT/native-backend-bundle-manifest.json" "$UPLOAD_DIR/native-backend-bundle-manifest.json"' in cleanup
+
+        bundle_create = block.index('native_backend_bundle_artifact.py')
+        lineage_restore = block.index('"reuse_history"')
+        commit_marker = block.index('COMMITTED=1')
+        assert bundle_create < lineage_restore < commit_marker
 
 
 class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):

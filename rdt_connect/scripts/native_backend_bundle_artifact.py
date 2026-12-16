@@ -225,7 +225,7 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
 }
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "a43960b67869503c539bbc8700a24eca4bb9d28162228a1b03bf2edc438dbe9e"
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 121256
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "df1dce0fd5edc546c867ac8dd6c1104d1f4abf429008a35756c467f8c1d8b684"
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "5e74473e012419d1019a21102cb707425b5564f1686d9b8fbbb87b8683dd0ea6"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -1710,6 +1710,10 @@ def find_candidate(
                 (source_id, record)
                 for source_id, record in LEGACY_LINUX_PACKAGE_ONLY_REUSE.items()
                 if artifact_name == TARGETS[("linux", record["architecture"])]
+                and (
+                    not allow_legacy_package_only
+                    or source_id in LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS
+                )
             ),
             None,
         )

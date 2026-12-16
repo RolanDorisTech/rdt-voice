@@ -524,8 +524,8 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
     def test_legacy_linux_candidate_selection_is_available_on_non_main_branch_when_explicitly_allowed(self):
         consumer_branch = "codex/linux-legacy-actions-lock-exception-20261215"
         cases = (
-            ("x64", "16840158652", 712696869),
-            ("ARM64", "16843062600", 824276687),
+            ("x64", "16997455196", 712697195),
+            ("ARM64", "16996178162", 824277017),
         )
         for architecture, artifact_id, artifact_size in cases:
             with self.subTest(architecture=architecture):

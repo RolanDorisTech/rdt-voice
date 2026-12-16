@@ -1340,18 +1340,96 @@ jobs:
             exit 1
           fi
 
-          RDT_CUDA_WORKER_RPATH_AFTER="$RDT_CUDA_WORKER_RPATH_BEFORE"
+          # BEGIN RDT_CUDA_WORKER_RPATH_NORMALIZATION
+          # The reusable worker may carry an absolute CUDA toolkit path from
+          # its producer runner. Remove that path from this package copy only.
+          RDT_CUDA_ORIGIN_BRACED="\${ORIGIN}"
+
+          if [[ -z "$RDT_CUDA_WORKER_RPATH_BEFORE" ||
+                "$RDT_CUDA_WORKER_RPATH_BEFORE" == :* ||
+                "$RDT_CUDA_WORKER_RPATH_BEFORE" == *: ||
+                "$RDT_CUDA_WORKER_RPATH_BEFORE" == *::* ]]; then
+            echo "STOP: CUDA worker RPATH is empty or contains an empty search entry." >&2
+            exit 1
+          fi
+
+          RDT_CUDA_HOST_TOOLKIT_RPATH_REMOVED=()
+          RDT_CUDA_WORKER_RPATH_CHANGED=0
+          RDT_CUDA_WORKER_RPATH_AFTER=""
+          IFS=: read -r -a RDT_CUDA_RPATH_ENTRIES <<< "$RDT_CUDA_WORKER_RPATH_BEFORE"
+
+          for RDT_CUDA_RPATH_ENTRY in "${RDT_CUDA_RPATH_ENTRIES[@]}"; do
+            case "$RDT_CUDA_RPATH_ENTRY" in
+              /usr/local/cuda|/usr/local/cuda/*|/usr/local/cuda-[0-9]*)
+                RDT_CUDA_HOST_TOOLKIT_RPATH_REMOVED+=("$RDT_CUDA_RPATH_ENTRY")
+                RDT_CUDA_WORKER_RPATH_CHANGED=1
+                ;;
+              "$RDT_CUDA_ORIGIN_PREFIX"|"$RDT_CUDA_ORIGIN_PREFIX/"*|"$RDT_CUDA_ORIGIN_BRACED"|"$RDT_CUDA_ORIGIN_BRACED/"*)
+                case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+                  *":${RDT_CUDA_RPATH_ENTRY}:"*) ;;
+                  *)
+                    if [[ -z "$RDT_CUDA_WORKER_RPATH_AFTER" ]]; then
+                      RDT_CUDA_WORKER_RPATH_AFTER="$RDT_CUDA_RPATH_ENTRY"
+                    else
+                      RDT_CUDA_WORKER_RPATH_AFTER="${RDT_CUDA_WORKER_RPATH_AFTER}:${RDT_CUDA_RPATH_ENTRY}"
+                    fi
+                    ;;
+                esac
+                ;;
+              /*)
+                echo "STOP: unsupported absolute CUDA worker RPATH entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+              *)
+                echo "STOP: unsupported non-package-relative CUDA worker RPATH entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+            *":${RDT_CUDA_RELATIVE_LIB}:"*) ;;
+            *)
+              echo "STOP: package-relative private OpenMP RPATH was not preserved." >&2
+              exit 1
+              ;;
+          esac
+
           case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
             *":${RDT_CUDA_RELATIVE_RUNTIME}:"*) ;;
             *)
-              RDT_CUDA_WORKER_RPATH_AFTER="${RDT_CUDA_WORKER_RPATH_AFTER}:${RDT_CUDA_RELATIVE_RUNTIME}"
-              if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RPATH" ]]; then
-                patchelf --force-rpath --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+              if [[ -z "$RDT_CUDA_WORKER_RPATH_AFTER" ]]; then
+                RDT_CUDA_WORKER_RPATH_AFTER="$RDT_CUDA_RELATIVE_RUNTIME"
               else
-                patchelf --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+                RDT_CUDA_WORKER_RPATH_AFTER="${RDT_CUDA_WORKER_RPATH_AFTER}:${RDT_CUDA_RELATIVE_RUNTIME}"
               fi
+              RDT_CUDA_WORKER_RPATH_CHANGED=1
               ;;
           esac
+
+          IFS=: read -r -a RDT_CUDA_FINAL_RPATH_ENTRIES <<< "$RDT_CUDA_WORKER_RPATH_AFTER"
+          for RDT_CUDA_RPATH_ENTRY in "${RDT_CUDA_FINAL_RPATH_ENTRIES[@]}"; do
+            case "$RDT_CUDA_RPATH_ENTRY" in
+              "$RDT_CUDA_ORIGIN_PREFIX"|"$RDT_CUDA_ORIGIN_PREFIX/"*|"$RDT_CUDA_ORIGIN_BRACED"|"$RDT_CUDA_ORIGIN_BRACED/"*) ;;
+              /*)
+                echo "STOP: final CUDA worker RPATH contains an absolute entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+              *)
+                echo "STOP: final CUDA worker RPATH contains a non-package-relative entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          if [[ "$RDT_CUDA_WORKER_RPATH_CHANGED" == "1" ]]; then
+            if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RPATH" ]]; then
+              patchelf --force-rpath --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+            else
+              patchelf --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+            fi
+          fi
+          # END RDT_CUDA_WORKER_RPATH_NORMALIZATION
 
           RDT_CUDA_WORKER_RPATH_AFTER="$(patchelf --print-rpath "$RDT_CUDA_WORKER_PATH")"
           RDT_CUDA_DYNAMIC_AFTER="$(readelf -d "$RDT_CUDA_WORKER_PATH")"
@@ -1425,6 +1503,11 @@ jobs:
               "packaged_worker_sha256_after_overlay": sys.argv[3],
               "rpath_before": sys.argv[4],
               "rpath_after": sys.argv[5],
+              "host_toolkit_rpath_entries_removed": [
+                  entry for entry in sys.argv[4].split(":")
+                  if entry.startswith("/usr/local/cuda")
+                  and entry not in sys.argv[5].split(":")
+              ],
               "dynamic_tag_preserved": sys.argv[6],
               "cuda_runtime_manifest_sha256": sys.argv[7],
               "libcudart_so_13_sha256": sys.argv[8],

@@ -138,6 +138,11 @@ class TestLinuxCudaWorkerRuntimePathContract:
             "patchelf --print-rpath",
             "patchelf --print-needed",
             "patchelf --force-rpath --set-rpath",
+            "BEGIN RDT_CUDA_WORKER_RPATH_NORMALIZATION",
+            "END RDT_CUDA_WORKER_RPATH_NORMALIZATION",
+            "/usr/local/cuda-[0-9]*",
+            "unsupported absolute CUDA worker RPATH entry",
+            "host_toolkit_rpath_entries_removed",
             "readelf -d",
             "env -u LD_LIBRARY_PATH ldd",
             "libcudart.so.13",
@@ -221,3 +226,92 @@ def test_linux_cuda_overlay_generates_literal_origin_prefix():
         text=True,
     )
     assert result.stdout == "$ORIGIN"
+
+
+def test_cuda_worker_rpath_normalizer_removes_host_toolkit_and_rejects_other_absolute_paths():
+    import shlex
+    import subprocess
+
+    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+    step_start = workflow.index(
+        "- name: Patch staged Linux CUDA worker runtime search path"
+    )
+    step_end = workflow.find("\n      - name:", step_start + 1)
+    step = workflow[step_start:] if step_end < 0 else workflow[step_start:step_end]
+
+    begin_marker = "# BEGIN RDT_CUDA_WORKER_RPATH_NORMALIZATION"
+    end_marker = "# END RDT_CUDA_WORKER_RPATH_NORMALIZATION"
+    begin = step.index(begin_marker)
+    end = step.index(end_marker, begin) + len(end_marker)
+    normalizer = step[begin:end]
+
+    def run_normalizer(before, dynamic_tag="RUNPATH"):
+        script = "\n".join((
+            "set -euo pipefail",
+            r'RDT_CUDA_ORIGIN_PREFIX="\$ORIGIN"',
+            r'RDT_CUDA_ORIGIN_BRACED="\${ORIGIN}"',
+            'RDT_CUDA_RELATIVE_LIB="${RDT_CUDA_ORIGIN_PREFIX}/lib"',
+            'RDT_CUDA_RELATIVE_RUNTIME="${RDT_CUDA_ORIGIN_PREFIX}/cuda-runtime"',
+            "RDT_CUDA_DYNAMIC_TAG=" + shlex.quote(dynamic_tag),
+            'RDT_CUDA_WORKER_PATH="/tmp/rdt-cuda-worker-test"',
+            "patchelf() { printf 'PATCHELF_ARGS=%s\\n' \"$*\"; }",
+            "RDT_CUDA_WORKER_RPATH_BEFORE=" + shlex.quote(before),
+            normalizer,
+            'printf "RPATH=%s\\n" "$RDT_CUDA_WORKER_RPATH_AFTER"',
+            'printf "REMOVED=%s\\n" "${RDT_CUDA_HOST_TOOLKIT_RPATH_REMOVED[*]}"',
+            'printf "CHANGED=%s\\n" "$RDT_CUDA_WORKER_RPATH_CHANGED"',
+        ))
+        return subprocess.run(
+            ["/bin/bash", "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # Reproduce the actual ARM64 runner's absolute CUDA toolkit path.
+    result = run_normalizer(
+        "/usr/local/cuda-13.5/lib64:"
+        "/usr/local/cuda-13.5/targets/sbsa-linux/lib:"
+        "$ORIGIN/lib:$ORIGIN/plugins"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "RPATH=$ORIGIN/lib:$ORIGIN/plugins:$ORIGIN/cuda-runtime" in result.stdout
+    assert (
+        "REMOVED=/usr/local/cuda-13.5/lib64 "
+        "/usr/local/cuda-13.5/targets/sbsa-linux/lib"
+    ) in result.stdout
+    assert "CHANGED=1" in result.stdout
+    assert (
+        "PATCHELF_ARGS=--set-rpath "
+        "$ORIGIN/lib:$ORIGIN/plugins:$ORIGIN/cuda-runtime "
+        "/tmp/rdt-cuda-worker-test"
+    ) in result.stdout
+
+    # Preserve DT_RPATH instead of silently converting it to DT_RUNPATH.
+    forced_rpath = run_normalizer(
+        "/usr/local/cuda-13.5/lib64:$ORIGIN/lib",
+        dynamic_tag="RPATH",
+    )
+    assert forced_rpath.returncode == 0, forced_rpath.stderr
+    assert (
+        "PATCHELF_ARGS=--force-rpath --set-rpath "
+        "$ORIGIN/lib:$ORIGIN/cuda-runtime /tmp/rdt-cuda-worker-test"
+    ) in forced_rpath.stdout
+
+    # Do not duplicate a runtime path that already exists.
+    existing_runtime = run_normalizer(
+        "/usr/local/cuda-13.5/targets/sbsa-linux/lib:"
+        "$ORIGIN/lib:$ORIGIN/cuda-runtime"
+    )
+    assert existing_runtime.returncode == 0, existing_runtime.stderr
+    assert "RPATH=$ORIGIN/lib:$ORIGIN/cuda-runtime" in existing_runtime.stdout
+
+    # An unrelated absolute path must fail closed.
+    unsafe = run_normalizer("/opt/cuda/lib:$ORIGIN/lib")
+    assert unsafe.returncode != 0
+    assert "unsupported absolute CUDA worker RPATH entry: /opt/cuda/lib" in unsafe.stderr
+
+    # Empty search entries are unsafe and must also fail closed.
+    malformed = run_normalizer("/usr/local/cuda-13.5/lib64:::$ORIGIN/lib")
+    assert malformed.returncode != 0
+    assert "empty search entry" in malformed.stderr

@@ -93,7 +93,7 @@ class LinuxAppImageCudaRuntimeWorkflowTests(unittest.TestCase):
     def test_legacy_helper_workflow_pins_match_current_workflow_bytes(self):
         import hashlib
         helper = ARTIFACT_HELPER_PATH.read_text(encoding="utf-8")
-        workflow_bytes = WORKFLOW_PATH.read_bytes()
+        workflow_bytes = (WORKFLOW_PATH.read_bytes()).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         current_hash = hashlib.sha256(workflow_bytes).hexdigest()
         current_size = len(workflow_bytes)
         self.assertIn(current_hash, helper)
@@ -102,6 +102,34 @@ class LinuxAppImageCudaRuntimeWorkflowTests(unittest.TestCase):
             rf"(?m)^.*WORKFLOW.*SIZE.*=\s*{current_size}\b.*$",
         )
 
+    def test_legacy_helper_self_digest_is_stable_across_windows_crlf_checkout(self):
+        import runpy
+        from pathlib import Path
+
+        helper_path = (
+            Path(__file__).resolve().parents[3]
+            / "rdt_connect/scripts/native_backend_bundle_artifact.py"
+        )
+        helper_module = runpy.run_path(str(helper_path))
+        helper_source = helper_path.read_bytes()
+        windows_checkout = helper_source.replace(b"\n", b"\r\n")
+
+        digest_function = helper_module["_legacy_helper_source_sha256"]
+        expected_digest = helper_module["LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256"]
+        self.assertEqual(digest_function(helper_source), expected_digest)
+        self.assertEqual(digest_function(windows_checkout), expected_digest)
+
+
+
+    def test_legacy_package_only_fingerprint_files_use_lf_checkout_policy(self):
+        attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        rules = set(attributes.splitlines())
+        for path in (
+            ".github/workflows/actions.lock",
+            ".github/workflows/linux-native-qualification.yml",
+            "rdt_connect/scripts/native_backend_bundle_artifact.py",
+        ):
+            self.assertIn(f"/{path} text eol=lf", rules)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -13,3 +13,8 @@
 /rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/modern/ort-wasm-simd-threaded.jsep.mjs text eol=lf
 /rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/modern/ort-wasm-simd-threaded.mjs text eol=lf
 /rdt_connect/vendor/rdt-offline-runtime/runtime-assets-v1/legacy/ort.wasm.min.js text eol=lf
+
+# Keep exact-hash Linux package-only migration inputs stable on Windows.
+/.github/workflows/actions.lock text eol=lf
+/.github/workflows/linux-native-qualification.yml text eol=lf
+/rdt_connect/scripts/native_backend_bundle_artifact.py text eol=lf

@@ -102,21 +102,28 @@ class LinuxFfmpegBundleContractTests(unittest.TestCase):
         workflow = (
             root / ".github/workflows/linux-native-qualification.yml"
         ).read_text(encoding="utf-8")
-        cuda_lines = [
-            line for line in workflow.splitlines()
-            if "rdt_whisper_worker_cuda" in line
+        lines = workflow.splitlines()
+
+        resource_checks = [
+            line for line in lines
+            if "test -x" in line
+            and "resources/rdt_voice_backend/rdt_whisper_worker_cuda" in line
+        ]
+        packaged_inventory = [
+            line for line in lines
+            if "expected-packaged-worker-inventory.txt" in line
+            and "rdt_whisper_worker_cuda" in line
+        ]
+        installed_inventory = [
+            line for line in lines
+            if "expected-installed-worker-inventory.txt" in line
+            and "rdt_whisper_worker_cuda" in line
         ]
 
-        self.assertEqual(len(cuda_lines), 3, cuda_lines)
-        self.assertTrue(any("test -x" in line for line in cuda_lines))
-        self.assertTrue(any(
-            "expected-packaged-worker-inventory.txt" in line
-            for line in cuda_lines
-        ))
-        self.assertTrue(any(
-            "expected-installed-worker-inventory.txt" in line
-            for line in cuda_lines
-        ))
+        self.assertEqual(len(resource_checks), 1, resource_checks)
+        self.assertEqual(len(packaged_inventory), 1, packaged_inventory)
+        self.assertEqual(len(installed_inventory), 1, installed_inventory)
+
 
     def test_missing_tool_returns_none(self) -> None:
         actual = resolve_media_tool(

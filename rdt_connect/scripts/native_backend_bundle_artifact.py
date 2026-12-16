@@ -185,7 +185,7 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
 }
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "5af765f2af1f8bbb270cb50c25bb5de0826f2e02b4919c33b0a0ad490a49658a"
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 110528
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "f837e673ecefbf45f675d9d5a9410188b449249d06c385344212abe2e273dcd3"
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "68cd6b576635e42e6e752d61162ce1689f0ce2ed3da696b7b7882918c5a5a926"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -287,6 +287,8 @@ def _sha256_bytes(value: bytes) -> str:
 def _legacy_helper_source_sha256(source: bytes | None = None) -> str | None:
     """Hash this helper after replacing exactly one self-digest assignment."""
     payload = pathlib.Path(__file__).read_bytes() if source is None else source
+    # Git for Windows may materialize this text file with CRLF endings.
+    payload = payload.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     assignment_pattern = re.compile(
         rb'(?m)^LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "[0-9a-f]{64}"$'
     )

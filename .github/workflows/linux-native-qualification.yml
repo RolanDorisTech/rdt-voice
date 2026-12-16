@@ -1259,6 +1259,203 @@ jobs:
           echo "RDT_APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS"
           echo "RDT_APPIMAGE_CUDA_DRIVER=HOST_PROVIDED_NOT_BUNDLED"
 
+      - name: Patch staged Linux CUDA worker runtime search path
+        id: linux_cuda_worker_rpath
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Patch only the package-staging copy. The retained component cache
+          # and original reusable backend bundle remain byte-for-byte intact.
+          RDT_CUDA_RESOURCE_DIR="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources/rdt_voice_backend"
+          RDT_CUDA_WORKER_PATH="$RDT_CUDA_RESOURCE_DIR/rdt_whisper_worker_cuda"
+          RDT_CUDA_RUNTIME_DIR="$RDT_CUDA_RESOURCE_DIR/cuda-runtime"
+          RDT_CUDA_RUNTIME_MANIFEST="$RDT_CUDA_RUNTIME_DIR/cuda-runtime-manifest.json"
+
+          if [[ ! -x "$RDT_CUDA_WORKER_PATH" ]]; then
+            echo "STOP: staged CUDA worker is missing or not executable." >&2
+            exit 1
+          fi
+          if [[ ! -s "$RDT_CUDA_RUNTIME_MANIFEST" || ! -s "$RDT_CUDA_RUNTIME_DIR/NOTICE.md" ]]; then
+            echo "STOP: staged CUDA runtime manifest or third-party notice is missing." >&2
+            exit 1
+          fi
+
+          for RDT_CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            RDT_CUDA_LIBRARY_PATH="$RDT_CUDA_RUNTIME_DIR/$RDT_CUDA_LIBRARY"
+            if [[ ! -s "$RDT_CUDA_LIBRARY_PATH" ]]; then
+              echo "STOP: required bundled CUDA runtime is missing: $RDT_CUDA_LIBRARY_PATH" >&2
+              exit 1
+            fi
+
+            # CUDA soname symlinks are allowed only when their resolved target
+            # remains inside this package's private cuda-runtime directory.
+            RDT_CUDA_LIBRARY_REALPATH="$(realpath "$RDT_CUDA_LIBRARY_PATH")"
+            case "$RDT_CUDA_LIBRARY_REALPATH" in
+              "$RDT_CUDA_RUNTIME_DIR"/*) ;;
+              *)
+                echo "STOP: CUDA runtime symlink escapes its private directory: $RDT_CUDA_LIBRARY_PATH -> $RDT_CUDA_LIBRARY_REALPATH" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          # The NVIDIA driver is host-provided and must not be bundled.
+          RDT_CUDA_DRIVER_FILES="$(find "$RDT_CUDA_RESOURCE_DIR" \( -type f -o -type l \) -name 'libcuda.so*' -print -quit)"
+          if [[ -n "$RDT_CUDA_DRIVER_FILES" ]]; then
+            echo "STOP: NVIDIA driver library found inside packaged backend resources:" >&2
+            echo "$RDT_CUDA_DRIVER_FILES" >&2
+            exit 1
+          fi
+
+          RDT_CUDA_ORIGIN_PREFIX="$(printf '\\044ORIGIN')"
+          RDT_CUDA_RELATIVE_LIB="${RDT_CUDA_ORIGIN_PREFIX}/lib"
+          RDT_CUDA_RELATIVE_RUNTIME="${RDT_CUDA_ORIGIN_PREFIX}/cuda-runtime"
+          RDT_CUDA_WORKER_SHA256_BEFORE="$(sha256sum "$RDT_CUDA_WORKER_PATH" | awk '{print $1}')"
+          RDT_CUDA_WORKER_RPATH_BEFORE="$(patchelf --print-rpath "$RDT_CUDA_WORKER_PATH")"
+          RDT_CUDA_WORKER_NEEDED="$(patchelf --print-needed "$RDT_CUDA_WORKER_PATH")"
+          RDT_CUDA_DYNAMIC_BEFORE="$(readelf -d "$RDT_CUDA_WORKER_PATH")"
+
+          for RDT_CUDA_NEEDED in libcudart.so.13 libcublas.so.13 libcuda.so.1; do
+            if ! grep -Fxq "$RDT_CUDA_NEEDED" <<<"$RDT_CUDA_WORKER_NEEDED"; then
+              echo "STOP: CUDA worker lacks expected direct dependency $RDT_CUDA_NEEDED." >&2
+              exit 1
+            fi
+          done
+
+          case ":${RDT_CUDA_WORKER_RPATH_BEFORE}:" in
+            *":${RDT_CUDA_RELATIVE_LIB}:"*) ;;
+            *)
+              echo "STOP: CUDA worker's existing private OpenMP RPATH is absent: $RDT_CUDA_WORKER_RPATH_BEFORE" >&2
+              exit 1
+              ;;
+          esac
+
+          if grep -Fq '(RPATH)' <<<"$RDT_CUDA_DYNAMIC_BEFORE"; then
+            RDT_CUDA_DYNAMIC_TAG="RPATH"
+          elif grep -Fq '(RUNPATH)' <<<"$RDT_CUDA_DYNAMIC_BEFORE"; then
+            RDT_CUDA_DYNAMIC_TAG="RUNPATH"
+          else
+            echo "STOP: CUDA worker has neither DT_RPATH nor DT_RUNPATH." >&2
+            exit 1
+          fi
+
+          RDT_CUDA_WORKER_RPATH_AFTER="$RDT_CUDA_WORKER_RPATH_BEFORE"
+          case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+            *":${RDT_CUDA_RELATIVE_RUNTIME}:"*) ;;
+            *)
+              RDT_CUDA_WORKER_RPATH_AFTER="${RDT_CUDA_WORKER_RPATH_AFTER}:${RDT_CUDA_RELATIVE_RUNTIME}"
+              if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RPATH" ]]; then
+                patchelf --force-rpath --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+              else
+                patchelf --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+              fi
+              ;;
+          esac
+
+          RDT_CUDA_WORKER_RPATH_AFTER="$(patchelf --print-rpath "$RDT_CUDA_WORKER_PATH")"
+          RDT_CUDA_DYNAMIC_AFTER="$(readelf -d "$RDT_CUDA_WORKER_PATH")"
+
+          for RDT_CUDA_REQUIRED_PATH in "$RDT_CUDA_RELATIVE_LIB" "$RDT_CUDA_RELATIVE_RUNTIME"; do
+            case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+              *":${RDT_CUDA_REQUIRED_PATH}:"*) ;;
+              *)
+                echo "STOP: CUDA worker RPATH verification failed for $RDT_CUDA_REQUIRED_PATH" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RPATH" ]] &&
+             ! grep -Fq '(RPATH)' <<<"$RDT_CUDA_DYNAMIC_AFTER"; then
+            echo "STOP: the original DT_RPATH tag was not preserved." >&2
+            exit 1
+          fi
+          if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RUNPATH" ]] &&
+             ! grep -Fq '(RUNPATH)' <<<"$RDT_CUDA_DYNAMIC_AFTER"; then
+            echo "STOP: the original DT_RUNPATH tag was not preserved." >&2
+            exit 1
+          fi
+
+          # No LD_LIBRARY_PATH override: prove resolution from the installed
+          # package-relative paths. Only a missing host NVIDIA driver is allowed.
+          RDT_CUDA_WORKER_DEPENDENCIES="$(env -u LD_LIBRARY_PATH ldd "$RDT_CUDA_WORKER_PATH" 2>&1 || true)"
+          printf '%s\n' "$RDT_CUDA_WORKER_DEPENDENCIES"
+
+          RDT_CUDA_UNRESOLVED="$(grep 'not found' <<<"$RDT_CUDA_WORKER_DEPENDENCIES" | grep -vE '^[[:space:]]*libcuda\.so\.1[[:space:]]+=>' || true)"
+          if [[ -n "$RDT_CUDA_UNRESOLVED" ]]; then
+            echo "STOP: CUDA worker has unresolved non-driver dependencies without LD_LIBRARY_PATH:" >&2
+            printf '%s\n' "$RDT_CUDA_UNRESOLVED" >&2
+            exit 1
+          fi
+
+          for RDT_CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            if ! grep -Fq "$RDT_CUDA_RUNTIME_DIR/$RDT_CUDA_LIBRARY" <<<"$RDT_CUDA_WORKER_DEPENDENCIES"; then
+              echo "STOP: $RDT_CUDA_LIBRARY did not resolve from the bundled cuda-runtime directory." >&2
+              exit 1
+            fi
+          done
+
+          if ! grep -Fq "$RDT_CUDA_RESOURCE_DIR/lib/libgomp.so.1" <<<"$RDT_CUDA_WORKER_DEPENDENCIES"; then
+            echo "STOP: private OpenMP runtime did not resolve from the staged backend lib directory." >&2
+            exit 1
+          fi
+
+          RDT_CUDA_WORKER_SHA256_AFTER="$(sha256sum "$RDT_CUDA_WORKER_PATH" | awk '{print $1}')"
+          RDT_CUDA_MANIFEST_SHA256="$(sha256sum "$RDT_CUDA_RUNTIME_MANIFEST" | awk '{print $1}')"
+          RDT_CUDA_CUDART_SHA256="$(sha256sum "$RDT_CUDA_RUNTIME_DIR/libcudart.so.13" | awk '{print $1}')"
+          RDT_CUDA_CUBLAS_SHA256="$(sha256sum "$RDT_CUDA_RUNTIME_DIR/libcublas.so.13" | awk '{print $1}')"
+
+          python3 - "$RUNNER_TEMP/rdt-linux-cuda-worker-rpath-overlay.json" \
+            "$RDT_CUDA_WORKER_SHA256_BEFORE" "$RDT_CUDA_WORKER_SHA256_AFTER" \
+            "$RDT_CUDA_WORKER_RPATH_BEFORE" "$RDT_CUDA_WORKER_RPATH_AFTER" \
+            "$RDT_CUDA_DYNAMIC_TAG" "$RDT_CUDA_MANIFEST_SHA256" \
+            "$RDT_CUDA_CUDART_SHA256" "$RDT_CUDA_CUBLAS_SHA256" \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RDT_CUDA_RELATIVE_LIB" "$RDT_CUDA_RELATIVE_RUNTIME" <<'PY_CUDA_RPATH'
+          import json
+          import pathlib
+          import sys
+
+          output = pathlib.Path(sys.argv[1])
+          output.parent.mkdir(parents=True, exist_ok=True)
+          record = {
+              "schema": "rdt-linux-cuda-worker-rpath-overlay-v1",
+              "worker": "rdt_voice_backend/rdt_whisper_worker_cuda",
+              "staged_worker_sha256_before_overlay": sys.argv[2],
+              "packaged_worker_sha256_after_overlay": sys.argv[3],
+              "rpath_before": sys.argv[4],
+              "rpath_after": sys.argv[5],
+              "dynamic_tag_preserved": sys.argv[6],
+              "cuda_runtime_manifest_sha256": sys.argv[7],
+              "libcudart_so_13_sha256": sys.argv[8],
+              "libcublas_so_13_sha256": sys.argv[9],
+              "required_relative_paths": [sys.argv[13], sys.argv[14]],
+              "validation": "ldd with LD_LIBRARY_PATH unset; private OpenMP and CUDA redistributables resolved",
+              "nvidia_driver": "host-provided; libcuda.so.1 is not bundled",
+              "commit_sha": sys.argv[10],
+              "run_id": sys.argv[11],
+              "run_attempt": sys.argv[12],
+          }
+          output.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+          print("RDT_LINUX_CUDA_WORKER_RPATH_OVERLAY=PASS")
+          print(f"RDT_CUDA_WORKER_SHA256_BEFORE={sys.argv[2]}")
+          print(f"RDT_CUDA_WORKER_SHA256_AFTER={sys.argv[3]}")
+          print(f"RDT_CUDA_WORKER_RPATH_TAG={sys.argv[6]}")
+          print(f"RDT_CUDA_WORKER_RPATH={sys.argv[5]}")
+          print(f"RDT_CUDA_RUNTIME_MANIFEST_SHA256={sys.argv[7]}")
+          print(f"RDT_CUDA_WORKER_OVERLAY_PROVENANCE={output}")
+          PY_CUDA_RPATH
+
+          echo "overlay_created=true" >> "$GITHUB_OUTPUT"
+          {
+            printf '\n### Linux CUDA worker loader-path overlay\n\n'
+            printf '%s\n' '- Verified package-staging copy only; retained component and backend bundle artifacts are unchanged.'
+            printf '%s\n' "- Preserves ${RDT_CUDA_RELATIVE_LIB} and adds ${RDT_CUDA_RELATIVE_RUNTIME}."
+            printf '%s\n' '- Preserves the existing DT_RPATH or DT_RUNPATH type.'
+            printf '%s\n' '- Private OpenMP, libcudart and libcublas resolve with LD_LIBRARY_PATH unset.'
+            printf '%s\n' '- libcuda.so.1 remains host-provided and is not bundled.'
+            printf '%s\n' '- Before/after worker hashes and runtime manifest/library hashes are in the provenance artifact.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Build Linux Debian and signed AppImage artifacts (no publish)
         env:
           VITE_RDT_LAZY_LOCALES: "true"
@@ -1522,6 +1719,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rdt-linux-qualification/package"
           cp "$DEB" "$APPIMAGE" "$APPIMAGE.sig" "$APPIMAGE.sha256" "$APPIMAGE.sig.sha256" "$RUNNER_TEMP/rdt-linux-qualification/package/"
 
+      - name: Upload Linux CUDA worker runtime-path overlay provenance
+        if: ${{ always() && !cancelled() && steps.linux_cuda_worker_rpath.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-linux-cuda-worker-rpath-overlay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-linux-cuda-worker-rpath-overlay.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Launch signed Linux AppImage under Xvfb
         shell: bash
         run: |

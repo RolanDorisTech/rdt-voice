@@ -105,3 +105,87 @@ class LinuxAppImageCudaRuntimeWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+class TestLinuxCudaWorkerRuntimePathContract:
+    @staticmethod
+    def workflow_text():
+        from pathlib import Path
+
+        for parent in Path(__file__).resolve().parents:
+            candidate = parent / ".github/workflows/linux-native-qualification.yml"
+            if candidate.is_file():
+                return candidate.read_text(encoding="utf-8")
+        raise AssertionError("Repository workflow file was not found.")
+
+    def test_overlay_runs_after_bundle_staging_and_before_package_build(self):
+        workflow = self.workflow_text()
+        stage = workflow.index("- name: Verify and stage reusable Linux backend bundle")
+        runtime = workflow.index("- name: Ensure CUDA 13.5 runtime is available for AppImage bundling")
+        overlay = workflow.index("- name: Patch staged Linux CUDA worker runtime search path")
+        package = workflow.index("- name: Build Linux Debian and signed AppImage artifacts (no publish)")
+        upload = workflow.index("- name: Upload Linux CUDA worker runtime-path overlay provenance")
+        assert stage < runtime < overlay < package < upload
+
+    def test_overlay_preserves_relative_paths_and_existing_dynamic_tag(self):
+        workflow = self.workflow_text()
+        start = workflow.index("- name: Patch staged Linux CUDA worker runtime search path")
+        end = workflow.find("\n      - name:", start + 1)
+        step = workflow[start:] if end < 0 else workflow[start:end]
+
+        required = (
+            'RDT_CUDA_ORIGIN_PREFIX=',
+            'printf',
+            '044ORIGIN',
+            'RDT_CUDA_RELATIVE_LIB="${RDT_CUDA_ORIGIN_PREFIX}/lib"',
+            'RDT_CUDA_RELATIVE_RUNTIME="${RDT_CUDA_ORIGIN_PREFIX}/cuda-runtime"',
+            "patchelf --print-rpath",
+            "patchelf --print-needed",
+            "patchelf --force-rpath --set-rpath",
+            "readelf -d",
+            "env -u LD_LIBRARY_PATH ldd",
+            "libcudart.so.13",
+            "libcublas.so.13",
+            "libcuda.so.1",
+            "libgomp.so.1",
+            "RDT_LINUX_CUDA_WORKER_RPATH_OVERLAY=PASS",
+        )
+        for value in required:
+            assert value in step, f"Missing CUDA worker overlay contract: {value}"
+
+        assert 'staged_worker_sha256_before_overlay' in step
+        assert 'packaged_worker_sha256_after_overlay' in step
+        assert 'dynamic_tag_preserved' in step
+
+    def test_cuda_runtime_symlinks_cannot_escape_private_runtime_directory(self):
+        workflow = self.workflow_text()
+        start = workflow.index("- name: Patch staged Linux CUDA worker runtime search path")
+        end = workflow.find("\n      - name:", start + 1)
+        step = workflow[start:] if end < 0 else workflow[start:end]
+
+        assert 'RDT_CUDA_LIBRARY_REALPATH="$(realpath "$RDT_CUDA_LIBRARY_PATH")"' in step
+        assert '"$RDT_CUDA_RUNTIME_DIR"/*)' in step
+        assert "CUDA runtime symlink escapes its private directory" in step
+
+    def test_missing_driver_is_the_only_allowed_unresolved_cuda_worker_library(self):
+        workflow = self.workflow_text()
+        start = workflow.index("- name: Patch staged Linux CUDA worker runtime search path")
+        end = workflow.find("\n      - name:", start + 1)
+        step = workflow[start:] if end < 0 else workflow[start:end]
+
+        assert r"libcuda\.so\.1" in step
+        assert "libcudart.so.13" in step
+        assert "libcublas.so.13" in step
+        assert "libgomp.so.1" in step
+        assert "LD_LIBRARY_PATH unset" in step
+        assert "find \"$RDT_CUDA_RESOURCE_DIR\"" in step
+        assert "-name 'libcuda.so*'" in step
+
+    def test_overlay_provenance_is_uploaded_for_seven_days(self):
+        workflow = self.workflow_text()
+        start = workflow.index("- name: Upload Linux CUDA worker runtime-path overlay provenance")
+        end = workflow.find("\n      - name:", start + 1)
+        step = workflow[start:] if end < 0 else workflow[start:end]
+
+        assert "actions/upload-artifact@v7.0.2" in step
+        assert "retention-days: 7" in step
+        assert "rdt-linux-cuda-worker-rpath-overlay" in step
+        assert "steps.linux_cuda_worker_rpath.outcome == 'success'" in step

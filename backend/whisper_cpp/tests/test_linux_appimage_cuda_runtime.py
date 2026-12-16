@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+WORKFLOW_PATH = ROOT / ".github/workflows/linux-native-qualification.yml"
+ARTIFACT_HELPER_PATH = ROOT / "rdt_connect/scripts/native_backend_bundle_artifact.py"
+
+
+class LinuxAppImageCudaRuntimeWorkflowTests(unittest.TestCase):
+    def test_cuda_runtime_setup_is_after_bundle_stage_and_before_appimage_build(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        stage = "- name: Verify and stage reusable Linux backend bundle"
+        runtime = "- name: Ensure CUDA 13.5 runtime is available for AppImage bundling"
+        package = "- name: Build Linux Debian and signed AppImage artifacts (no publish)"
+        self.assertIn(stage, workflow)
+        self.assertIn(runtime, workflow)
+        self.assertIn(package, workflow)
+        self.assertLess(workflow.index(stage), workflow.index(runtime))
+        self.assertLess(workflow.index(runtime), workflow.index(package))
+
+    def test_runtime_step_installs_only_cuda_runtime_and_handles_both_linux_arches(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        start = workflow.index("- name: Ensure CUDA 13.5 runtime is available for AppImage bundling")
+        end = workflow.index("- name: Build Linux Debian and signed AppImage artifacts (no publish)", start)
+        step = workflow[start:end]
+        self.assertIn("ubuntu2404/${NVIDIA_REPO_ARCH}/cuda-keyring_1.1-1_all.deb", step)
+        self.assertIn('NVIDIA_REPO_ARCH="x86_64"', step)
+        self.assertIn('NVIDIA_REPO_ARCH="sbsa"', step)
+        self.assertIn('CUDA_TARGET_ARCH="sbsa"', step)
+        self.assertIn('EXPECTED_ELF_MACHINE="AArch64"', step)
+        self.assertIn("sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends cuda-cudart-13-5", step)
+        self.assertNotIn("cuda-runtime-13-5", step)
+        self.assertNotIn("cuda-drivers", step)
+        self.assertNotIn("cuda-toolkit-13-5", step)
+
+    def test_runtime_step_validates_architecture_soname_and_rejects_stubs(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        start = workflow.index("- name: Ensure CUDA 13.5 runtime is available for AppImage bundling")
+        end = workflow.index("- name: Build Linux Debian and signed AppImage artifacts (no publish)", start)
+        step = workflow[start:end]
+        self.assertIn("readelf -h", step)
+        self.assertIn("readelf -d", step)
+        self.assertIn('"$EXPECTED_ELF_MACHINE"', step)
+        self.assertIn('"libcudart.so.13"', step)
+        self.assertIn("! -path '*/stubs/*'", step)
+
+    def test_runtime_directory_is_exported_to_future_packaging_step(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        start = workflow.index("- name: Ensure CUDA 13.5 runtime is available for AppImage bundling")
+        end = workflow.index("- name: Build Linux Debian and signed AppImage artifacts (no publish)", start)
+        step = workflow[start:end]
+        self.assertIn("RDT_CUDA_RUNTIME_LIBRARY_DIR=%s", step)
+        self.assertIn("LD_LIBRARY_PATH=%s%s", step)
+        self.assertIn('>> "$GITHUB_ENV"', step)
+
+    def test_legacy_helper_workflow_pins_match_current_workflow_bytes(self):
+        import hashlib
+        helper = ARTIFACT_HELPER_PATH.read_text(encoding="utf-8")
+        workflow_bytes = WORKFLOW_PATH.read_bytes()
+        current_hash = hashlib.sha256(workflow_bytes).hexdigest()
+        current_size = len(workflow_bytes)
+        self.assertIn(current_hash, helper)
+        self.assertRegex(
+            helper,
+            rf"(?m)^.*WORKFLOW.*SIZE.*=\s*{current_size}\b.*$",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1106,6 +1106,86 @@ jobs:
       - name: Merge shared RDT Voice notices into Linux package inventory
         run: python3 rdt_connect/scripts/merge-platform-third-party-notices.py --repo-root "$GITHUB_WORKSPACE" --platform linux
 
+      - name: Ensure CUDA 13.5 runtime is available for AppImage bundling
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "24.04" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: expected Ubuntu 24.04, found ${ID:-unknown} ${VERSION_ID:-unknown}" >&2
+            exit 1
+          fi
+          case "$(uname -m)" in
+            x86_64)
+              CUDA_TARGET_ARCH="x86_64"
+              NVIDIA_REPO_ARCH="x86_64"
+              EXPECTED_ELF_MACHINE="Advanced Micro Devices X86-64"
+              ;;
+            aarch64)
+              CUDA_TARGET_ARCH="sbsa"
+              NVIDIA_REPO_ARCH="sbsa"
+              EXPECTED_ELF_MACHINE="AArch64"
+              ;;
+            *)
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: unsupported architecture $(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+          CUDA_RUNTIME_LIB="/usr/local/cuda-13.5/targets/${CUDA_TARGET_ARCH}-linux/lib/libcudart.so.13"
+          if [[ ! -f "$CUDA_RUNTIME_LIB" ]]; then
+            for CUDA_ROOT in /usr/local/cuda /usr/local/cuda-13.5; do
+              if [[ -d "$CUDA_ROOT" ]]; then
+                CUDA_RUNTIME_LIB="$(find -L "$CUDA_ROOT" -type f -name libcudart.so.13 ! -path '*/stubs/*' -print -quit)"
+                if [[ -n "$CUDA_RUNTIME_LIB" ]]; then
+                  break
+                fi
+              fi
+            done
+          fi
+          if [[ ! -f "$CUDA_RUNTIME_LIB" ]]; then
+            CUDA_KEYRING_DEB="$RUNNER_TEMP/cuda-keyring_1.1-1_all.deb"
+            curl --fail --location --retry 3 --output "$CUDA_KEYRING_DEB" "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/${NVIDIA_REPO_ARCH}/cuda-keyring_1.1-1_all.deb"
+            sudo dpkg -i "$CUDA_KEYRING_DEB"
+            sudo apt-get update
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends cuda-cudart-13-5
+            CUDA_RUNTIME_LIB="/usr/local/cuda-13.5/targets/${CUDA_TARGET_ARCH}-linux/lib/libcudart.so.13"
+            if [[ ! -f "$CUDA_RUNTIME_LIB" ]]; then
+              for CUDA_ROOT in /usr/local/cuda /usr/local/cuda-13.5; do
+                if [[ -d "$CUDA_ROOT" ]]; then
+                  CUDA_RUNTIME_LIB="$(find -L "$CUDA_ROOT" -type f -name libcudart.so.13 ! -path '*/stubs/*' -print -quit)"
+                  if [[ -n "$CUDA_RUNTIME_LIB" ]]; then
+                    break
+                  fi
+                fi
+              done
+            fi
+          fi
+          if [[ ! -f "$CUDA_RUNTIME_LIB" || "$CUDA_RUNTIME_LIB" == */stubs/* ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA 13.5 runtime library was not installed for ${CUDA_TARGET_ARCH}" >&2
+            exit 1
+          fi
+          CUDA_RUNTIME_REAL="$(readlink -f "$CUDA_RUNTIME_LIB")"
+          if [[ "$CUDA_RUNTIME_REAL" == */stubs/* || ! -f "$CUDA_RUNTIME_REAL" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: resolved CUDA runtime is missing or a stub: $CUDA_RUNTIME_REAL" >&2
+            exit 1
+          fi
+          CUDA_ELF_MACHINE="$(readelf -h "$CUDA_RUNTIME_REAL" | awk -F: '/Machine:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}')"
+          if [[ "$CUDA_ELF_MACHINE" != "$EXPECTED_ELF_MACHINE" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: expected $EXPECTED_ELF_MACHINE, got $CUDA_ELF_MACHINE" >&2
+            exit 1
+          fi
+          CUDA_ELF_SONAME="$(readelf -d "$CUDA_RUNTIME_REAL" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
+          if [[ "$CUDA_ELF_SONAME" != "libcudart.so.13" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: expected SONAME libcudart.so.13, got $CUDA_ELF_SONAME" >&2
+            exit 1
+          fi
+          CUDA_RUNTIME_DIR="$(dirname "$CUDA_RUNTIME_LIB")"
+          printf 'RDT_CUDA_RUNTIME_LIBRARY_DIR=%s\n' "$CUDA_RUNTIME_DIR" >> "$GITHUB_ENV"
+          printf 'LD_LIBRARY_PATH=%s%s\n' "$CUDA_RUNTIME_DIR" "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "RDT_APPIMAGE_CUDA_RUNTIME=PASS path=$CUDA_RUNTIME_LIB"
+          echo "RDT_APPIMAGE_CUDA_RUNTIME_PACKAGE=cuda-cudart-13-5"
+          echo "RDT_APPIMAGE_CUDA_DRIVER=HOST_PROVIDED_NOT_BUNDLED"
+
       - name: Build Linux Debian and signed AppImage artifacts (no publish)
         env:
           VITE_RDT_LAZY_LOCALES: "true"

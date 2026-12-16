@@ -225,7 +225,7 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
 }
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "a43960b67869503c539bbc8700a24eca4bb9d28162228a1b03bf2edc438dbe9e"
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 121256
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "be2444769685cfdd41a4f95dd68e7044c5ccb3ed4061b8b10ea08547a0fcbe34"
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "45321941b9883214847e4b306c2e6be27683f9d9d3756949c721852d2837e427"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -1759,7 +1759,14 @@ def find_candidate(
                 continue
             if run.get("status") != "completed" or run.get("head_branch") != source_branch:
                 continue
-            if run.get("event") == "pull_request" or run.get("pull_requests"):
+            if run.get("event") == "pull_request":
+                continue
+            # GitHub can associate a manually dispatched run with an open PR
+            # when its branch is that PR's head. Permit that metadata only for
+            # the explicitly pinned legacy package-only producer. The exact
+            # run/attempt/SHA/event/repository/job/artifact checks below still
+            # have to match before the bundle can be selected.
+            if run.get("pull_requests") and legacy_identity is None:
                 continue
 
             run_path = run.get("path")

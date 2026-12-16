@@ -545,6 +545,7 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                     "run_attempt": int(identity["attempt"]),
                     "head_repository": {"full_name": self.repository},
                     "repository": {"full_name": self.repository},
+                    "pull_requests": [{"number": 123, "head": {"sha": "78c09d2cbba4be7d94d9a31e046771c87e9308fc"}}],
                 }
                 job = {
                     "run_attempt": int(identity["attempt"]),
@@ -608,6 +609,31 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                     api.call_args_list[1].args[2],
                     f"/repos/{self.repository}/actions/runs/{identity['run_id']}",
                 )
+                # A workflow_dispatch carrying PR association metadata must still be
+                # rejected through the ordinary, unpinned branch-history lookup.
+                with mock.patch.object(
+                    MODULE,
+                    "_current_workflow_path",
+                    return_value=".github/workflows/linux-native-qualification.yml",
+                ), mock.patch.object(
+                    MODULE,
+                    "_api_json",
+                    return_value={"workflow_runs": [run]},
+                ) as unpinned_api:
+                    unpinned_candidate = MODULE.find_candidate(
+                        api_url="https://api.github.com",
+                        token="test",
+                        repository=self.repository,
+                        branch=consumer_branch,
+                        current_run_id="49821602950",
+                        artifact_name=artifact_base,
+                        job_name=job_name,
+                        job_step_name="Upload reusable native backend bundle",
+                        allow_legacy_package_only=False,
+                    )
+                self.assertIsNone(unpinned_candidate)
+                self.assertEqual(unpinned_api.call_count, 1)
+
                 tampered_artifact = dict(artifact)
                 tampered_artifact["id"] = 99999999999
                 with mock.patch.object(

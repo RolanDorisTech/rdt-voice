@@ -1919,15 +1919,37 @@ jobs:
               fi
               printf "%s\n" rdt_whisper_worker_vulkan >> /evidence/expected-installed-worker-inventory.txt
               diff -u /evidence/expected-installed-worker-inventory.txt /evidence/installed-worker-inventory.txt
+              # A clean host may not have an NVIDIA driver. Never bundle
+              # libcuda; only that one missing driver SONAME is optional.
+              if find "$BACKEND_DIR" \( -type f -o -type l \) -name "libcuda.so*" -print -quit | grep -q .; then
+                echo "STOP: installed Debian package contains a host NVIDIA driver library." >&2
+                exit 1
+              fi
               for binary in "$BACKEND" "$BACKEND_DIR"/rdt_whisper_worker*; do
                 test -x "$binary"
-                LDD_OUT="$(ldd "$binary" 2>&1)" || {
+                LDD_OUT="$(env -u LD_LIBRARY_PATH ldd "$binary" 2>&1)" || {
                   printf "%s\n" "$LDD_OUT"
                   exit 1
                 }
                 printf "%s\n%s\n" "=== $binary ===" "$LDD_OUT"
-                if grep -q "not found" <<<"$LDD_OUT"; then
-                  echo "STOP: installed package has an unresolved shared-library dependency: $binary" >&2
+
+                UNRESOLVED_OUT="$(grep "not found" <<<"$LDD_OUT" || true)"
+                if [[ "$binary" == "$BACKEND_DIR/rdt_whisper_worker_cuda" ]]; then
+                  # The CUDA runtime and cuBLAS must resolve privately.
+                  # Only the host-provided NVIDIA driver may be unavailable.
+                  UNRESOLVED_OUT="$(grep "not found" <<<"$LDD_OUT" | grep -vE "^[[:space:]]*libcuda\.so\.1[[:space:]]+=>" || true)"
+                  for CUDA_RUNTIME_LIBRARY in libcudart.so.13 libcublas.so.13; do
+                    CUDA_RUNTIME_PATH="$BACKEND_DIR/cuda-runtime/$CUDA_RUNTIME_LIBRARY"
+                    if [[ ! -s "$CUDA_RUNTIME_PATH" ]] || ! grep -Fq "$CUDA_RUNTIME_PATH" <<<"$LDD_OUT"; then
+                      echo "STOP: installed CUDA worker did not resolve $CUDA_RUNTIME_LIBRARY from its private package runtime: $CUDA_RUNTIME_PATH" >&2
+                      exit 1
+                    fi
+                  done
+                fi
+
+                if [[ -n "$UNRESOLVED_OUT" ]]; then
+                  echo "STOP: installed package has unresolved non-driver shared-library dependencies: $binary" >&2
+                  printf "%s\n" "$UNRESOLVED_OUT" >&2
                   exit 1
                 fi
               done

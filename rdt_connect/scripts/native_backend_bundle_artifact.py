@@ -183,9 +183,9 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
         "size_bytes": 64112,
     },
 }
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "cef850dd06bf33e1b0139fe335b3f1c2c6f8c3bc52295573afddbd9437d2c261"
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 109084
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "a14c31e42ec730fb95ce3295d8a161ed88a784f90910223f1922fd120429a2d5"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "5af765f2af1f8bbb270cb50c25bb5de0826f2e02b4919c33b0a0ad490a49658a"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 110528
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "f837e673ecefbf45f675d9d5a9410188b449249d06c385344212abe2e273dcd3"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -501,7 +501,7 @@ def _validate_package_reuse_runner_compatibility(
             "package-only reuse requires the same hosted runner OS image family"
         )
 
-    for identity_name in ("image_version", "kernel"):
+    for identity_name in ("image_version", "release"):
         if (
             not isinstance(producer_runner.get(identity_name), str)
             or not producer_runner[identity_name].strip()
@@ -676,7 +676,7 @@ def prepare_package_only_inputs(
     if current_environment != producer_environment:
         raise BundleArtifactError(
             "package-only reuse requires an exact live hosted runner identity "
-            "match, including ImageOS, ImageVersion, architecture, kernel and libc"
+            "match, including ImageOS, ImageVersion, architecture, release provenance and libc"
         )
 
     configuration = producer_environment["configuration"]

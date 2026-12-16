@@ -182,6 +182,24 @@ class TestLinuxCudaWorkerRuntimePathContract:
         assert "find \"$RDT_CUDA_RESOURCE_DIR\"" in step
         assert "-name 'libcuda.so*'" in step
 
+    def test_clean_debian_install_allows_only_missing_nvidia_driver_for_cuda_worker(self):
+        workflow = self.workflow_text()
+        step_start = workflow.index(
+            "- name: Install Debian package in a clean native container and run real inference"
+        )
+        step_end = workflow.find("\n      - name:", step_start + 1)
+        install_step = workflow[step_start:] if step_end < 0 else workflow[step_start:step_end]
+
+        assert 'if find "$BACKEND_DIR"' in install_step
+        assert '-name "libcuda.so*"' in install_step
+        assert 'env -u LD_LIBRARY_PATH ldd "$binary"' in install_step
+        assert 'if [[ "$binary" == "$BACKEND_DIR/rdt_whisper_worker_cuda" ]]; then' in install_step
+        expected_driver_filter = 'grep -vE "^[[:space:]]*libcuda\\.so\\.1[[:space:]]+=>" '
+        assert expected_driver_filter in install_step
+        assert "for CUDA_RUNTIME_LIBRARY in libcudart.so.13 libcublas.so.13;" in install_step
+        assert 'grep -Fq "$CUDA_RUNTIME_PATH" <<<"$LDD_OUT"' in install_step
+        assert 'if [[ -n "$UNRESOLVED_OUT" ]]; then' in install_step
+
     def test_overlay_provenance_is_uploaded_for_seven_days(self):
         workflow = self.workflow_text()
         start = workflow.index("- name: Upload Linux CUDA worker runtime-path overlay provenance")
@@ -340,7 +358,7 @@ def test_package_only_reuse_accepts_compatible_hosted_runner_image_refresh(monke
         "runner_arch": "ARM64",
         "image_os": "ubuntu24",
         "image_version": "20261215.1",
-        "kernel": "6.8.0-producer",
+        "release": "6.8.0-producer",
         "libc": "glibc 2.39",
     }
     live_runner = {
@@ -348,7 +366,7 @@ def test_package_only_reuse_accepts_compatible_hosted_runner_image_refresh(monke
         "runner_arch": "ARM64",
         "image_os": "ubuntu24",
         "image_version": "20261216.1",
-        "kernel": "6.8.0-newer",
+        "release": "6.8.0-newer",
         "libc": "glibc 2.40",
     }
     monkeypatch.setattr(
@@ -406,7 +424,7 @@ def test_package_only_reuse_rejects_incompatible_runner_abi(monkeypatch):
         "runner_arch": "ARM64",
         "image_os": "ubuntu24",
         "image_version": "20261215.1",
-        "kernel": "6.8.0-producer",
+        "release": "6.8.0-producer",
         "libc": "glibc 2.40",
     }
     producer_environment = {
@@ -419,7 +437,7 @@ def test_package_only_reuse_rejects_incompatible_runner_abi(monkeypatch):
         {
             **producer_runner,
             "image_version": "20261216.1",
-            "kernel": "6.8.0-newer",
+            "release": "6.8.0-newer",
             "libc": "glibc 2.39",
         },
         {
@@ -449,3 +467,88 @@ def test_package_only_reuse_rejects_incompatible_runner_abi(monkeypatch):
                 "ARM64",
                 allow_compatible_package_reuse_runner=True,
             )
+def test_package_only_reuse_rejects_incompatible_runner_abi(monkeypatch):
+    import importlib.util
+    import sys
+
+    import pytest
+
+    repo_root = Path(__file__).resolve().parents[3]
+    helper_path = repo_root / "rdt_connect/scripts/native_backend_bundle_artifact.py"
+    spec = importlib.util.spec_from_file_location(
+        "rdt_bundle_artifact_runner_abi_rejection_test",
+        helper_path,
+    )
+    assert spec is not None and spec.loader is not None
+    helper_module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = helper_module
+    spec.loader.exec_module(helper_module)
+
+    producer_runner = {
+        "runner_os": "Linux",
+        "runner_arch": "ARM64",
+        "image_os": "ubuntu24",
+        "image_version": "20261215.1",
+        "release": "6.8.0-producer",
+        "libc": "glibc 2.40",
+    }
+    producer_environment = {
+        "runner": producer_runner,
+        "toolchain": {"nvcc": "Cuda compilation tools, release 13.5"},
+        "configuration": {"target": "linux-ARM64"},
+    }
+
+    incompatible_runners = (
+        {
+            **producer_runner,
+            "image_version": "20261216.1",
+            "release": "6.8.0-newer",
+            "libc": "glibc 2.39",
+        },
+        {
+            **producer_runner,
+            "image_os": "ubuntu22",
+        },
+        {
+            **producer_runner,
+            "runner_arch": "X64",
+        },
+        {
+            **producer_runner,
+            "libc": "musl 1.2.5",
+        },
+    )
+
+    for live_runner in incompatible_runners:
+        monkeypatch.setattr(
+            helper_module,
+            "_runner_identity",
+            lambda runner=live_runner: runner,
+        )
+        with pytest.raises(helper_module.BundleArtifactError):
+            helper_module._validate_environment(
+                producer_environment,
+                "linux",
+                "ARM64",
+                allow_compatible_package_reuse_runner=True,
+            )
+
+    missing_producer_release = dict(producer_runner)
+    del missing_producer_release["release"]
+    with pytest.raises(helper_module.BundleArtifactError, match="release"):
+        helper_module._validate_package_reuse_runner_compatibility(
+            missing_producer_release,
+            producer_runner,
+            "linux",
+            "ARM64",
+        )
+
+    missing_live_release = dict(producer_runner)
+    del missing_live_release["release"]
+    with pytest.raises(helper_module.BundleArtifactError, match="release"):
+        helper_module._validate_package_reuse_runner_compatibility(
+            producer_runner,
+            missing_live_release,
+            "linux",
+            "ARM64",
+        )

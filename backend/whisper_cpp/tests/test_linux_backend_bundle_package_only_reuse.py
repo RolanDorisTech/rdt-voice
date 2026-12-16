@@ -34,6 +34,18 @@ def _input_doc(architecture):
             len(payload),
         ])
 
+    _actions_lock_path = ".github/workflows/actions.lock"
+    _actions_lock_identity = bundle.LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS[
+        _actions_lock_path
+    ]
+    _set_inventory_row(inventory, _actions_lock_path, [
+        _actions_lock_path,
+        "100644",
+        "file",
+        _actions_lock_identity["sha256"],
+        _actions_lock_identity["size_bytes"],
+    ])
+
     workflow_path = ".github/workflows/linux-native-qualification.yml"
     _set_inventory_row(inventory, workflow_path, [
         workflow_path,
@@ -79,7 +91,6 @@ def _input_doc(architecture):
             "source_inventory": inventory,
         }
     }
-
 
 def _kwargs(artifact_id):
     return {

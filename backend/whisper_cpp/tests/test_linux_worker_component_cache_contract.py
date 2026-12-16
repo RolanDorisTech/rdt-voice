@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import unittest
 from pathlib import Path
 
@@ -126,11 +128,31 @@ class LinuxWorkerComponentCacheWorkflowTests(unittest.TestCase):
             "matrix: ${{ fromJSON(needs.select_linux_matrix.outputs.matrix) }}",
             self.workflow,
         )
-        for row in (
-            '"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"',
-            '"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"',
-        ):
-            self.assertIn(row, self.workflow)
+        payloads = re.findall(r"matrix='([^']+)'", self.workflow)
+        self.assertEqual(len(payloads), 3)
+        matrices = [json.loads(payload)["include"] for payload in payloads]
+        self.assertEqual(
+            matrices,
+            [
+                [
+                    {"arch": "x64", "runner": "ubuntu-24.04", "marker": "5L002"},
+                    {"arch": "ARM64", "runner": "ubuntu-24.04-arm", "marker": "4L002"},
+                ],
+                [
+                    {"arch": "x64", "runner": "ubuntu-24.04", "marker": "5L002"},
+                ],
+                [
+                    {"arch": "ARM64", "runner": "ubuntu-24.04-arm", "marker": "4L002"},
+                ],
+            ],
+        )
+        markers = [
+            entry["marker"]
+            for matrix in matrices
+            for entry in matrix
+        ]
+        self.assertNotIn("5L001", markers)
+        self.assertNotIn("4L001", markers)
 
     def test_worker_component_runner_checks_dependencies_before_persisting(self) -> None:
         self.assertLess(

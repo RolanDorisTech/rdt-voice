@@ -183,9 +183,9 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
         "size_bytes": 64112,
     },
 }
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "ce9273423a36caa40c9adf08b09447775a2e6d5c7c3f45c07852d62b1722b4d1"
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 77602
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "84b0a0b4d7ad8a9820351b323da5a26d8712e628f6acc852ae9e3838ffd9a24c"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "4f23ebb89ad16b860ae34363c64ee53729e3c89c9877e8951c7a8359ac16ad2e"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 77671
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "0fe3e35cc8a458e05b0306c4beb2225c419d495f31473b4c2e43412d0075b001"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -1508,6 +1508,7 @@ def find_candidate(
     *, api_url: str, token: str, repository: str, branch: str, current_run_id: str,
     artifact_name: str, job_name: str, job_step_name: str,
     workflow_path: str | None = None,
+    allow_legacy_package_only: bool = False,
 ) -> dict[str, str] | None:
     if not repository or not token or not branch or not current_run_id.isdigit() or int(current_run_id) <= 0:
         raise BundleArtifactError("GitHub candidate selection context is incomplete")
@@ -1520,7 +1521,9 @@ def find_candidate(
         raise BundleArtifactError("backend bundle candidate lookup requires a canonical .github/workflows file")
 
     search_specs = [(safe_workflow_path, branch, None, None)]
-    if branch == "main":
+    # The one-time pinned Linux package-only migration may also be selected
+    # from a repair branch, but only when the caller explicitly opts in.
+    if branch == "main" or allow_legacy_package_only:
         legacy_record = next(
             (
                 (source_id, record)
@@ -1737,6 +1740,7 @@ def cmd_select(args: argparse.Namespace) -> int:
             branch=args.branch, current_run_id=args.current_run_id,
             artifact_name=args.artifact_name, job_name=args.job_name,
             job_step_name=args.job_step_name, workflow_path=args.workflow_path,
+            allow_legacy_package_only=args.allow_legacy_package_only == "true",
         )
         if candidate:
             values.update(candidate)
@@ -1811,6 +1815,10 @@ def build_parser() -> argparse.ArgumentParser:
     select.add_argument("--artifact-name", required=True)
     select.add_argument("--job-name", required=True)
     select.add_argument("--job-step-name", default="Upload reusable native backend bundle")
+    select.add_argument(
+        "--allow-legacy-package-only", choices=("true", "false"), default="false",
+        help="allow the exact pinned Linux legacy bundle only for package-only reuse runs",
+    )
     select.set_defaults(func=cmd_select)
     stage = commands.add_parser("stage")
     stage.add_argument("--repo-root", type=pathlib.Path, required=True)

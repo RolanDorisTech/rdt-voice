@@ -443,7 +443,8 @@ jobs:
           python3 rdt_connect/scripts/native_backend_bundle_artifact.py select \
             --artifact-name "$artifact_base" \
             --job-name "Build and qualify Linux $BUILD_ARCH (no publish)" \
-            --job-step-name "Upload reusable native backend bundle"
+            --job-step-name "Upload reusable native backend bundle" \
+            --allow-legacy-package-only "${{ inputs.reuse_only }}"
 
       - name: Download reusable Linux backend bundle
         id: backend-bundle-download

@@ -520,6 +520,137 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                         )
                 self.assertIsNone(rejected)
 
+    def test_legacy_linux_candidate_selection_is_available_on_non_main_branch_when_explicitly_allowed(self):
+        consumer_branch = "codex/linux-legacy-actions-lock-exception-20261215"
+        cases = (
+            ("x64", "16840158652", 712696869),
+            ("ARM64", "16843062600", 824276687),
+        )
+        for architecture, artifact_id, artifact_size in cases:
+            with self.subTest(architecture=architecture):
+                identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]
+                producer_branch = identity["ref"].removeprefix("refs/heads/")
+                artifact_base = MODULE.TARGETS[("linux", architecture)]
+                job_name = f"Build and qualify Linux {architecture} (no publish)"
+                run = {
+                    "id": int(identity["run_id"]),
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "event": "workflow_dispatch",
+                    "path": identity["workflow_path"] + "@" + identity["ref"],
+                    "head_branch": producer_branch,
+                    "head_sha": identity["commit_sha"],
+                    "created_at": "2026-12-15T01:50:00Z",
+                    "run_attempt": int(identity["attempt"]),
+                    "head_repository": {"full_name": self.repository},
+                    "repository": {"full_name": self.repository},
+                }
+                job = {
+                    "run_attempt": int(identity["attempt"]),
+                    "name": "Linux x64 and ARM64 native qualification / " + job_name,
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "steps": [{
+                        "name": "Upload reusable native backend bundle",
+                        "conclusion": "success",
+                    }],
+                }
+                artifact = {
+                    "id": int(artifact_id),
+                    "name": MODULE._attempt_artifact_name(
+                        artifact_base, identity["run_id"], identity["attempt"]
+                    ),
+                    "expired": False,
+                    "size_in_bytes": artifact_size,
+                    "workflow_run": {
+                        "id": int(identity["run_id"]),
+                        "head_branch": producer_branch,
+                        "head_sha": identity["commit_sha"],
+                    },
+                }
+                with mock.patch.object(
+                    MODULE,
+                    "_current_workflow_path",
+                    return_value=".github/workflows/linux-native-qualification.yml",
+                ):
+                    with mock.patch.object(MODULE, "_api_json", side_effect=[
+                        {"workflow_runs": []},
+                        {"workflow_runs": [run]},
+                        {"jobs": [job]},
+                        {"artifacts": [artifact]},
+                    ]) as api:
+                        candidate = MODULE.find_candidate(
+                            api_url="https://api.github.com",
+                            token="test",
+                            repository=self.repository,
+                            branch=consumer_branch,
+                            current_run_id="49535559438",
+                            artifact_name=artifact_base,
+                            job_name=job_name,
+                            job_step_name="Upload reusable native backend bundle",
+                            allow_legacy_package_only=True,
+                        )
+                self.assertIsNotNone(candidate)
+                self.assertEqual(candidate["artifact_id"], artifact_id)
+                self.assertEqual(candidate["run_id"], identity["run_id"])
+                self.assertEqual(candidate["run_attempt"], identity["attempt"])
+                self.assertEqual(candidate["commit_sha"], identity["commit_sha"])
+                self.assertEqual(candidate["producer_ref"], identity["ref"])
+                self.assertEqual(
+                    candidate["producer_workflow_path"], identity["workflow_path"]
+                )
+                self.assertIn(
+                    "codex%2Flinux-legacy-actions-lock-exception-20261215",
+                    api.call_args_list[0].args[2],
+                )
+                tampered_artifact = dict(artifact)
+                tampered_artifact["id"] = 99999999999
+                with mock.patch.object(
+                    MODULE,
+                    "_current_workflow_path",
+                    return_value=".github/workflows/linux-native-qualification.yml",
+                ):
+                    with mock.patch.object(MODULE, "_api_json", side_effect=[
+                        {"workflow_runs": []},
+                        {"workflow_runs": [run]},
+                        {"jobs": [job]},
+                        {"artifacts": [tampered_artifact]},
+                    ]):
+                        rejected = MODULE.find_candidate(
+                            api_url="https://api.github.com",
+                            token="test",
+                            repository=self.repository,
+                            branch=consumer_branch,
+                            current_run_id="49535559438",
+                            artifact_name=artifact_base,
+                            job_name=job_name,
+                            job_step_name="Upload reusable native backend bundle",
+                            allow_legacy_package_only=True,
+                        )
+                self.assertIsNone(rejected)
+
+    def test_non_main_branch_does_not_search_legacy_bundles_without_package_only_opt_in(self):
+        with mock.patch.object(
+            MODULE,
+            "_current_workflow_path",
+            return_value=".github/workflows/linux-native-qualification.yml",
+        ):
+            with mock.patch.object(
+                MODULE, "_api_json", return_value={"workflow_runs": []}
+            ) as api:
+                candidate = MODULE.find_candidate(
+                    api_url="https://api.github.com",
+                    token="test",
+                    repository=self.repository,
+                    branch="codex/linux-legacy-actions-lock-exception-20261215",
+                    current_run_id="49535559438",
+                    artifact_name=MODULE.TARGETS[("linux", "x64")],
+                    job_name="Build and qualify Linux x64 (no publish)",
+                    job_step_name="Upload reusable native backend bundle",
+                )
+        self.assertIsNone(candidate)
+        self.assertEqual(api.call_count, 1)
+
     def test_legacy_linux_package_only_inputs_match_exact_actions_lock_migration_for_both_targets(self):
         helper_path = pathlib.Path(MODULE.__file__)
         helper_bytes = helper_path.read_bytes()
@@ -798,6 +929,29 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/linux-native-qualification.yml").read_text(encoding="utf-8")
         self.worker_script = (ROOT / "rdt_connect/scripts/prepare-linux-worker.sh").read_text(encoding="utf-8")
+
+    def test_linux_package_only_run_opts_in_pinned_legacy_bundle_lookup(self):
+        candidate_step = self.workflow.split(
+            "      - name: Find reusable Linux backend bundle from a prior qualification run\n", 1
+        )[1].split("      - name:", 1)[0]
+        self.assertIn(
+            '--allow-legacy-package-only "${{ inputs.reuse_only }}"',
+            candidate_step,
+        )
+        helper_bytes = pathlib.Path(MODULE.__file__).read_bytes()
+        self.assertEqual(
+            MODULE._legacy_helper_source_sha256(helper_bytes),
+            MODULE.LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256,
+        )
+        workflow_bytes = (ROOT / ".github/workflows/linux-native-qualification.yml").read_bytes()
+        self.assertEqual(
+            MODULE._sha256_bytes(workflow_bytes),
+            MODULE.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256,
+        )
+        self.assertEqual(
+            len(workflow_bytes),
+            MODULE.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE,
+        )
 
     def test_pinned_whisper_source_fetch_does_not_compile_cpu_worker_before_cache_lookup(self):
         source_step = self.workflow.split(

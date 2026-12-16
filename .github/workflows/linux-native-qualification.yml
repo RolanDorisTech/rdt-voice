@@ -1308,7 +1308,7 @@ jobs:
             exit 1
           fi
 
-          RDT_CUDA_ORIGIN_PREFIX="$(printf '\\044ORIGIN')"
+          RDT_CUDA_ORIGIN_PREFIX="\$ORIGIN"
           RDT_CUDA_RELATIVE_LIB="${RDT_CUDA_ORIGIN_PREFIX}/lib"
           RDT_CUDA_RELATIVE_RUNTIME="${RDT_CUDA_ORIGIN_PREFIX}/cuda-runtime"
           RDT_CUDA_WORKER_SHA256_BEFORE="$(sha256sum "$RDT_CUDA_WORKER_PATH" | awk '{print $1}')"

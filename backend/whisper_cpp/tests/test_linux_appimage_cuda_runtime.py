@@ -132,9 +132,7 @@ class TestLinuxCudaWorkerRuntimePathContract:
         step = workflow[start:] if end < 0 else workflow[start:end]
 
         required = (
-            'RDT_CUDA_ORIGIN_PREFIX=',
-            'printf',
-            '044ORIGIN',
+            r'RDT_CUDA_ORIGIN_PREFIX="\$ORIGIN"',
             'RDT_CUDA_RELATIVE_LIB="${RDT_CUDA_ORIGIN_PREFIX}/lib"',
             'RDT_CUDA_RELATIVE_RUNTIME="${RDT_CUDA_ORIGIN_PREFIX}/cuda-runtime"',
             "patchelf --print-rpath",
@@ -189,3 +187,37 @@ class TestLinuxCudaWorkerRuntimePathContract:
         assert "retention-days: 7" in step
         assert "rdt-linux-cuda-worker-rpath-overlay" in step
         assert "steps.linux_cuda_worker_rpath.outcome == 'success'" in step
+
+
+def test_linux_cuda_overlay_generates_literal_origin_prefix():
+    import re
+    import subprocess
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[3]
+    workflow_source = (
+        repository_root
+        / ".github/workflows/linux-native-qualification.yml"
+    ).read_text(encoding="utf-8")
+
+    assignments = [
+        line.strip()
+        for line in workflow_source.splitlines()
+        if re.match(r"^\s*RDT_CUDA_ORIGIN_PREFIX=", line)
+    ]
+    assert assignments == [r'RDT_CUDA_ORIGIN_PREFIX="\$ORIGIN"']
+
+    # Execute the actual assignment extracted from the workflow, not a
+    # separately hard-coded approximation of the production command.
+    script = "\n".join((
+        "set -euo pipefail",
+        assignments[0],
+        'printf "%s" "$RDT_CUDA_ORIGIN_PREFIX"',
+    ))
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout == "$ORIGIN"

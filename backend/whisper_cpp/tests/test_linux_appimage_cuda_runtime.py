@@ -51,9 +51,29 @@ class LinuxAppImageCudaRuntimeWorkflowTests(unittest.TestCase):
         start = workflow.index("- name: Ensure CUDA 13.5 runtime is available for AppImage bundling")
         end = workflow.index("- name: Build Linux Debian and signed AppImage artifacts (no publish)", start)
         step = workflow[start:end]
-        self.assertIn("RDT_CUDA_RUNTIME_LIBRARY_DIR=%s", step)
-        self.assertIn("LD_LIBRARY_PATH=%s%s", step)
+        self.assertIn('CUDA_BUNDLE_RUNTIME_DIR="$BACKEND_RESOURCE_DIR/cuda-runtime"', step)
+        self.assertIn('LD_LIBRARY_PATH=%s\\n', step)
+        self.assertIn("$CUDA_BUNDLE_RUNTIME_DIR:$CUDA_RUNTIME_DIR", step)
         self.assertIn('>> "$GITHUB_ENV"', step)
+        self.assertIn('ldd "$CUDA_WORKER"', step)
+        self.assertIn('cuda-runtime-manifest.json', step)
+        self.assertIn('libcublas.so.13', step)
+        self.assertIn('libcudart.so.13', step)
+        self.assertIn(r'libcuda\.so', step)
+
+    def test_cuda_runtime_is_verified_in_both_final_package_formats(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.assertIn('DEB_CUDA_RUNTIME_DIR="$DEB_ARCHIVE_BACKEND_DIR/cuda-runtime"', workflow)
+        self.assertIn('DEB_ARCHIVE_CUDA_RUNTIME_CLOSURE=PASS', workflow)
+        self.assertIn('APPIMAGE_CUDA_RUNTIME_CLOSURE=PASS', workflow)
+        self.assertIn('CUDA_DEBIAN_RUNTIME_MANIFEST=PASS', workflow)
+        self.assertIn('APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS', workflow)
+        self.assertIn('all files, hashes, licenses', workflow)
+        self.assertIn('APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS', workflow)
+        self.assertIn('grep -Fq "/cuda-runtime/${CUDA_LIBRARY}"', workflow)
+        self.assertIn('APPIMAGE_CUDA_RUNTIME_DIR="$APPIMAGE_OPENMP_BACKEND_DIR/cuda-runtime"', workflow)
+        self.assertIn('libcudart.so.13', workflow)
+        self.assertIn('libcublas.so.13', workflow)
 
     def test_legacy_helper_workflow_pins_match_current_workflow_bytes(self):
         import hashlib

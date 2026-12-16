@@ -1180,10 +1180,83 @@ jobs:
             exit 1
           fi
           CUDA_RUNTIME_DIR="$(dirname "$CUDA_RUNTIME_LIB")"
-          printf 'RDT_CUDA_RUNTIME_LIBRARY_DIR=%s\n' "$CUDA_RUNTIME_DIR" >> "$GITHUB_ENV"
-          printf 'LD_LIBRARY_PATH=%s%s\n' "$CUDA_RUNTIME_DIR" "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          echo "RDT_APPIMAGE_CUDA_RUNTIME=PASS path=$CUDA_RUNTIME_LIB"
-          echo "RDT_APPIMAGE_CUDA_RUNTIME_PACKAGE=cuda-cudart-13-5"
+          BACKEND_RESOURCE_DIR="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources/rdt_voice_backend"
+          CUDA_BUNDLE_RUNTIME_DIR="$BACKEND_RESOURCE_DIR/cuda-runtime"
+          CUDA_WORKER="$BACKEND_RESOURCE_DIR/rdt_whisper_worker_cuda"
+          CUDA_RUNTIME_MANIFEST="$CUDA_BUNDLE_RUNTIME_DIR/cuda-runtime-manifest.json"
+          CUDA_RUNTIME_NOTICE="$CUDA_BUNDLE_RUNTIME_DIR/NOTICE.md"
+          if [[ ! -x "$CUDA_WORKER" || ! -s "$CUDA_RUNTIME_MANIFEST" || ! -s "$CUDA_RUNTIME_NOTICE" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: verified backend bundle is missing its CUDA worker/runtime manifest/notices" >&2
+            exit 1
+          fi
+          for CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            CUDA_BUNDLED_LIBRARY="$CUDA_BUNDLE_RUNTIME_DIR/$CUDA_LIBRARY"
+            if [[ ! -f "$CUDA_BUNDLED_LIBRARY" || -L "$CUDA_BUNDLED_LIBRARY" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: reusable backend bundle is missing regular runtime file $CUDA_BUNDLED_LIBRARY" >&2
+              exit 1
+            fi
+            CUDA_BUNDLED_REAL="$(readlink -f "$CUDA_BUNDLED_LIBRARY")"
+            if [[ "$CUDA_BUNDLED_REAL" == */stubs/* || ! -f "$CUDA_BUNDLED_REAL" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: bundled $CUDA_LIBRARY resolves to a missing file or CUDA stub: $CUDA_BUNDLED_REAL" >&2
+              exit 1
+            fi
+            CUDA_BUNDLED_MACHINE="$(readelf -h "$CUDA_BUNDLED_REAL" | awk -F: '/Machine:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}')"
+            if [[ "$CUDA_BUNDLED_MACHINE" != "$EXPECTED_ELF_MACHINE" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: bundled $CUDA_LIBRARY expected $EXPECTED_ELF_MACHINE, got $CUDA_BUNDLED_MACHINE" >&2
+              exit 1
+            fi
+            CUDA_BUNDLED_SONAME="$(readelf -d "$CUDA_BUNDLED_REAL" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
+            if [[ "$CUDA_BUNDLED_SONAME" != "$CUDA_LIBRARY" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: bundled $CUDA_LIBRARY has SONAME $CUDA_BUNDLED_SONAME" >&2
+              exit 1
+            fi
+          done
+          python3 - "$CUDA_BUNDLE_RUNTIME_DIR" <<'PY_CUDA_MANIFEST'
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          runtime = pathlib.Path(sys.argv[1]).resolve(strict=True)
+          manifest_path = runtime / "cuda-runtime-manifest.json"
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("schema") != "rdt-cuda-runtime-bundle-v1" or manifest.get("platform") != "linux":
+              raise SystemExit("RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA runtime manifest schema/platform mismatch")
+          dependencies = manifest.get("dependencies")
+          files = manifest.get("files")
+          if not isinstance(dependencies, list) or not isinstance(files, dict):
+              raise SystemExit("RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA runtime manifest inventory is malformed")
+          for name in ("libcudart.so.13", "libcublas.so.13"):
+              record = files.get(name)
+              path = runtime / name
+              if name not in dependencies or not isinstance(record, dict) or not path.is_file() or path.is_symlink():
+                  raise SystemExit(f"RDT_APPIMAGE_CUDA_RUNTIME=FAIL: manifest omits or does not inventory {name}")
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              if record.get("bytes") != path.stat().st_size or record.get("sha256") != digest:
+                  raise SystemExit(f"RDT_APPIMAGE_CUDA_RUNTIME=FAIL: manifest hash/size mismatch for {name}")
+          print("RDT_APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS libcudart.so.13 libcublas.so.13")
+          PY_CUDA_MANIFEST
+          CUDA_BUNDLE_LD_LIBRARY_PATH="$CUDA_BUNDLE_RUNTIME_DIR:$CUDA_RUNTIME_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          CUDA_WORKER_DEPENDENCIES="$(env LD_LIBRARY_PATH="$CUDA_BUNDLE_LD_LIBRARY_PATH" ldd "$CUDA_WORKER" 2>&1 || true)"
+          printf '%s\n' "$CUDA_WORKER_DEPENDENCIES"
+          CUDA_UNRESOLVED="$(grep 'not found' <<<"$CUDA_WORKER_DEPENDENCIES" | grep -vE '^[[:space:]]*libcuda\.so(\.1)?[[:space:]]+=>' || true)"
+          if [[ -n "$CUDA_UNRESOLVED" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA worker has unresolved non-driver dependencies with its bundled runtime:" >&2
+            printf '%s\n' "$CUDA_UNRESOLVED" >&2
+            exit 1
+          fi
+          grep -F "$CUDA_BUNDLE_RUNTIME_DIR/libcudart.so.13" <<<"$CUDA_WORKER_DEPENDENCIES" >/dev/null || {
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA worker did not resolve libcudart from the reusable backend bundle" >&2
+            exit 1
+          }
+          grep -F "$CUDA_BUNDLE_RUNTIME_DIR/libcublas.so.13" <<<"$CUDA_WORKER_DEPENDENCIES" >/dev/null || {
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA worker did not resolve libcublas from the reusable backend bundle" >&2
+            exit 1
+          }
+          printf 'RDT_CUDA_RUNTIME_LIBRARY_DIR=%s\n' "$CUDA_BUNDLE_RUNTIME_DIR" >> "$GITHUB_ENV"
+          printf 'LD_LIBRARY_PATH=%s\n' "$CUDA_BUNDLE_LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "RDT_APPIMAGE_CUDA_RUNTIME=PASS bundled=$CUDA_BUNDLE_RUNTIME_DIR system_cudart=$CUDA_RUNTIME_LIB"
+          echo "RDT_APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS"
           echo "RDT_APPIMAGE_CUDA_DRIVER=HOST_PROVIDED_NOT_BUNDLED"
 
       - name: Build Linux Debian and signed AppImage artifacts (no publish)
@@ -1277,6 +1350,33 @@ jobs:
             --stage-root "$DEB_ARCHIVE_BACKEND_DIR" \
             --notices-root "$DEB_ARCHIVE_BACKEND_DIR/third-party-notices"
           echo "DEB_ARCHIVE_PRIVATE_OPENMP=PASS"
+          DEB_CUDA_RUNTIME_DIR="$DEB_ARCHIVE_BACKEND_DIR/cuda-runtime"
+          python3 - "$DEB_CUDA_RUNTIME_DIR" <<'PY_CUDA_DEB'
+          import hashlib, json, pathlib, re, sys
+          root = pathlib.Path(sys.argv[1]).resolve(strict=True)
+          manifest_path = root / "cuda-runtime-manifest.json"
+          if not manifest_path.is_file() or manifest_path.is_symlink(): raise SystemExit("CUDA Debian manifest missing or unsafe")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("schema") != "rdt-cuda-runtime-bundle-v1" or manifest.get("platform") != "linux": raise SystemExit("CUDA Debian manifest schema/platform mismatch")
+          files = manifest.get("files"); dependencies = manifest.get("dependencies")
+          if not isinstance(files, dict) or not isinstance(dependencies, list): raise SystemExit("CUDA Debian manifest inventory malformed")
+          expected = set(files)
+          for relative, record in files.items():
+              rel = pathlib.PurePosixPath(relative)
+              if not isinstance(relative, str) or not relative or rel.is_absolute() or ".." in rel.parts or rel.as_posix() != relative or not isinstance(record, dict): raise SystemExit("CUDA Debian manifest contains an unsafe inventory entry")
+              path = root.joinpath(*rel.parts)
+              if path.is_symlink() or not path.is_file() or not path.resolve(strict=True).is_relative_to(root): raise SystemExit(f"CUDA Debian runtime file missing/unsafe: {relative}")
+              if record.get("bytes") != path.stat().st_size or record.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest(): raise SystemExit(f"CUDA Debian runtime manifest hash/size mismatch: {relative}")
+          if any(p.is_symlink() for p in root.rglob("*")): raise SystemExit("CUDA runtime package contains an unexpected symlink")
+          actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and not p.is_symlink() and p != manifest_path}
+          if actual != expected: raise SystemExit("CUDA Debian runtime inventory differs from manifest")
+          for name in ("libcudart.so.13", "libcublas.so.13"):  # required direct worker dependencies
+              if name not in dependencies or name not in files: raise SystemExit(f"CUDA Debian manifest omits required runtime: {name}")
+          if any(re.fullmatch(r"libcuda\.so(?:\.[0-9]+)*", p.name) for p in root.rglob("*")): raise SystemExit("NVIDIA driver library found inside bundled CUDA runtime")
+          print("CUDA_DEBIAN_RUNTIME_MANIFEST=PASS all files, hashes, licenses, libcudart.so.13 and libcublas.so.13")
+          PY_CUDA_DEB
+          test -s "$DEB_CUDA_RUNTIME_DIR/NOTICE.md"
+          echo "DEB_ARCHIVE_CUDA_RUNTIME_CLOSURE=PASS libcudart.so.13 libcublas.so.13"
           if ! command -v minisign >/dev/null 2>&1; then
             sudo bash .github/scripts/ubuntu-apt.sh update
             sudo bash .github/scripts/ubuntu-apt.sh install -y minisign
@@ -1301,6 +1401,13 @@ jobs:
             --backend-dir "$DEB_ARCHIVE_BACKEND_DIR" \
             --listing "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
           echo "APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS"
+          for CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            if ! grep -Fq "/cuda-runtime/${CUDA_LIBRARY}" "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
+              echo "STOP: signed AppImage omitted bundled CUDA runtime $CUDA_LIBRARY" >&2
+              exit 1
+            fi
+          done
+          echo "APPIMAGE_CUDA_RUNTIME_LISTING=PASS libcudart.so.13 libcublas.so.13"
           APPIMAGE_OPENMP_ROOT="$RUNNER_TEMP/rdt-linux-appimage-openmp-verify"
           test ! -e "$APPIMAGE_OPENMP_ROOT"
           unsquashfs -no-progress -d "$APPIMAGE_OPENMP_ROOT" -offset "$APPIMAGE_OFFSET" "$APPIMAGE"
@@ -1311,6 +1418,32 @@ jobs:
             --stage-root "$APPIMAGE_OPENMP_BACKEND_DIR" \
             --notices-root "$APPIMAGE_OPENMP_BACKEND_DIR/third-party-notices"
           echo "APPIMAGE_PRIVATE_OPENMP=PASS"
+          APPIMAGE_CUDA_RUNTIME_DIR="$APPIMAGE_OPENMP_BACKEND_DIR/cuda-runtime"
+          python3 - "$APPIMAGE_CUDA_RUNTIME_DIR" <<'PY_CUDA_APPIMAGE'
+          import hashlib, json, pathlib, re, sys
+          root = pathlib.Path(sys.argv[1]).resolve(strict=True)
+          manifest_path = root / "cuda-runtime-manifest.json"
+          if not manifest_path.is_file() or manifest_path.is_symlink(): raise SystemExit("CUDA AppImage manifest missing or unsafe")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("schema") != "rdt-cuda-runtime-bundle-v1" or manifest.get("platform") != "linux": raise SystemExit("CUDA AppImage manifest schema/platform mismatch")
+          files = manifest.get("files"); dependencies = manifest.get("dependencies")
+          if not isinstance(files, dict) or not isinstance(dependencies, list): raise SystemExit("CUDA AppImage manifest inventory malformed")
+          expected = set(files)
+          for relative, record in files.items():
+              rel = pathlib.PurePosixPath(relative)
+              if not isinstance(relative, str) or not relative or rel.is_absolute() or ".." in rel.parts or rel.as_posix() != relative or not isinstance(record, dict): raise SystemExit("CUDA AppImage manifest contains an unsafe inventory entry")
+              path = root.joinpath(*rel.parts)
+              if path.is_symlink() or not path.is_file() or not path.resolve(strict=True).is_relative_to(root): raise SystemExit(f"CUDA AppImage runtime file missing/unsafe: {relative}")
+              if record.get("bytes") != path.stat().st_size or record.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest(): raise SystemExit(f"CUDA AppImage runtime manifest hash/size mismatch: {relative}")
+          if any(p.is_symlink() for p in root.rglob("*")): raise SystemExit("CUDA runtime package contains an unexpected symlink")
+          actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and not p.is_symlink() and p != manifest_path}
+          if actual != expected: raise SystemExit("CUDA AppImage runtime inventory differs from manifest")
+          for name in ("libcudart.so.13", "libcublas.so.13"):  # required direct worker dependencies
+              if name not in dependencies or name not in files: raise SystemExit(f"CUDA AppImage manifest omits required runtime: {name}")
+          if any(re.fullmatch(r"libcuda\.so(?:\.[0-9]+)*", p.name) for p in root.rglob("*")): raise SystemExit("NVIDIA driver library found inside AppImage CUDA runtime")
+          print("APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS all files, hashes, licenses, libcudart.so.13 and libcublas.so.13")
+          PY_CUDA_APPIMAGE
+          echo "APPIMAGE_CUDA_RUNTIME_CLOSURE=PASS libcudart.so.13 libcublas.so.13"
           if grep -Eq '(^|/)libcuda\.so(\.[0-9]+)*([[:space:]]|$)' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
              echo "STOP: signed AppImage contains host NVIDIA driver library libcuda." >&2
              exit 1

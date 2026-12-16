@@ -170,6 +170,17 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
             "Linux port check must expose backend hardware modules to Python.",
         )
 
+    def test_linux_native_regression_test_dependencies_are_isolated(self):
+        import pathlib
+        root = pathlib.Path(__file__).resolve().parents[3]
+        workflow = (root / ".github/workflows/linux-native-qualification.yml").read_text(encoding="utf-8")
+        self.assertIn("Install isolated Linux regression-test dependencies", workflow)
+        self.assertIn('test_deps="$RUNNER_TEMP/rdt-test-deps"', workflow)
+        self.assertIn('--target "$test_deps"', workflow)
+        self.assertIn('-r backend/linux/requirements-test.txt', workflow)
+        self.assertIn('-r backend/linux/requirements-test.txt', workflow)
+        self.assertIn('export PYTHONPATH="$RUNNER_TEMP/rdt-test-deps:$GITHUB_WORKSPACE/backend/whisper_cpp', workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

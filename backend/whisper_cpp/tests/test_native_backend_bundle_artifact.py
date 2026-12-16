@@ -794,6 +794,23 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         production_spec.loader.exec_module(production_module)
         root = pathlib.Path(production_module.__file__).resolve().parents[2]
         model_path = "backend/whisper_cpp/model_registry.py"
+        attribute_output = production_module._git(
+            root, "check-attr", "-z", "text", "eol", "--", model_path
+        )
+        self.assertEqual(
+            attribute_output.split(bytes([0])),
+            [
+                model_path.encode("utf-8"),
+                b"text",
+                b"set",
+                model_path.encode("utf-8"),
+                b"eol",
+                b"lf",
+                b"",
+            ],
+            "model_registry.py must keep LF bytes on Windows so its "
+            "approved producer SHA remains stable",
+        )
         recent_rows = production_module.LEGACY_LINUX_PACKAGE_ONLY_RECENT_PRODUCER_SOURCE_ROWS
         self.assertEqual(
             set(recent_rows),

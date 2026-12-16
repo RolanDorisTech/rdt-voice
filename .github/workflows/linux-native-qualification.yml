@@ -218,13 +218,13 @@ jobs:
           set -euo pipefail
           case "${TARGET_ARCH:-both}" in
             both)
-              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L002"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L002"}]}'
               ;;
             x64)
-              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"}]}'
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L002"}]}'
               ;;
             ARM64)
-              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L002"}]}'
               ;;
             *)
               echo "Unsupported target_arch: ${TARGET_ARCH}" >&2

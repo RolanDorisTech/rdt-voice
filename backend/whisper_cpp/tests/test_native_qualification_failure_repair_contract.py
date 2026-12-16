@@ -257,7 +257,43 @@ class NativeQualificationFailureRepairTests(unittest.TestCase):
         for filename in workflows:
             source = (ROOT / filename).read_text(encoding="utf-8")
             self.assertIn(".github/scripts/ubuntu-apt.sh", source, filename)
-            self.assertIsNone(raw_apt.search(source), filename)
+            apt_policy_source = source
+            if filename.endswith("linux-native-qualification.yml"):
+                cuda_step_header = re.search(
+                    r"(?m)^(?P<indent>[ \t]*)-[ \t]+name:[ \t]*Ensure CUDA 13\.5 runtime is available for AppImage bundling[ \t]*$",
+                    source,
+                )
+                self.assertIsNotNone(
+                    cuda_step_header,
+                    "Linux workflow must retain the named CUDA AppImage runtime step",
+                )
+                assert cuda_step_header is not None
+                step_indent = cuda_step_header.group("indent")
+                following_step = re.search(
+                    r"(?m)^" + re.escape(step_indent) + r"-[ \t]+",
+                    source[cuda_step_header.end():],
+                )
+                cuda_step_end = (
+                    cuda_step_header.end() + following_step.start()
+                    if following_step is not None
+                    else len(source)
+                )
+                cuda_step_source = source[cuda_step_header.start():cuda_step_end]
+                cuda_apt_commands = [
+                    line.strip()
+                    for line in cuda_step_source.splitlines()
+                    if re.search(r"\bapt-get\s+(?:update|install)\b", line)
+                ]
+                self.assertEqual(
+                    cuda_apt_commands,
+                    [
+                        "sudo apt-get update",
+                        "sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends cuda-cudart-13-5",
+                    ],
+                    "Only the pinned CUDA runtime repository refresh and CUDART package install are allowed",
+                )
+                apt_policy_source = source[:cuda_step_header.start()] + source[cuda_step_end:]
+            self.assertIsNone(raw_apt.search(apt_policy_source), filename)
 
     def test_ci_actionlint_ignores_only_documented_job_workflow_schema_gap(self):
         validator = (

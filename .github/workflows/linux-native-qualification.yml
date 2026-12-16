@@ -2181,6 +2181,67 @@ jobs:
                 --timeout-seconds 900
             '
 
+      - name: Report Debian installed-backend qualification failure
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/rdt-linux-qualification/clean-container-installed-inference.json"
+          BACKEND_LOG="$RUNNER_TEMP/rdt-linux-qualification/clean-container-installed-inference.backend.log"
+          python3 - "$REPORT" "$BACKEND_LOG" <<'PYREPORT'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          report_path = Path(sys.argv[1])
+          backend_log_path = Path(sys.argv[2])
+          report = {}
+          if report_path.is_file():
+              try:
+                  report = json.loads(report_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError) as exc:
+                  print(f"DEBIAN_REPORT_READ_ERROR={type(exc).__name__}: {exc}")
+          else:
+              print(f"DEBIAN_REPORT_MISSING={report_path}")
+
+          for key in (
+              "schema", "outcome", "platform", "machine", "failure",
+              "server_environment", "backend_pid",
+              "backend_returncode_after_shutdown", "pre_inference_health",
+              "api_status_code", "elapsed_ms_total", "real_time_factor",
+          ):
+              if key in report:
+                  value = json.dumps(report[key], ensure_ascii=False, separators=(",", ":"))
+                  print(f"DEBIAN_REPORT_{key.upper()}={value[:2000]}")
+
+          if report.get("outcome") != "PASS_REAL_PACKAGED_API_INFERENCE":
+              tail = report.get("backend_log_tail")
+              if not isinstance(tail, str) or not tail:
+                  try:
+                      tail = backend_log_path.read_text(encoding="utf-8", errors="replace")
+                  except OSError:
+                      tail = ""
+
+              tail = re.sub(
+                  r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+",
+                  "Bearer [REDACTED]",
+                  tail,
+              )
+              tail = re.sub(
+                  r"(?im)^(\s*(?:authorization|access[_-]?token|refresh[_-]?token|password|secret|api[_-]?key)\s*[:=]\s*).+$",
+                  r"\1[REDACTED]",
+                  tail,
+              )
+              lines = tail.splitlines()
+              bounded = "\n".join(lines[-60:])
+              if len(bounded) > 7000:
+                  bounded = bounded[-7000:]
+              print("DEBIAN_BACKEND_LOG_TAIL_BEGIN")
+              print(bounded if bounded else "[backend log unavailable or empty]")
+              print("DEBIAN_BACKEND_LOG_TAIL_END")
+          PYREPORT
       - name: Create Linux release identity manifest
         shell: bash
         run: |

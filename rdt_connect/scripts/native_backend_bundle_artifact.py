@@ -151,7 +151,7 @@ LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
         "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
         "architecture": "x64",
         "ref": "refs/heads/codex/r99-lf-linux-component-cache-20261211",
-        "workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
         "size_bytes": 712696869,
     },
     "16843062600": {
@@ -160,7 +160,7 @@ LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
         "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
         "architecture": "ARM64",
         "ref": "refs/heads/codex/r99-lf-linux-component-cache-20261211",
-        "workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
         "size_bytes": 824276687,
     },
     "16997455196": {
@@ -223,9 +223,9 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
         "size_bytes": 64112,
     },
 }
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "c5df559c690bed8f3d82ad125508d59dc1627a6abccfc20d94dd4f49edb3ecf6"
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 121256
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "12c3c80ca4d991307926f0b3e7a9b04773a217b09bf6503722d0dd73c4995117"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "ec728f16465c2a7d69d3cde2c414c3051f98b1020811c887b0bc402c4ac014e3"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 123902
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "0aca8b5ef8cde4cc607174cf2c4eac89ef6c0866bb65fb3ed2086cbbfd304298"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -1526,7 +1526,13 @@ def verify_manifest(
         raise BundleArtifactError("candidate backend bundle belongs to a different repository")
 
     reuse_history = _validate_reuse_history(manifest.get("reuse_history"))
-    if origin.get("workflow_path") == _current_workflow_path():
+    # Trust this workflow's origin as current-branch provenance only when its
+    # ref is exactly the current expected ref. A same-named workflow on another
+    # branch must pass the exact legacy identity and reuse-lineage allowlist.
+    if (
+        origin.get("workflow_path") == _current_workflow_path()
+        and origin.get("ref") == expected_ref
+    ):
         origin_ref = expected_ref
     else:
         legacy_origin = _approved_legacy_linux_origin(

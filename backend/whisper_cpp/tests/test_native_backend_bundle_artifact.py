@@ -1023,7 +1023,7 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         self.assertEqual(reuploaded, identity)
 
         for field, value in (
-            ("workflow_path", ".github/workflows/linux-native-qualification.yml"),
+            ("workflow_path", ".github/workflows/windows-linux-native-qualification.yml"),
             ("run_id", "49441698223"),
             ("ref", "refs/heads/main"),
             ("commit_sha", "0" * 40),
@@ -1038,6 +1038,108 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                         tampered, history, artifact_id="17770001", **expected
                     )
                 )
+
+    def test_verify_manifest_accepts_pinned_legacy_origin_with_same_workflow_path_for_both_architectures(self):
+        producer = {
+            "run_id": "49790994006",
+            "run_attempt": "1",
+            "ref": "refs/heads/codex/linux-legacy-actions-lock-exception-20261215",
+            "commit_sha": "908bb482133ca7440fcb4a3797b4d0bb8cde1001",
+        }
+        cases = (
+            ("x64", "16840158652", "16997455196"),
+            ("ARM64", "16843062600", "16996178162"),
+        )
+        for architecture, source_artifact_id, candidate_artifact_id in cases:
+            with self.subTest(architecture=architecture):
+                if architecture == "x64":
+                    self._create_linux_bundle(self.source_repo)
+                input_doc = self._prepare("linux", architecture)
+                archive = self.base / f"legacy-origin-{architecture}.tar.gz"
+                manifest = MODULE.create_manifest(
+                    self.source_repo,
+                    input_doc,
+                    MODULE.BUNDLE_PATHS["linux"],
+                    archive,
+                    self.job_name,
+                )
+                identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[source_artifact_id]
+                architecture_label = "ARM64" if architecture == "ARM64" else "x64"
+                job_name = f"Build and qualify Linux {architecture_label} (no publish)"
+                manifest["origin"] = {
+                    "repository": self.repository,
+                    "workflow_path": identity["workflow_path"],
+                    "job_id": "linux-native-qualification",
+                    "job_name": job_name,
+                    "run_id": identity["run_id"],
+                    "run_attempt": identity["attempt"],
+                    "ref": identity["ref"],
+                    "commit_sha": identity["commit_sha"],
+                }
+                manifest["artifact_produced_in"] = dict(producer)
+                manifest["reuse_history"] = [{
+                    "source_run_id": identity["run_id"],
+                    "source_attempt": identity["attempt"],
+                    "source_artifact_id": source_artifact_id,
+                    "source_artifact_name": MODULE._attempt_artifact_name(
+                        MODULE.TARGETS[("linux", architecture)],
+                        identity["run_id"],
+                        identity["attempt"],
+                    ),
+                    "source_manifest_sha256": "a" * 64,
+                    "source_archive_sha256": "b" * 64,
+                    "consumed_by_run_id": producer["run_id"],
+                    "consumed_by_attempt": producer["run_attempt"],
+                }]
+                with mock.patch.object(
+                    MODULE, "_runner_identity",
+                    return_value=self._runner("linux", architecture),
+                ), mock.patch.object(
+                    MODULE, "_current_workflow_path",
+                    return_value=identity["workflow_path"],
+                ):
+                    verified = MODULE.verify_manifest(
+                        self.source_repo,
+                        input_doc,
+                        manifest,
+                        archive,
+                        expected_run_id=producer["run_id"],
+                        expected_attempt=producer["run_attempt"],
+                        expected_ref=producer["ref"],
+                        expected_repository=self.repository,
+                        expected_job_id="linux-native-qualification",
+                        expected_job_name=job_name,
+                        expected_commit_sha=producer["commit_sha"],
+                        artifact_id=candidate_artifact_id,
+                    )
+                    self.assertEqual(
+                        verified["origin"]["run_id"], identity["run_id"]
+                    )
+                    self.assertEqual(
+                        verified["origin"]["workflow_path"],
+                        identity["workflow_path"],
+                    )
+
+                    forged = copy.deepcopy(manifest)
+                    forged["origin"]["run_id"] = "49441698223"
+                    with self.assertRaisesRegex(
+                        MODULE.BundleArtifactError,
+                        "unapproved original producer origin",
+                    ):
+                        MODULE.verify_manifest(
+                            self.source_repo,
+                            input_doc,
+                            forged,
+                            archive,
+                            expected_run_id=producer["run_id"],
+                            expected_attempt=producer["run_attempt"],
+                            expected_ref=producer["ref"],
+                            expected_repository=self.repository,
+                            expected_job_id="linux-native-qualification",
+                            expected_job_name=job_name,
+                            expected_commit_sha=producer["commit_sha"],
+                            artifact_id=candidate_artifact_id,
+                        )
 
     def test_candidate_selection_rejects_pull_request_runs_even_on_the_same_branch(self):
         run = {
@@ -1160,6 +1262,26 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/linux-native-qualification.yml").read_text(encoding="utf-8")
         self.worker_script = (ROOT / "rdt_connect/scripts/prepare-linux-worker.sh").read_text(encoding="utf-8")
+
+    def test_debian_installed_backend_failure_is_reported_in_live_job_log(self):
+        diagnostic_name = "      - name: Report Debian installed-backend qualification failure" + chr(10)
+        debian_name = "      - name: Install Debian package in a clean native container and run real inference" + chr(10)
+        manifest_name = "      - name: Create Linux release identity manifest" + chr(10)
+        self.assertEqual(self.workflow.count(diagnostic_name), 1)
+        self.assertEqual(self.workflow.count(debian_name), 1)
+        self.assertEqual(self.workflow.count(manifest_name), 1)
+        diagnostic_position = self.workflow.index(diagnostic_name)
+        self.assertLess(self.workflow.index(debian_name), diagnostic_position)
+        self.assertLess(diagnostic_position, self.workflow.index(manifest_name))
+        diagnostic = self.workflow.split(diagnostic_name, 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: always()", diagnostic)
+        self.assertIn("continue-on-error: true", diagnostic)
+        self.assertIn("clean-container-installed-inference.json", diagnostic)
+        self.assertIn("clean-container-installed-inference.backend.log", diagnostic)
+        self.assertIn("backend_log_tail", diagnostic)
+        self.assertIn("lines[-60:]", diagnostic)
+        self.assertIn("bounded[-7000:]", diagnostic)
+        self.assertIn("Bearer [REDACTED]", diagnostic)
 
     def test_linux_package_only_run_opts_in_pinned_legacy_bundle_lookup(self):
         candidate_step = self.workflow.split(

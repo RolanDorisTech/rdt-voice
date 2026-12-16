@@ -225,7 +225,7 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
 }
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "a43960b67869503c539bbc8700a24eca4bb9d28162228a1b03bf2edc438dbe9e"
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 121256
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "5e74473e012419d1019a21102cb707425b5564f1686d9b8fbbb87b8683dd0ea6"
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "be2444769685cfdd41a4f95dd68e7044c5ccb3ed4061b8b10ea08547a0fcbe34"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -1725,23 +1725,35 @@ def find_candidate(
                 search_specs.append((source_path, source_branch, source_id, record))
 
     for source_path, source_branch, legacy_artifact_id, legacy_identity in search_specs:
-        query = urllib.parse.urlencode({"branch": source_branch, "per_page": 100})
-        workflow_file = urllib.parse.quote(source_path.name, safe="")
-        runs_doc = _api_json(
-            api_url,
-            token,
-            f"/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}",
-        )
-        runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
-        if not isinstance(runs, list):
-            raise BundleArtifactError("GitHub returned a malformed workflow-run list")
-        runs = [row for row in runs if isinstance(row, dict)]
-        runs.sort(
-            key=lambda row: (str(row.get("created_at", "")), int(row.get("id") or 0)),
-            reverse=True,
-        )
+        if legacy_identity is None:
+            query = urllib.parse.urlencode({"branch": source_branch, "per_page": 100})
+            workflow_file = urllib.parse.quote(source_path.name, safe="")
+            runs_doc = _api_json(
+                api_url,
+                token,
+                f"/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}",
+            )
+            runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
+            if not isinstance(runs, list):
+                raise BundleArtifactError("GitHub returned a malformed workflow-run list")
+            runs = [row for row in runs if isinstance(row, dict)]
+            runs.sort(
+                key=lambda row: (str(row.get("created_at", "")), int(row.get("id") or 0)),
+                reverse=True,
+            )
+            runs = runs[:40]
+        else:
+            # This migration is pinned to one producer run. Resolve that run
+            # directly instead of relying on a rolling, capped workflow history.
+            pinned_run_id = legacy_identity["run_id"]
+            pinned_run = _api_json(
+                api_url,
+                token,
+                f"/repos/{repository}/actions/runs/{pinned_run_id}",
+            )
+            runs = [pinned_run] if isinstance(pinned_run, dict) else []
 
-        for run in runs[:40]:
+        for run in runs:
             run_id = str(run.get("id", ""))
             if run_id == current_run_id or not run_id.isdigit() or int(run_id) <= 0:
                 continue

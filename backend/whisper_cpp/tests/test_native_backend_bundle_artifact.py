@@ -463,7 +463,7 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                 ):
                     with mock.patch.object(MODULE, "_api_json", side_effect=[
                         {"workflow_runs": []},
-                        {"workflow_runs": [run]},
+                        run,
                         {"jobs": [job]},
                         {"artifacts": [artifact]},
                     ]) as api:
@@ -491,9 +491,9 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                     "/actions/workflows/linux-native-qualification.yml/runs?",
                     api.call_args_list[0].args[2],
                 )
-                self.assertIn(
-                    "/actions/workflows/windows-linux-native-qualification.yml/runs?",
+                self.assertEqual(
                     api.call_args_list[1].args[2],
+                    f"/repos/{self.repository}/actions/runs/{identity['run_id']}",
                 )
 
                 unpinned_artifact = dict(artifact)
@@ -505,7 +505,7 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                 ):
                     with mock.patch.object(MODULE, "_api_json", side_effect=[
                         {"workflow_runs": []},
-                        {"workflow_runs": [run]},
+                        run,
                         {"jobs": [job]},
                         {"artifacts": [unpinned_artifact]},
                     ]):
@@ -576,7 +576,7 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                 ):
                     with mock.patch.object(MODULE, "_api_json", side_effect=[
                         {"workflow_runs": []},
-                        {"workflow_runs": [run]},
+                        run,
                         {"jobs": [job]},
                         {"artifacts": [artifact]},
                     ]) as api:
@@ -604,6 +604,10 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                     "codex%2Flinux-legacy-actions-lock-exception-20261215",
                     api.call_args_list[0].args[2],
                 )
+                self.assertEqual(
+                    api.call_args_list[1].args[2],
+                    f"/repos/{self.repository}/actions/runs/{identity['run_id']}",
+                )
                 tampered_artifact = dict(artifact)
                 tampered_artifact["id"] = 99999999999
                 with mock.patch.object(
@@ -613,7 +617,7 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                 ):
                     with mock.patch.object(MODULE, "_api_json", side_effect=[
                         {"workflow_runs": []},
-                        {"workflow_runs": [run]},
+                        run,
                         {"jobs": [job]},
                         {"artifacts": [tampered_artifact]},
                     ]):

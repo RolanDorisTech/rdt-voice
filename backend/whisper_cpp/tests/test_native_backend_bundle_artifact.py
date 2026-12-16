@@ -1198,6 +1198,17 @@ class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
         job = self.orchestrator.split("  windows-x64:\n", 1)[1].split("  windows-arm64:", 1)[0]
         self.assertIn("permissions:\n      actions: read\n      contents: read", job)
 
+    def test_libc_identity_parses_platform_libc_ver_pipe_serialization(self):
+        cases = (
+            ("glibc|2.35", ("glibc", (2, 35))),
+            ("glibc|2.39", ("glibc", (2, 39))),
+            ("musl|1.2.5", ("musl", (1, 2, 5))),
+        )
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(MODULE._libc_identity(value), expected)
+        self.assertIsNone(MODULE._libc_identity(""))
+
     def test_runner_identity_remains_exact_for_provider_release_and_image_version(self):
         self.assertIn('"release": platform.release()', (ROOT / "rdt_connect/scripts/native_backend_bundle_artifact.py").read_text(encoding="utf-8"))
         self.assertIn('"image_version": os.environ.get("ImageVersion", "")', (ROOT / "rdt_connect/scripts/native_backend_bundle_artifact.py").read_text(encoding="utf-8"))

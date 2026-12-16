@@ -185,7 +185,7 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
 }
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "5af765f2af1f8bbb270cb50c25bb5de0826f2e02b4919c33b0a0ad490a49658a"
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 110528
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "68cd6b576635e42e6e752d61162ce1689f0ce2ed3da696b7b7882918c5a5a926"
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "d2720f2ec055dbe4547c1218b5ba3832b485b7134132575d3c1fb336301f58ed"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -445,7 +445,7 @@ def _libc_identity(value: Any) -> tuple[str, tuple[int, ...]] | None:
         text = str(value or "")
     text = text.strip().casefold()
     match = re.search(
-        r"([a-z][a-z0-9_-]*?)[\s:/_-]+([0-9]+(?:\.[0-9]+)+)",
+        r"([a-z][a-z0-9_-]*?)[\s:/_|-]+([0-9]+(?:\.[0-9]+)+)",
         text,
     )
     if match is None:

@@ -315,3 +315,137 @@ def test_cuda_worker_rpath_normalizer_removes_host_toolkit_and_rejects_other_abs
     malformed = run_normalizer("/usr/local/cuda-13.5/lib64:::$ORIGIN/lib")
     assert malformed.returncode != 0
     assert "empty search entry" in malformed.stderr
+
+
+
+def test_package_only_reuse_accepts_compatible_hosted_runner_image_refresh(monkeypatch):
+    import importlib.util
+    import sys
+
+    import pytest
+
+    repo_root = Path(__file__).resolve().parents[3]
+    helper_path = repo_root / "rdt_connect/scripts/native_backend_bundle_artifact.py"
+    spec = importlib.util.spec_from_file_location(
+        "rdt_bundle_artifact_runner_compatibility_test",
+        helper_path,
+    )
+    assert spec is not None and spec.loader is not None
+    helper_module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = helper_module
+    spec.loader.exec_module(helper_module)
+
+    producer_runner = {
+        "runner_os": "Linux",
+        "runner_arch": "ARM64",
+        "image_os": "ubuntu24",
+        "image_version": "20261215.1",
+        "kernel": "6.8.0-producer",
+        "libc": "glibc 2.39",
+    }
+    live_runner = {
+        "runner_os": "Linux",
+        "runner_arch": "ARM64",
+        "image_os": "ubuntu24",
+        "image_version": "20261216.1",
+        "kernel": "6.8.0-newer",
+        "libc": "glibc 2.40",
+    }
+    monkeypatch.setattr(
+        helper_module,
+        "_runner_identity",
+        lambda: live_runner,
+    )
+
+    producer_environment = {
+        "runner": producer_runner,
+        "toolchain": {"nvcc": "Cuda compilation tools, release 13.5"},
+        "configuration": {"target": "linux-ARM64"},
+    }
+    prepared = helper_module._validate_environment(
+        producer_environment,
+        "linux",
+        "ARM64",
+        allow_compatible_package_reuse_runner=True,
+    )
+
+    # The old producer environment is retained byte-for-byte in the fingerprint.
+    assert prepared["runner"] == producer_runner
+    assert prepared["toolchain"] == producer_environment["toolchain"]
+    assert prepared["configuration"] == producer_environment["configuration"]
+    assert prepared["runner"] != live_runner
+
+    # The ordinary build-input path remains tied to the current runner.
+    current_build_environment = helper_module._validate_environment(
+        producer_environment,
+        "linux",
+        "ARM64",
+    )
+    assert current_build_environment["runner"] == live_runner
+
+
+def test_package_only_reuse_rejects_incompatible_runner_abi(monkeypatch):
+    import importlib.util
+    import sys
+
+    import pytest
+
+    repo_root = Path(__file__).resolve().parents[3]
+    helper_path = repo_root / "rdt_connect/scripts/native_backend_bundle_artifact.py"
+    spec = importlib.util.spec_from_file_location(
+        "rdt_bundle_artifact_runner_abi_rejection_test",
+        helper_path,
+    )
+    assert spec is not None and spec.loader is not None
+    helper_module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = helper_module
+    spec.loader.exec_module(helper_module)
+
+    producer_runner = {
+        "runner_os": "Linux",
+        "runner_arch": "ARM64",
+        "image_os": "ubuntu24",
+        "image_version": "20261215.1",
+        "kernel": "6.8.0-producer",
+        "libc": "glibc 2.40",
+    }
+    producer_environment = {
+        "runner": producer_runner,
+        "toolchain": {"nvcc": "Cuda compilation tools, release 13.5"},
+        "configuration": {"target": "linux-ARM64"},
+    }
+
+    incompatible_runners = (
+        {
+            **producer_runner,
+            "image_version": "20261216.1",
+            "kernel": "6.8.0-newer",
+            "libc": "glibc 2.39",
+        },
+        {
+            **producer_runner,
+            "image_os": "ubuntu22",
+        },
+        {
+            **producer_runner,
+            "runner_arch": "X64",
+        },
+        {
+            **producer_runner,
+            "libc": "musl 1.2.5",
+        },
+    )
+
+    for live_runner in incompatible_runners:
+        monkeypatch.setattr(
+            helper_module,
+            "_runner_identity",
+            lambda runner=live_runner: runner,
+        )
+        with pytest.raises(helper_module.BundleArtifactError):
+            helper_module._validate_environment(
+                producer_environment,
+                "linux",
+                "ARM64",
+                allow_compatible_package_reuse_runner=True,
+            )

@@ -185,7 +185,7 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
 }
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "cef850dd06bf33e1b0139fe335b3f1c2c6f8c3bc52295573afddbd9437d2c261"
 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 109084
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "734e8131fe2b508adc793ef8630e21d8cafd8672bf22f8b293fde4307a5a6fd6"
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "a14c31e42ec730fb95ce3295d8a161ed88a784f90910223f1922fd120429a2d5"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
         "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
@@ -435,7 +435,114 @@ def _runner_identity() -> dict[str, str]:
     }
 
 
-def _validate_environment(value: Any, platform_name: str, architecture: str) -> dict[str, Any]:
+def _libc_identity(value: Any) -> tuple[str, tuple[int, ...]] | None:
+    """Parse a libc family and numeric version from runner provenance."""
+    if isinstance(value, (list, tuple)):
+        text = " ".join(str(part) for part in value)
+    else:
+        text = str(value or "")
+    text = text.strip().casefold()
+    match = re.search(
+        r"([a-z][a-z0-9_-]*?)[\s:/_-]+([0-9]+(?:\.[0-9]+)+)",
+        text,
+    )
+    if match is None:
+        return None
+    family = match.group(1).strip("-_")
+    version = tuple(int(part) for part in match.group(2).split("."))
+    return (family, version) if family and version else None
+
+
+def _validate_package_reuse_runner_compatibility(
+    producer_runner: Any,
+    live_runner: dict[str, str],
+    platform_name: str,
+    architecture: str,
+) -> None:
+    """Allow hosted-image refreshes without changing producer build provenance.
+
+    Native binaries depend on target OS/architecture and libc ABI compatibility,
+    not on an identical GitHub VM image revision or kernel release. The producer
+    runner identity remains embedded in the input fingerprint after validation.
+    """
+    if not isinstance(producer_runner, dict):
+        raise BundleArtifactError("package-only producer runner identity is missing")
+
+    expected_os = "Windows" if platform_name == "windows" else "Linux"
+    expected_arch = "X64" if architecture.casefold() == "x64" else "ARM64"
+
+    for identity_name, expected in (
+        ("runner_os", expected_os),
+        ("runner_arch", expected_arch),
+    ):
+        producer_value = producer_runner.get(identity_name)
+        live_value = live_runner.get(identity_name)
+        if (
+            not isinstance(producer_value, str)
+            or not isinstance(live_value, str)
+            or producer_value.casefold() != expected.casefold()
+            or live_value.casefold() != expected.casefold()
+        ):
+            raise BundleArtifactError(
+                f"package-only reuse runner {identity_name} does not match "
+                f"the required {expected} target"
+            )
+
+    producer_image = producer_runner.get("image_os")
+    live_image = live_runner.get("image_os")
+    if (
+        not isinstance(producer_image, str)
+        or not producer_image.strip()
+        or not isinstance(live_image, str)
+        or not live_image.strip()
+        or producer_image.casefold() != live_image.casefold()
+    ):
+        raise BundleArtifactError(
+            "package-only reuse requires the same hosted runner OS image family"
+        )
+
+    for identity_name in ("image_version", "kernel"):
+        if (
+            not isinstance(producer_runner.get(identity_name), str)
+            or not producer_runner[identity_name].strip()
+            or not isinstance(live_runner.get(identity_name), str)
+            or not live_runner[identity_name].strip()
+        ):
+            raise BundleArtifactError(
+                f"package-only runner provenance is missing {identity_name}"
+            )
+
+    producer_libc = _libc_identity(producer_runner.get("libc"))
+    live_libc = _libc_identity(live_runner.get("libc"))
+    if producer_libc is None or live_libc is None:
+        raise BundleArtifactError(
+            "package-only reuse cannot establish producer/current libc compatibility"
+        )
+
+    producer_family, producer_version = producer_libc
+    live_family, live_version = live_libc
+    if producer_family != live_family:
+        raise BundleArtifactError(
+            "package-only reuse requires the same libc implementation"
+        )
+
+    width = max(len(producer_version), len(live_version))
+    producer_version = producer_version + (0,) * (width - len(producer_version))
+    live_version = live_version + (0,) * (width - len(live_version))
+    if live_version < producer_version:
+        raise BundleArtifactError(
+            "package-only reuse rejected: current runner libc is older than "
+            "the producer bundle's libc ABI baseline"
+        )
+
+
+def _validate_environment(
+    value: Any,
+    platform_name: str,
+    architecture: str,
+    *,
+    allow_compatible_package_reuse_runner: bool = False,
+) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise BundleArtifactError("backend build environment contract must be a JSON object")
     toolchain = value.get("toolchain")
@@ -448,15 +555,32 @@ def _validate_environment(value: Any, platform_name: str, architecture: str) -> 
     for key, item in configuration.items():
         if not isinstance(key, str) or not key or not isinstance(item, (str, int, bool, list, dict)):
             raise BundleArtifactError("backend configuration contract contains an invalid field")
-    runner = _runner_identity()
-    if not runner["image_os"] or not runner["image_version"]:
+
+    live_runner = _runner_identity()
+    if not live_runner.get("image_os") or not live_runner.get("image_version"):
         raise BundleArtifactError("hosted runner ImageOS and ImageVersion are required")
+
     expected_os = "Windows" if platform_name == "windows" else "Linux"
     expected_arch = "X64" if architecture.casefold() == "x64" else "ARM64"
-    if runner["runner_os"].casefold() != expected_os.casefold():
-        raise BundleArtifactError(f"expected {expected_os} runner; got {runner['runner_os']}")
-    if runner["runner_arch"].casefold() != expected_arch.casefold():
-        raise BundleArtifactError(f"expected {expected_arch} runner; got {runner['runner_arch']}")
+    if live_runner["runner_os"].casefold() != expected_os.casefold():
+        raise BundleArtifactError(f"expected {expected_os} runner; got {live_runner['runner_os']}")
+    if live_runner["runner_arch"].casefold() != expected_arch.casefold():
+        raise BundleArtifactError(f"expected {expected_arch} runner; got {live_runner['runner_arch']}")
+
+    if allow_compatible_package_reuse_runner:
+        producer_runner = value.get("runner")
+        _validate_package_reuse_runner_compatibility(
+            producer_runner,
+            live_runner,
+            platform_name,
+            architecture,
+        )
+        # Keep the original producer identity in the normalized input document.
+        # This preserves its fingerprint and proves which machine built the workers.
+        runner = producer_runner
+    else:
+        runner = live_runner
+
     return {
         "platform": platform_name,
         "architecture": architecture,
@@ -544,7 +668,10 @@ def prepare_package_only_inputs(
 
     producer_environment = candidate_inputs.get("environment")
     current_environment = _validate_environment(
-        producer_environment, platform_name, architecture
+        producer_environment,
+        platform_name,
+        architecture,
+        allow_compatible_package_reuse_runner=True,
     )
     if current_environment != producer_environment:
         raise BundleArtifactError(

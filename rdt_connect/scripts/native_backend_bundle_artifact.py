@@ -27,6 +27,7 @@ from typing import Any
 
 SCHEMA = "rdt-connect-native-backend-bundle"
 SCHEMA_VERSION = 1
+VULKAN_SELECTOR_PATCH_PATH = "backend/whisper_cpp/worker/patches/ggml-vulkan-physical-selector-v1.patch"
 DEFAULT_WORKFLOW_PATH = ".github/workflows/windows-linux-native-qualification.yml"
 TARGETS = {
     ("linux", "x64"): "rdt-connect-backend-bundle-linux-x64",
@@ -223,13 +224,13 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
         "size_bytes": 64112,
     },
 }
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "ec728f16465c2a7d69d3cde2c414c3051f98b1020811c887b0bc402c4ac014e3"
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 123902
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "0aca8b5ef8cde4cc607174cf2c4eac89ef6c0866bb65fb3ed2086cbbfd304298"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "85e11d96bbb6a139d94aabe83930ead4292d2f4730a8b36b90ed231c131f1722"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 124366
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "f0fe9aa98b8ff6072a0a5b657c2c4f51b2aa5a80ea71c459964da9837e91547f"
 LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
     ".github/workflows/actions.lock": {
-        "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
-        "size_bytes": 6348,
+        "sha256": "997d4aa4171f4ea981363a21a8233443d5f1aaf2028668aaaca432d4e8e75311",
+        "size_bytes": 6434,
     },
     "backend/whisper_cpp/model_registry.py": {
         "sha256": "5dfad4825f6a4bfb55bd599475fd160dd857a733a6112725033bbf9d9caab487",
@@ -242,7 +243,12 @@ def source_paths_for_target(platform_name: str, architecture: str) -> list[str]:
     target = (platform_name, architecture)
     if target not in TARGETS:
         raise BundleArtifactError(f"unsupported native bundle target: {platform_name}/{architecture}")
-    return sorted(set(SOURCE_PATHS[platform_name]) | {TARGET_WORKFLOW_PATHS[target]} | set(TARGET_EXTRA_SOURCE_PATHS[target]))
+    return sorted(
+        set(SOURCE_PATHS[platform_name])
+        | {TARGET_WORKFLOW_PATHS[target]}
+        | set(TARGET_EXTRA_SOURCE_PATHS[target])
+        | {VULKAN_SELECTOR_PATCH_PATH}
+    )
 
 
 
@@ -430,6 +436,42 @@ def _source_inventory(root: pathlib.Path, source_paths: list[str]) -> list[list[
         else:
             raise BundleArtifactError(f"unsupported Git mode {mode} for {relative.as_posix()}")
         entries.append([relative.as_posix(), mode, kind, _sha256_bytes(payload), len(payload)])
+    if VULKAN_SELECTOR_PATCH_PATH in source_paths:
+        patch_path = root / VULKAN_SELECTOR_PATCH_PATH
+        if patch_path.is_symlink() or not patch_path.is_file():
+            raise BundleArtifactError(
+                "approved Vulkan selector patch is missing or unsafe: "
+                + VULKAN_SELECTOR_PATCH_PATH
+            )
+        try:
+            resolved_root = root.resolve(strict=True)
+            resolved_patch = patch_path.resolve(strict=True)
+            resolved_patch.relative_to(resolved_root)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise BundleArtifactError(
+                "approved Vulkan selector patch resolves outside the repository"
+            ) from exc
+
+        existing_patch = next(
+            (row for row in entries if row[0] == VULKAN_SELECTOR_PATCH_PATH),
+            None,
+        )
+        if existing_patch is not None:
+            if existing_patch[1] not in ("100644", "100755") or existing_patch[2] != "file":
+                raise BundleArtifactError(
+                    "approved Vulkan selector patch must be a regular tracked file"
+                )
+        else:
+            payload = resolved_patch.read_bytes()
+            mode = "100755" if resolved_patch.stat().st_mode & 0o111 else "100644"
+            entries.append([
+                VULKAN_SELECTOR_PATCH_PATH,
+                mode,
+                "file",
+                _sha256_bytes(payload),
+                len(payload),
+            ])
+
     entries.sort(key=lambda row: str(row[0]))
     if not entries:
         raise BundleArtifactError("source inventory is empty; check --source-path values")
@@ -1297,7 +1339,7 @@ def _validate_run_identity(value: Any, label: str, expected_ref: str | None = No
     if not run_id.isdigit() or int(run_id) <= 0 or not attempt.isdigit() or int(attempt) <= 0:
         raise BundleArtifactError(f"{label} run ID/attempt is invalid")
     if not isinstance(ref, str) or not ref.startswith("refs/heads/") or (expected_ref and ref != expected_ref):
-        raise BundleArtifactError(f"{label} ref does not match the required branch")
+        raise BundleArtifactError(f"{label} ref does not match the required branch (actual={ref!r}, expected={expected_ref!r})")
     if not isinstance(commit_sha, str) or len(commit_sha) != 40 or any(ch not in "0123456789abcdef" for ch in commit_sha):
         raise BundleArtifactError(f"{label} commit SHA is invalid")
     return {"run_id": run_id, "run_attempt": attempt, "ref": ref, "commit_sha": commit_sha}

@@ -3,6 +3,11 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+from hardware.first_start import (
+    _cpu_readiness_fallback_allowed,
+    _gpu_first_start_candidates,
+)
+
 from hardware.benchmark import (
     _benchmark_cohort_key,
     _build_benchmark_cohorts,
@@ -195,25 +200,32 @@ class FirstStartSchedulerGpuPriorityTests(unittest.TestCase):
             ["cuda:pci:0000:01:00.0", "vulkan:pci:0000:02:00.0"],
         )
 
-    def test_fastest_freshly_measured_cpu_can_beat_gpu_candidates(self):
-        candidates = self.candidates()
+    def test_first_start_gpu_filter_excludes_cpu_workers(self):
+        selected = _gpu_first_start_candidates(self.candidates())
+        self.assertEqual(
+            {item["provider"] for item in selected},
+            {"cuda", "vulkan"},
+        )
+        self.assertEqual(
+            {item["candidate_id"] for item in selected},
+            {"cuda:pci:0000:01:00.0", "vulkan:pci:0000:02:00.0"},
+        )
+
+    def test_first_start_comparison_measures_gpu_candidates_only(self):
+        candidates = _gpu_first_start_candidates(self.candidates())
         context = self.context()
         attempted = []
         times = {
             "vulkan:pci:0000:02:00.0": 12.0,
             "cuda:pci:0000:01:00.0": 10.0,
-            "arm-dotprod:cpu:host": 2.0,
-            "portable-cpu:cpu:host": 8.0,
         }
 
         def runner(candidate, candidate_context):
             candidate_id = candidate["candidate_id"]
             attempted.append(candidate_id)
-            return self.measurement(
-                candidate, context, times[candidate_id]
-            )
+            return self.measurement(candidate, context, times[candidate_id])
 
-        with tempfile.TemporaryDirectory(prefix="rdt-first-start-measured-winner-") as td:
+        with tempfile.TemporaryDirectory(prefix="rdt-first-start-gpu-only-") as td:
             report = run_first_start_benchmark(
                 candidates,
                 context,
@@ -224,17 +236,12 @@ class FirstStartSchedulerGpuPriorityTests(unittest.TestCase):
                 prefer_gpu_when_unmeasured=True,
             )
 
-        self.assertEqual(len(attempted), 4)
+        self.assertEqual(set(attempted), set(times))
+        self.assertEqual(len(attempted), 2)
         self.assertEqual(report["status"], "measured")
-        self.assertEqual(report["selection_kind"], "measured")
         self.assertEqual(
-            report["reason"], "fastest_qualified_median_inference"
-        )
-        self.assertEqual(
-            report["selected_candidate_id"], "arm-dotprod:cpu:host"
-        )
-        self.assertEqual(
-            report["selected_candidate"]["median_inference_ms"], 2.0
+            report["selected_candidate_id"],
+            "cuda:pci:0000:01:00.0",
         )
 
 
@@ -303,114 +310,63 @@ class FirstStartSchedulerGpuPriorityTests(unittest.TestCase):
         self.assertEqual(report["status"], "measured")
 
 
-    def test_equivalent_discrete_devices_share_one_deterministic_comparison(self):
+    def test_distinct_discrete_devices_remain_separate_benchmark_candidates(self):
         candidates = self.candidates()
         cuda = next(item for item in candidates if item["provider"] == "cuda")
         cuda.update({
-            "driver": "nvidia",
-            "driver_version": "555.42",
-            "runtime_version": "12.6",
-            "runtime_selector_kind": "cuda-ordinal",
-            "runtime_selector": "0",
-            "capability_score": 100,
+            "hardware_class": "pci:10de:2684",
+            "device_type": "discrete",
+            "dedicated_memory_bytes": 16 * 1024**3,
         })
         sibling = dict(cuda)
         sibling.update({
             "candidate_id": "cuda:pci:0000:03:00.0",
             "identity_value": "0000:03:00.0",
             "runtime_selector": "1",
-            "device": "Equivalent NVIDIA adapter",
+            "device": "Second NVIDIA adapter",
             "capability_score": 200,
-            "dedicated_memory_bytes": 4 * 1024**3,
         })
-        candidates.append(sibling)
-        context = self.context()
 
-        _, forward_representatives, _ = _build_benchmark_cohorts(
-            [cuda, sibling], context
+        cohorts, representatives, equivalent = _build_benchmark_cohorts(
+            [cuda, sibling], self.context()
         )
-        _, reverse_representatives, _ = _build_benchmark_cohorts(
-            [sibling, cuda], context
-        )
+        self.assertEqual(len(cohorts), 2)
+        self.assertEqual(len(representatives), 2)
         self.assertEqual(
-            forward_representatives[0]["candidate_id"],
-            "cuda:pci:0000:03:00.0",
+            sorted(item["candidate_id"] for item in representatives),
+            ["cuda:pci:0000:01:00.0", "cuda:pci:0000:03:00.0"],
         )
-        self.assertEqual(
-            reverse_representatives[0]["candidate_id"],
-            "cuda:pci:0000:03:00.0",
-        )
+        self.assertEqual(equivalent, [])
 
-        attempted = []
-
-        def runner(candidate, candidate_context):
-            attempted.append(candidate["candidate_id"])
-            return self.measurement(candidate, context, 10.0)
-
-        with tempfile.TemporaryDirectory(prefix="rdt-gpu-cohort-discrete-") as td:
-            report = run_first_start_benchmark(
-                candidates,
-                context,
-                runner,
-                cache_path=Path(td) / "first-start-profile.json",
-                force=True,
-                session_deadline_enabled=False,
-                prefer_gpu_when_unmeasured=True,
-            )
-
-        self.assertEqual(report["benchmarkable_candidate_count"], 5)
-        self.assertEqual(report["benchmark_comparison_count"], 4)
-        self.assertEqual(len(attempted), 4)
-        self.assertIn("cuda:pci:0000:03:00.0", attempted)
-        self.assertNotIn("cuda:pci:0000:01:00.0", attempted)
-        self.assertEqual(
-            report["equivalent_hardware_candidates"][0]["candidate_id"],
-            "cuda:pci:0000:01:00.0",
-        )
-        self.assertEqual(
-            report["equivalent_hardware_candidates"][0]["status"],
-            "equivalent_hardware_not_benchmarked",
-        )
-        self.assertEqual(report["status"], "measured")
-
-    def test_equivalent_integrated_devices_ignore_shared_memory_as_vram(self):
+    def test_distinct_integrated_devices_remain_separate_without_vram_inflation(self):
         candidates = self.candidates()
         vulkan = next(item for item in candidates if item["provider"] == "vulkan")
         vulkan.update({
-            "hardware_class": "pci:8086:46a8",
+            "hardware_class": "pci:8086:9a49",
+            "vendor_id": "8086",
+            "device_id": "9a49",
             "device_type": "integrated",
+            "device_memory_bytes": 128 * 1024**3,
             "dedicated_memory_bytes": 0,
-            "device_memory_bytes": 8 * 1024**3,
-            "driver": "intel",
-            "driver_version": "24.1",
-            "runtime_version": "1.3",
-            "runtime_selector_kind": "vulkan-ordinal",
-            "runtime_selector": "0",
-            "capability_score": 50,
         })
         sibling = dict(vulkan)
         sibling.update({
             "candidate_id": "vulkan:pci:0000:03:00.0",
             "identity_value": "0000:03:00.0",
             "runtime_selector": "1",
-            "device": "Equivalent Intel integrated adapter",
-            "device_memory_bytes": 128 * 1024**3,
-            "dedicated_memory_bytes": 0,
+            "device": "Second Intel integrated adapter",
         })
 
         cohorts, representatives, equivalent = _build_benchmark_cohorts(
-            [sibling, vulkan], self.context()
+            [vulkan, sibling], self.context()
         )
-        self.assertEqual(len(cohorts), 1)
-        self.assertEqual(len(representatives), 1)
+        self.assertEqual(len(cohorts), 2)
+        self.assertEqual(len(representatives), 2)
         self.assertEqual(
-            representatives[0]["candidate_id"],
-            "vulkan:pci:0000:02:00.0",
+            sorted(item["identity_value"] for item in representatives),
+            ["0000:02:00.0", "0000:03:00.0"],
         )
-        self.assertEqual(
-            [item["candidate_id"] for item in equivalent],
-            ["vulkan:pci:0000:03:00.0"],
-        )
+        self.assertEqual(equivalent, [])
 
     def test_provider_hardware_worker_driver_runtime_and_model_split_cohorts(self):
         candidates = self.candidates()
@@ -507,7 +463,212 @@ class FirstStartSchedulerGpuPriorityTests(unittest.TestCase):
             45.0,
         )
 
+    def test_failed_cuda_candidate_does_not_suppress_vulkan_on_same_gpu(self):
+        candidates = self.candidates()
+        cuda = next(dict(item) for item in candidates if item["provider"] == "cuda")
+        vulkan = next(dict(item) for item in candidates if item["provider"] == "vulkan")
 
+        same_gpu = {
+            "identity_kind": "pci-bdf",
+            "identity_value": cuda["identity_value"],
+            "hardware_class": cuda["hardware_class"],
+            "device_type": cuda["device_type"],
+        }
+        cuda.update(same_gpu)
+        vulkan.update(same_gpu)
+        vulkan.update({
+            "candidate_id": "vulkan:pci:0000:01:00.0",
+            "worker_variant": "vulkan",
+            "worker_sha256": "4" * 64,
+            "worker_path": "/test/rdt_whisper_worker_vulkan",
+            "runtime_selector_kind": "vulkan-ordinal",
+            "selector_kind": "vulkan-ordinal",
+            "runtime_selector_value": "0",
+            "selector_value": "0",
+            "runtime_index": 0,
+        })
+        cuda.update({
+            "runtime_selector_kind": "cuda-ordinal",
+            "selector_kind": "cuda-ordinal",
+            "runtime_selector_value": "0",
+            "selector_value": "0",
+            "runtime_index": 0,
+        })
+
+        attempted = []
+
+        def runner(candidate, context):
+            attempted.append(candidate["provider"])
+            if candidate["provider"] == "cuda":
+                raise RuntimeError("simulated_cuda_initialization_failure")
+            return self.measurement(candidate, context, 10.0)
+
+        with tempfile.TemporaryDirectory(prefix="rdt-cuda-vulkan-failover-") as tmp:
+            report = run_first_start_benchmark(
+                [cuda, vulkan],
+                self.context(),
+                runner,
+                cache_path=Path(tmp) / "profile.json",
+                force=True,
+                candidate_timeout_seconds=60.0,
+                session_deadline_enabled=False,
+                prefer_gpu_when_unmeasured=True,
+            )
+
+        self.assertEqual(attempted, ["cuda", "vulkan"])
+        self.assertEqual(
+            report["selected_candidate_id"],
+            "vulkan:pci:0000:01:00.0",
+        )
+        statuses = {
+            item["provider"]: item["status"]
+            for item in report["candidate_results"]
+        }
+        self.assertEqual(
+            statuses,
+            {"cuda": "disqualified", "vulkan": "qualified"},
+        )
+    def test_cpu_fallback_requires_verified_readiness_and_gpu_exhaustion(self):
+        self.assertTrue(
+            _cpu_readiness_fallback_allowed({"verified": True}, False)
+        )
+        self.assertFalse(
+            _cpu_readiness_fallback_allowed({"verified": True}, True)
+        )
+        self.assertFalse(
+            _cpu_readiness_fallback_allowed({"verified": False}, False)
+        )
+        self.assertFalse(
+            _cpu_readiness_fallback_allowed({}, False)
+        )
+        self.assertFalse(
+            _cpu_readiness_fallback_allowed({"verified": True}, None)
+        )
+    def test_intel_and_amd_vulkan_candidates_are_both_benchmarked(self):
+        template = next(
+            dict(item) for item in self.candidates()
+            if item["provider"] == "vulkan"
+        )
+        cpu = next(
+            dict(item) for item in self.candidates()
+            if item["candidate_id"] == "portable-cpu:cpu:host"
+        )
+        specifications = (
+            (
+                "intel-vulkan:pci:0000:03:00.0",
+                "0000:03:00.0",
+                "pci:8086:56a0",
+                "5" * 64,
+                6 * 1024**3,
+                15.0,
+            ),
+            (
+                "amd-vulkan:pci:0000:04:00.0",
+                "0000:04:00.0",
+                "pci:1002:744c",
+                "6" * 64,
+                8 * 1024**3,
+                12.0,
+            ),
+        )
+        candidates = []
+        expected_times = {}
+        for candidate_id, bdf, hardware_class, worker_hash, memory, timing in specifications:
+            candidate = dict(template)
+            candidate.update({
+                "candidate_id": candidate_id,
+                "identity_kind": "pci-bdf",
+                "identity_value": bdf,
+                "hardware_class": hardware_class,
+                "device_type": "discrete",
+                "worker_variant": "vulkan",
+                "worker_sha256": worker_hash,
+                "worker_path": f"/test/{candidate_id}",
+                "dedicated_memory_bytes": memory,
+                "eligible": True,
+            })
+            candidates.append(candidate)
+            expected_times[candidate_id] = timing
+
+        gpu_candidates = _gpu_first_start_candidates([cpu, *candidates])
+        self.assertEqual(
+            {item["candidate_id"] for item in gpu_candidates},
+            set(expected_times),
+        )
+
+        attempted = []
+        context = self.context()
+
+        def runner(candidate, candidate_context):
+            candidate_id = candidate["candidate_id"]
+            attempted.append(candidate_id)
+            return self.measurement(
+                candidate, context, expected_times[candidate_id]
+            )
+
+        with tempfile.TemporaryDirectory(prefix="rdt-intel-amd-vulkan-") as tmp:
+            report = run_first_start_benchmark(
+                gpu_candidates,
+                context,
+                runner,
+                cache_path=Path(tmp) / "profile.json",
+                force=True,
+                session_deadline_enabled=False,
+                prefer_gpu_when_unmeasured=True,
+            )
+
+        self.assertEqual(set(attempted), set(expected_times))
+        self.assertEqual(len(attempted), 2)
+        self.assertEqual(report["benchmark_comparison_count"], 2)
+        self.assertEqual(report["status"], "measured")
+        self.assertEqual(
+            {item["candidate_id"] for item in report["candidate_results"]},
+            set(expected_times),
+        )
+        self.assertTrue(
+            all(item["status"] == "qualified" for item in report["candidate_results"])
+        )
+
+
+
+
+
+def test_gpu_first_start_runtime_pipeline_keeps_identity_bound_provider_candidates():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    engine = (root / "backend/whisper_cpp/engine.py").read_text(encoding="utf-8")
+    discovery = (root / "backend/whisper_cpp/hardware/discovery.py").read_text(encoding="utf-8")
+    first_start = (root / "backend/whisper_cpp/hardware/first_start.py").read_text(encoding="utf-8")
+    benchmark = (root / "backend/whisper_cpp/hardware/benchmark.py").read_text(encoding="utf-8")
+    runner = (root / "backend/whisper_cpp/hardware/runner.py").read_text(encoding="utf-8")
+    assert "worker_candidates()" in engine
+    assert "worker_candidates()" in discovery
+    assert "_gpu_first_start_candidates" in first_start
+    for field in ("candidate_id", "provider", "identity_kind", "identity_value"):
+        assert field in first_start
+    assert "_candidate_identity_valid" in benchmark
+    assert "identity_kind" in benchmark and "identity_value" in benchmark
+    assert "benchmark_actual_device_identity_mismatch" in runner
+
+
+def test_gpu_first_start_pipeline_uses_real_inventory_and_identity_call_sites():
+    import ast
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    paths = {"engine": root / "backend/whisper_cpp/engine.py", "discovery": root / "backend/whisper_cpp/hardware/discovery.py", "first_start": root / "backend/whisper_cpp/hardware/first_start.py", "benchmark": root / "backend/whisper_cpp/hardware/benchmark.py", "runner": root / "backend/whisper_cpp/hardware/runner.py"}
+    trees = {key: ast.parse(value.read_text(encoding="utf-8")) for key, value in paths.items()}
+    definitions = lambda tree: {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    calls = lambda tree, name: any(isinstance(node, ast.Call) and ((isinstance(node.func, ast.Name) and node.func.id == name) or (isinstance(node.func, ast.Attribute) and node.func.attr == name)) for node in ast.walk(tree))
+    assert calls(trees["engine"], "worker_candidates")
+    assert calls(trees["discovery"], "worker_candidates")
+    assert "_gpu_first_start_candidates" in definitions(trees["first_start"])
+    assert calls(trees["first_start"], "_gpu_first_start_candidates")
+    assert "_candidate_identity_valid" in definitions(trees["benchmark"])
+    assert calls(trees["benchmark"], "_candidate_identity_valid")
+    first_start_literals = {node.value for node in ast.walk(trees["first_start"]) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    assert {"candidate_id", "provider", "identity_kind", "identity_value"}.issubset(first_start_literals)
+    runner_literals = {node.value for node in ast.walk(trees["runner"]) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    assert "benchmark_actual_device_identity_mismatch" in runner_literals
 
 if __name__ == "__main__":
     unittest.main()
@@ -543,3 +704,34 @@ def test_incomplete_selection_uses_first_qualified_hardware_priority_candidate()
     assert selected is not None
     assert selected["candidate_id"] == "vulkan-discrete-first"
     assert selected["median_inference_ms"] == 50.0
+
+def test_incomplete_first_start_uses_hardware_order_not_fastest_partial_median():
+    from hardware.first_start import _first_qualified_priority_candidate
+
+    candidates = [
+        {"candidate_id": "vulkan-discrete-first", "provider": "vulkan"},
+        {"candidate_id": "cuda-discrete-second", "provider": "cuda"},
+        {"candidate_id": "cpu-last", "provider": "cpu"},
+    ]
+    candidate_by_id = {
+        item["candidate_id"]: item for item in candidates
+    }
+    results = [
+        {"candidate_id": "cpu-last", "status": "qualified", "median_inference_ms": 0.1},
+        {"candidate_id": "cuda-discrete-second", "status": "qualified", "median_inference_ms": 1.0},
+        {"candidate_id": "vulkan-discrete-first", "status": "qualified", "median_inference_ms": 90.0},
+    ]
+    qualified_ids = {
+        item["candidate_id"]
+        for item in results
+        if item["status"] == "qualified"
+    }
+
+    selected = _first_qualified_priority_candidate(
+        candidate_by_id,
+        qualified_ids,
+        candidates,
+    )
+
+    assert selected is not None
+    assert selected["candidate_id"] == "vulkan-discrete-first"

@@ -51,6 +51,7 @@ def _restore_environment(previous: Mapping[str, str | None]) -> None:
             os.environ[key] = value
 
 
+
 def _set_candidate_environment(candidate: Mapping[str, Any]) -> dict[str, str | None]:
     previous = {key: os.environ.get(key) for key in _ENV_KEYS}
     try:
@@ -63,10 +64,20 @@ def _set_candidate_environment(candidate: Mapping[str, Any]) -> dict[str, str | 
         if provider == "cpu":
             if (identity_kind, identity_value) != ("cpu", "host"):
                 raise ValueError("benchmark_cpu_identity_invalid")
-        elif identity_kind != "pci-bdf" or not re.fullmatch(
-            r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]",
-            identity_value,
+        elif identity_kind == "pci-bdf":
+            if not re.fullmatch(
+                r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]",
+                identity_value,
+            ):
+                raise ValueError("benchmark_gpu_identity_invalid")
+        elif (
+            provider == "vulkan"
+            and identity_kind == "vulkan-device-uuid"
+            and re.fullmatch(r"[0-9a-f]{32}", identity_value)
+            and identity_value != "0" * 32
         ):
+            pass
+        else:
             raise ValueError("benchmark_gpu_identity_invalid")
 
         for key in _ENV_KEYS:
@@ -102,13 +113,16 @@ def _set_candidate_environment(candidate: Mapping[str, Any]) -> dict[str, str | 
                 selector_kind == "vulkan-ordinal"
                 and selector.isascii() and selector.isdecimal()
             )
+
         if not valid:
             raise ValueError("benchmark_runtime_selector_missing_or_invalid")
+
         os.environ["RDT_WHISPER_DEVICE_SELECTOR"] = selector
         return previous
     except Exception:
         _restore_environment(previous)
         raise
+
 
 
 def _validate_transcription(result: object, duration_seconds: float) -> dict[str, Any]:

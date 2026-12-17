@@ -132,6 +132,46 @@ def test_pinned_linux_arm64_bundle_allows_only_the_package_workflow_migration():
     )
 
 
+def test_legacy_bridge_rejects_pre_selector_bundle_missing_patch_input():
+    current = _input_doc("x64")
+    candidate = _producer_inputs(current)
+    selector_path = bundle.VULKAN_SELECTOR_PATCH_PATH
+
+    candidate["source_paths"] = [
+        path for path in candidate["source_paths"]
+        if path != selector_path
+    ]
+    candidate["source_inventory"] = [
+        row for row in candidate["source_inventory"]
+        if row[0] != selector_path
+    ]
+
+    stale_input_doc = {
+        "schema": bundle.SCHEMA + "-inputs",
+        "schema_version": bundle.SCHEMA_VERSION,
+        "artifact_name": bundle.TARGETS[("linux", "x64")],
+        "input_fingerprint_sha256": bundle._sha256_bytes(
+            bundle._canonical_json(candidate)
+        ),
+        "inputs": candidate,
+    }
+
+    try:
+        bundle._validate_inputs(stale_input_doc)
+    except bundle.BundleArtifactError:
+        pass
+    else:
+        raise AssertionError(
+            "pre-selector legacy candidate unexpectedly passed input validation"
+        )
+
+    assert not bundle._approved_legacy_linux_package_only_inputs_match(
+        current,
+        candidate,
+        **_kwargs("16840158652"),
+    )
+
+
 def test_current_workflow_and_helper_rows_require_exact_pinned_contents():
     for path in IGNORED:
         current = _input_doc("x64")

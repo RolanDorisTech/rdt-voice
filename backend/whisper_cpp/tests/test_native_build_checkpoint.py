@@ -133,3 +133,28 @@ class NativeBuildCheckpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+def test_windows_native_build_checkpoint_source_inventory_hashes_vulkan_selector_patch():
+    import hashlib
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    helper = root / "rdt_connect/scripts/native_build_checkpoint.py"
+    patch_rel = "backend/whisper_cpp/worker/patches/ggml-vulkan-physical-selector-v1.patch"
+    sys.path.insert(0, str(helper.parent))
+    try:
+        spec = importlib.util.spec_from_file_location("_rdt_windows_checkpoint_selector_contract", helper)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.pop(0)
+
+    rows = module._source_inventory(root)
+    matches = [row for row in rows if row.get("path") == patch_rel]
+    assert len(matches) == 1
+    expected = hashlib.sha256((root / patch_rel).read_bytes()).hexdigest()
+    assert matches[0].get("sha256") == expected

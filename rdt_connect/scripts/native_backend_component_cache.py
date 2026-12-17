@@ -20,6 +20,8 @@ from typing import Any
 
 SCHEMA = "rdt-connect-linux-worker-component-cache"
 SCHEMA_VERSION = 1
+VULKAN_SELECTOR_PATCH_PATH = "backend/whisper_cpp/worker/patches/ggml-vulkan-physical-selector-v1.patch"
+
 COMPONENTS: dict[str, dict[str, Any]] = {
     "cpu": {
         "filename": "rdt_whisper_worker",
@@ -54,6 +56,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "backend/whisper_cpp/engine-pins.json",
             "backend/whisper_cpp/scripts/verify_engine_checkout.py",
             "backend/whisper_cpp/worker",
+            VULKAN_SELECTOR_PATCH_PATH,
             "rdt_connect/scripts/prepare-linux-worker.sh",
             "rdt_connect/scripts/native_backend_component_cache.py",
             ".github/scripts/prepare-linux-worker-component.sh",
@@ -213,6 +216,32 @@ def _git_source_inventory(repo_root: pathlib.Path, source_paths: list[str]) -> l
         else:
             raise ComponentCacheError(f"unsupported Git file mode {mode}: {relative}")
         entries.append([relative, mode, kind, _sha256_bytes(payload), len(payload)])
+    if VULKAN_SELECTOR_PATCH_PATH in source_paths:
+        patch_path = root / VULKAN_SELECTOR_PATCH_PATH
+        if patch_path.is_symlink() or not patch_path.is_file():
+            raise ComponentCacheError(
+                "approved Vulkan selector patch is missing or unsafe: "
+                + VULKAN_SELECTOR_PATCH_PATH
+            )
+        try:
+            resolved_patch = patch_path.resolve(strict=True)
+            resolved_patch.relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise ComponentCacheError(
+                "approved Vulkan selector patch resolves outside the repository"
+            ) from exc
+
+        if not any(str(row[0]) == VULKAN_SELECTOR_PATCH_PATH for row in entries):
+            payload = resolved_patch.read_bytes()
+            mode = "100755" if resolved_patch.stat().st_mode & 0o111 else "100644"
+            entries.append([
+                VULKAN_SELECTOR_PATCH_PATH,
+                mode,
+                "file",
+                _sha256_bytes(payload),
+                len(payload),
+            ])
+
     entries.sort(key=lambda row: str(row[0]))
     tracked = [str(row[0]) for row in entries]
     missing = [source for source in source_paths if not any(path == source or path.startswith(source.rstrip("/") + "/") for path in tracked)]
@@ -342,7 +371,12 @@ def _context(inputs: dict[str, Any], component: str, source_inventory: list[list
     # Keep only source records under the narrow component-specific build inputs.
     selected_inventory = [
         row for row in source_inventory
-        if any(str(row[0]) == item or str(row[0]).startswith(item.rstrip("/") + "/") for item in component_paths)
+        if (component == "vulkan" or str(row[0]) != VULKAN_SELECTOR_PATCH_PATH)
+        and any(
+            str(row[0]) == item
+            or str(row[0]).startswith(item.rstrip("/") + "/")
+            for item in component_paths
+        )
     ]
     if not selected_inventory:
         raise ComponentCacheError("component source inventory is empty")

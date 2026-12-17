@@ -36,22 +36,200 @@ if(NOT DEFINED RDT_WHISPER_CPP_COMMIT OR "${RDT_WHISPER_CPP_COMMIT}" STREQUAL ""
 endif()
 
 
+set(RDT_WHISPER_CPP_SOURCE_IS_GIT FALSE)
+set(_RDT_VK_ALREADY_PATCHED FALSE)
+
 if(EXISTS "${WHISPER_CPP_SOURCE}/.git" OR IS_SYMLINK "${WHISPER_CPP_SOURCE}/.git")
   find_package(Git REQUIRED)
+  set(RDT_WHISPER_CPP_SOURCE_IS_GIT TRUE)
+  set(_RDT_VK_PATCH "${CMAKE_CURRENT_LIST_DIR}/patches/ggml-vulkan-physical-selector-v1.patch")
+
   execute_process(
-    COMMAND "${GIT_EXECUTABLE}" -C "${WHISPER_CPP_SOURCE}" rev-parse --verify HEAD
-    RESULT_VARIABLE RDT_GIT_HEAD_STATUS OUTPUT_VARIABLE RDT_GIT_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-  if(NOT RDT_GIT_HEAD_STATUS EQUAL 0 OR NOT RDT_GIT_HEAD STREQUAL RDT_PINNED_WHISPER_CPP_COMMIT)
-    message(FATAL_ERROR "WHISPER_CPP_SOURCE is not at the pinned commit ${RDT_PINNED_WHISPER_CPP_COMMIT}")
+    COMMAND "${GIT_EXECUTABLE}" -C "${WHISPER_CPP_SOURCE}" cat-file -t HEAD:ggml
+    RESULT_VARIABLE _RDT_VK_GGML_TYPE_RESULT
+    OUTPUT_VARIABLE _RDT_VK_GGML_TYPE
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
+  if(NOT _RDT_VK_GGML_TYPE_RESULT EQUAL 0)
+    message(FATAL_ERROR "Could not identify the pinned whisper.cpp GGML source layout.")
   endif()
-  execute_process(
-    COMMAND "${GIT_EXECUTABLE}" -C "${WHISPER_CPP_SOURCE}" status --porcelain --untracked-files=all
-    RESULT_VARIABLE RDT_GIT_STATUS OUTPUT_VARIABLE RDT_GIT_DIRTY OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-  if(NOT RDT_GIT_STATUS EQUAL 0 OR NOT RDT_GIT_DIRTY STREQUAL "")
-    message(FATAL_ERROR "WHISPER_CPP_SOURCE must be clean; dirty source invalidates the pinned revision")
+
+  if(_RDT_VK_GGML_TYPE STREQUAL "tree")
+    set(_RDT_VK_APPLY_ROOT "${WHISPER_CPP_SOURCE}")
+    set(_RDT_VK_SOURCE_FILE "${WHISPER_CPP_SOURCE}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+    set(_RDT_VK_EXPECTED_ROOT_STATUS " M ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+    set(_RDT_VK_DIFF_PATH "ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+    set(_RDT_VK_DIFF_SRC_PREFIX "a/")
+    set(_RDT_VK_DIFF_DST_PREFIX "b/")
+    set(_RDT_VK_APPLY_PREFIX)
+    set(_RDT_VK_GGML_IS_GITLINK FALSE)
+
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${WHISPER_CPP_SOURCE}" status --porcelain --untracked-files=all
+      RESULT_VARIABLE _RDT_VK_ROOT_STATUS_RESULT
+      OUTPUT_VARIABLE _RDT_VK_ROOT_STATUS
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(NOT _RDT_VK_ROOT_STATUS_RESULT EQUAL 0)
+      message(FATAL_ERROR "Could not validate pinned whisper.cpp source status.")
+    endif()
+
+    if(_RDT_VK_ROOT_STATUS STREQUAL "")
+      set(_RDT_VK_ALREADY_PATCHED FALSE)
+    elseif(_RDT_VK_ROOT_STATUS STREQUAL _RDT_VK_EXPECTED_ROOT_STATUS)
+      set(_RDT_VK_ALREADY_PATCHED TRUE)
+    else()
+      message(FATAL_ERROR "Pinned whisper.cpp contains changes other than the exact approved RDT Vulkan selector patch.")
+    endif()
+
+  elseif(_RDT_VK_GGML_TYPE STREQUAL "commit")
+    set(_RDT_VK_APPLY_ROOT "${WHISPER_CPP_SOURCE}/ggml")
+    set(_RDT_VK_SOURCE_FILE "${WHISPER_CPP_SOURCE}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+    set(_RDT_VK_EXPECTED_ROOT_STATUS " m ggml")
+    set(_RDT_VK_DIFF_PATH "src/ggml-vulkan/ggml-vulkan.cpp")
+    set(_RDT_VK_DIFF_SRC_PREFIX "a/ggml/")
+    set(_RDT_VK_DIFF_DST_PREFIX "b/ggml/")
+    set(_RDT_VK_APPLY_PREFIX -p2)
+    set(_RDT_VK_GGML_IS_GITLINK TRUE)
+
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${WHISPER_CPP_SOURCE}" rev-parse HEAD:ggml
+      RESULT_VARIABLE _RDT_VK_GITLINK_RESULT
+      OUTPUT_VARIABLE _RDT_VK_GITLINK_COMMIT
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}" rev-parse HEAD
+      RESULT_VARIABLE _RDT_VK_GGML_HEAD_RESULT
+      OUTPUT_VARIABLE _RDT_VK_GGML_HEAD
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(NOT _RDT_VK_GITLINK_RESULT EQUAL 0
+       OR NOT _RDT_VK_GGML_HEAD_RESULT EQUAL 0
+       OR NOT _RDT_VK_GGML_HEAD STREQUAL _RDT_VK_GITLINK_COMMIT)
+      message(FATAL_ERROR "GGML gitlink checkout does not match the pinned whisper.cpp gitlink.")
+    endif()
+
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${WHISPER_CPP_SOURCE}" status --porcelain --untracked-files=all
+      RESULT_VARIABLE _RDT_VK_ROOT_STATUS_RESULT
+      OUTPUT_VARIABLE _RDT_VK_ROOT_STATUS
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}" status --porcelain --untracked-files=all
+      RESULT_VARIABLE _RDT_VK_CHILD_STATUS_RESULT
+      OUTPUT_VARIABLE _RDT_VK_CHILD_STATUS
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(NOT _RDT_VK_ROOT_STATUS_RESULT EQUAL 0 OR NOT _RDT_VK_CHILD_STATUS_RESULT EQUAL 0)
+      message(FATAL_ERROR "Could not validate GGML gitlink worktree status.")
+    endif()
+
+    if(_RDT_VK_ROOT_STATUS STREQUAL "" AND _RDT_VK_CHILD_STATUS STREQUAL "")
+      set(_RDT_VK_ALREADY_PATCHED FALSE)
+    elseif(_RDT_VK_ROOT_STATUS STREQUAL " m ggml"
+       AND _RDT_VK_CHILD_STATUS STREQUAL " M src/ggml-vulkan/ggml-vulkan.cpp")
+      set(_RDT_VK_ALREADY_PATCHED TRUE)
+    else()
+      message(FATAL_ERROR "GGML gitlink contains changes other than the exact approved RDT Vulkan selector patch.")
+    endif()
+  else()
+    message(FATAL_ERROR "Unsupported GGML object type '${_RDT_VK_GGML_TYPE}'; refusing unknown source layout.")
+  endif()
+
+  if(NOT EXISTS "${_RDT_VK_SOURCE_FILE}")
+    message(FATAL_ERROR "Pinned Vulkan source file is missing: ${_RDT_VK_SOURCE_FILE}")
+  endif()
+
+  function(rdt_assert_exact_vulkan_selector_status)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${WHISPER_CPP_SOURCE}" status --porcelain --untracked-files=all
+      RESULT_VARIABLE _RDT_VK_CHECK_ROOT_RESULT
+      OUTPUT_VARIABLE _RDT_VK_CHECK_ROOT
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(NOT _RDT_VK_CHECK_ROOT_RESULT EQUAL 0)
+      message(FATAL_ERROR "Could not verify final whisper.cpp source status.")
+    endif()
+
+    if(_RDT_VK_GGML_IS_GITLINK)
+      execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}" status --porcelain --untracked-files=all
+        RESULT_VARIABLE _RDT_VK_CHECK_CHILD_RESULT
+        OUTPUT_VARIABLE _RDT_VK_CHECK_CHILD
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+      )
+      if(NOT _RDT_VK_CHECK_CHILD_RESULT EQUAL 0
+         OR NOT _RDT_VK_CHECK_ROOT STREQUAL " m ggml"
+         OR NOT _RDT_VK_CHECK_CHILD STREQUAL " M src/ggml-vulkan/ggml-vulkan.cpp")
+        message(FATAL_ERROR "GGML gitlink does not contain exactly the approved RDT Vulkan source modification.")
+      endif()
+    elseif(NOT _RDT_VK_CHECK_ROOT STREQUAL _RDT_VK_EXPECTED_ROOT_STATUS)
+      message(FATAL_ERROR "Pinned GGML tree does not contain exactly the approved RDT Vulkan source modification.")
+    endif()
+  endfunction()
+
+  function(rdt_verify_exact_vulkan_selector_diff)
+    if(NOT EXISTS "${_RDT_VK_PATCH}")
+      message(FATAL_ERROR "Repository-owned RDT Vulkan selector patch is missing.")
+    endif()
+    file(READ "${_RDT_VK_PATCH}" _RDT_VK_EXPECTED_DIFF)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}"
+        -c color.ui=false -c core.quotePath=false
+        diff --no-ext-diff --no-color --unified=3
+        "--src-prefix=${_RDT_VK_DIFF_SRC_PREFIX}"
+        "--dst-prefix=${_RDT_VK_DIFF_DST_PREFIX}"
+        -- "${_RDT_VK_DIFF_PATH}"
+      RESULT_VARIABLE _RDT_VK_DIFF_RESULT
+      OUTPUT_VARIABLE _RDT_VK_ACTUAL_DIFF
+      ERROR_VARIABLE _RDT_VK_DIFF_ERROR
+    )
+    if(NOT _RDT_VK_DIFF_RESULT EQUAL 0
+       OR NOT "${_RDT_VK_ACTUAL_DIFF}" STREQUAL "${_RDT_VK_EXPECTED_DIFF}")
+      message(FATAL_ERROR "Pinned GGML diff is not byte-for-byte the repository-owned RDT Vulkan patch: ${_RDT_VK_DIFF_ERROR}")
+    endif()
+
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}" apply ${_RDT_VK_APPLY_PREFIX}
+        --reverse --check --whitespace=error "${_RDT_VK_PATCH}"
+      RESULT_VARIABLE _RDT_VK_REVERSE_RESULT
+      ERROR_VARIABLE _RDT_VK_REVERSE_ERROR
+    )
+    if(NOT _RDT_VK_REVERSE_RESULT EQUAL 0)
+      message(FATAL_ERROR "RDT Vulkan selector patch failed its reverse check: ${_RDT_VK_REVERSE_ERROR}")
+    endif()
+  endfunction()
+
+  if(_RDT_VK_ALREADY_PATCHED)
+    file(READ "${_RDT_VK_SOURCE_FILE}" _RDT_VK_SOURCE_TEXT)
+    foreach(_RDT_VK_MARKER
+        "RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_V1"
+        "RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_PROC_V1"
+        "RDT_WHISPER_VULKAN_PHYSICAL_IDENTITY_V1"
+        "RDT_WHISPER_VULKAN_PHYSICAL_IDENTITY_PROC_V1"
+        "rdt_whisper_vk_physical_device_identity"
+        "rdt_whisper_vk_physical_device_index"
+        "ggml_backend_vk_reg_get_proc_address")
+      string(FIND "${_RDT_VK_SOURCE_TEXT}" "${_RDT_VK_MARKER}" _RDT_VK_MARKER_POSITION)
+      if(_RDT_VK_MARKER_POSITION EQUAL -1)
+        message(FATAL_ERROR "Existing RDT Vulkan source patch is incomplete; missing ${_RDT_VK_MARKER}.")
+      endif()
+    endforeach()
+    rdt_assert_exact_vulkan_selector_status()
+    rdt_verify_exact_vulkan_selector_diff()
   endif()
 elseif(NOT RDT_ALLOW_UNVERIFIED_SOURCE_FOR_TESTS)
-  message(FATAL_ERROR "WHISPER_CPP_SOURCE must be a clean Git checkout at the pinned revision")
+  message(FATAL_ERROR "WHISPER_CPP_SOURCE must be a Git checkout at the pinned revision")
 else()
   message(WARNING "UNVERIFIED TEST STUB ENABLED: this configuration is not eligible for a release worker")
 endif()
@@ -227,6 +405,57 @@ else()
   set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 endif()
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+if(RDT_ENABLE_VULKAN)
+  if(NOT RDT_WHISPER_CPP_SOURCE_IS_GIT)
+    message(FATAL_ERROR "RDT Vulkan selector mapping requires the pinned whisper.cpp Git checkout.")
+  endif()
+  if(NOT EXISTS "${_RDT_VK_PATCH}")
+    message(FATAL_ERROR "RDT_ENABLE_VULKAN requires the repository-owned physical-selector patch.")
+  endif()
+
+  if(NOT _RDT_VK_ALREADY_PATCHED)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}" apply ${_RDT_VK_APPLY_PREFIX}
+        --check --whitespace=error "${_RDT_VK_PATCH}"
+      RESULT_VARIABLE _RDT_VK_APPLY_CHECK_RESULT
+      ERROR_VARIABLE _RDT_VK_APPLY_CHECK_ERROR
+    )
+    if(NOT _RDT_VK_APPLY_CHECK_RESULT EQUAL 0)
+      message(FATAL_ERROR "Pinned GGML does not accept the exact RDT Vulkan selector patch: ${_RDT_VK_APPLY_CHECK_ERROR}")
+    endif()
+
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}" apply ${_RDT_VK_APPLY_PREFIX}
+        --whitespace=error "${_RDT_VK_PATCH}"
+      RESULT_VARIABLE _RDT_VK_APPLY_RESULT
+      ERROR_VARIABLE _RDT_VK_APPLY_ERROR
+    )
+    if(NOT _RDT_VK_APPLY_RESULT EQUAL 0)
+      message(FATAL_ERROR "Could not apply the RDT Vulkan selector patch: ${_RDT_VK_APPLY_ERROR}")
+    endif()
+
+    set(_RDT_VK_ALREADY_PATCHED TRUE)
+    file(READ "${_RDT_VK_SOURCE_FILE}" _RDT_VK_SOURCE_TEXT)
+    foreach(_RDT_VK_MARKER
+        "RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_V1"
+        "RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_PROC_V1"
+        "RDT_WHISPER_VULKAN_PHYSICAL_IDENTITY_V1"
+        "RDT_WHISPER_VULKAN_PHYSICAL_IDENTITY_PROC_V1"
+        "rdt_whisper_vk_physical_device_identity"
+        "rdt_whisper_vk_physical_device_index"
+        "ggml_backend_vk_reg_get_proc_address")
+      string(FIND "${_RDT_VK_SOURCE_TEXT}" "${_RDT_VK_MARKER}" _RDT_VK_MARKER_POSITION)
+      if(_RDT_VK_MARKER_POSITION EQUAL -1)
+        message(FATAL_ERROR "Applied RDT Vulkan source patch is incomplete; missing ${_RDT_VK_MARKER}.")
+      endif()
+    endforeach()
+    rdt_assert_exact_vulkan_selector_status()
+    rdt_verify_exact_vulkan_selector_diff()
+  endif()
+
+  message(STATUS "RDT Vulkan physical-device selector mapping verified")
+endif()
+
 add_subdirectory("${WHISPER_CPP_SOURCE}" whisper.cpp)
 
 if(MSVC AND CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64"

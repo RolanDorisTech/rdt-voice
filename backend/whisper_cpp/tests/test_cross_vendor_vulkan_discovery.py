@@ -164,3 +164,154 @@ def test_windows_dxgi_retains_intel_and_amd_pci_vendor_ids():
         assert adapter.device_id == expected_device
         assert adapter.pci_bdf == f"0000:0{index + 3}:00.0"
         assert adapter.hardware_signature
+
+
+def test_vulkan_uuid_flows_through_discovery_runner_ready_and_cohort(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from backend.whisper_cpp.engine import _parse_worker_ready
+    from backend.whisper_cpp.hardware.benchmark import (
+        _benchmark_cohort_key,
+        _candidate_identity_valid,
+    )
+    from backend.whisper_cpp.hardware.discovery import discover_hardware_candidates
+    from backend.whisper_cpp.hardware.runner import (
+        _restore_environment,
+        _set_candidate_environment,
+    )
+
+    worker = tmp_path / "rdt_whisper_worker_vulkan"
+    worker.write_text("placeholder", encoding="utf-8")
+    worker.chmod(0o755)
+    uuid = "1234567890abcdef1234567890abcdef"
+    output = (
+        "DEVICE\t4\tvulkan\t0\tIntel Vulkan GPU"
+        f"\tvulkan-device-uuid\t{uuid}"
+        "\t8086\t56a0\t1\t305419896\t8589934592\tdiscrete\n"
+    )
+    result = SimpleNamespace(returncode=0, stdout=output, stderr="")
+    with patch(
+        "backend.whisper_cpp.hardware.discovery.subprocess.run",
+        return_value=result,
+    ):
+        candidates = discover_hardware_candidates(
+            [worker], platform_name="linux", linux_inventory=[]
+        )
+
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate["provider"] == "vulkan"
+    assert candidate["identity_kind"] == "vulkan-device-uuid"
+    assert candidate["identity_value"] == uuid
+    assert candidate["vendor_id"] == "8086"
+    assert candidate["device_id"] == "56a0"
+    assert candidate["hardware_class"] == "pci:8086:56a0"
+    assert candidate["driver"] == "vulkan-driver-id-1"
+    assert candidate["driver_version"] == "305419896"
+    assert candidate["fallback_usable"] is True
+    assert _candidate_identity_valid(candidate)
+    assert not _candidate_identity_valid({**candidate, "provider": "cuda"})
+
+    candidate.update({
+        "worker_sha256": "c" * 64,
+        "worker_variant": "vulkan",
+        "runtime_selector": "0",
+        "runtime_selector_kind": "vulkan-ordinal",
+        "runtime_version": "1.3",
+    })
+    previous = _set_candidate_environment(candidate)
+    try:
+        ready_line = (
+            "READY\t2\tx64\twhisper.cpp/v1.9.5"
+            f"\tvulkan\tIntel Vulkan GPU\tvulkan-device-uuid\t{uuid}\n"
+        )
+        ready = _parse_worker_ready(ready_line.encode("utf-8"))
+        assert ready["identity_kind"] == "vulkan-device-uuid"
+        assert ready["identity_value"] == uuid
+
+        context = {
+            "os": "linux",
+            "architecture": "x86_64",
+            "runtime_fingerprint": "vulkan-uuid-regression",
+            "worker_build": "vulkan-uuid-regression",
+            "model_id": "test-model",
+            "model_sha256": "a" * 64,
+            "fixture_sha256": "b" * 64,
+            "repetitions": 2,
+            "language": "en",
+            "decode_config": {},
+        }
+        cohort = _benchmark_cohort_key(candidate, context)
+        assert cohort is not None
+        second = _benchmark_cohort_key({
+            **candidate,
+            "identity_value": "abcdef1234567890abcdef1234567890",
+        }, context)
+        assert second is not None and second != cohort
+    finally:
+        _restore_environment(previous)
+
+
+def test_vulkan_uuid_device_protocol_rejects_invalid_identity_and_metadata():
+    from backend.whisper_cpp.hardware.discovery import _parse_device_list
+
+    prefix = "DEVICE\t4\tvulkan\t0\tGPU\tvulkan-device-uuid\t"
+    suffix = "\t8086\t56a0\t1\t305419896\t1024\tdiscrete"
+    for invalid_uuid in (
+        "0" * 32,
+        "ABCDEF1234567890ABCDEF1234567890",
+        "1234",
+        "g" * 32,
+    ):
+        try:
+            _parse_device_list(prefix + invalid_uuid + suffix, "vulkan")
+        except ValueError as exc:
+            assert "vulkan_uuid_invalid" in str(exc)
+        else:
+            raise AssertionError("invalid Vulkan UUID was accepted")
+
+    valid_uuid = "1234567890abcdef1234567890abcdef"
+    for invalid_record in (
+        prefix + valid_uuid + "\t0000\t56a0\t1\t305419896\t1024\tdiscrete",
+        prefix + valid_uuid + "\t8086\t0000\t1\t305419896\t1024\tdiscrete",
+        prefix + valid_uuid + "\t8086\t56a0\t-1\t305419896\t1024\tdiscrete",
+    ):
+        try:
+            _parse_device_list(invalid_record, "vulkan")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid Vulkan DEVICE v4 metadata was accepted")
+
+
+def test_vulkan_device_v4_is_rejected_for_cuda():
+    from backend.whisper_cpp.hardware.discovery import _parse_device_list
+
+    record = (
+        "DEVICE\t4\tcuda\t0\tGPU\tvulkan-device-uuid"
+        "\t1234567890abcdef1234567890abcdef"
+        "\t10de\t2684\t1\t305419896\t1024\tdiscrete"
+    )
+    try:
+        _parse_device_list(record, "cuda")
+    except ValueError as exc:
+        assert "protocol_invalid" in str(exc)
+    else:
+        raise AssertionError("Vulkan DEVICE v4 was accepted for CUDA")
+
+
+def test_ready_parser_rejects_vulkan_uuid_for_cuda():
+    from backend.whisper_cpp.engine import _parse_worker_ready
+
+    line = (
+        "READY\t2\tx64\twhisper.cpp/v1.9.5"
+        "\tcuda\tNVIDIA GPU\tvulkan-device-uuid\t"
+        "1234567890abcdef1234567890abcdef\n"
+    )
+    try:
+        _parse_worker_ready(line.encode("utf-8"))
+    except RuntimeError as exc:
+        assert "device_identity_invalid" in str(exc)
+    else:
+        raise AssertionError("CUDA READY accepted Vulkan UUID identity")

@@ -33,6 +33,10 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         self._git(self.source_repo, "config", "user.email", "rdt-test@example.invalid")
         self._write(self.source_repo / "inputs" / "builder.py", "BUILD_INPUT = 'stable'\n")
         self._write(self.source_repo / "inputs" / "lock.txt", "dependency==1.0\n")
+        self._write(
+            self.source_repo / MODULE.VULKAN_SELECTOR_PATCH_PATH,
+            "RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_V1 fixture\n",
+        )
         self._git(self.source_repo, "add", "inputs")
         self._git(self.source_repo, "commit", "-m", "fixture source")
         self.commit = self._git(self.source_repo, "rev-parse", "HEAD").strip()
@@ -122,6 +126,49 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner(platform_name, architecture)):
             return MODULE.prepare_inputs(self.source_repo, platform_name, architecture, environment)
 
+    def test_untracked_selector_patch_is_hashed_and_changes_bundle_fingerprint(self):
+        targets = (
+            ("linux", "x64"),
+            ("linux", "ARM64"),
+            ("windows", "x64"),
+            ("windows", "ARM64"),
+        )
+        for platform_name, architecture in targets:
+            with self.subTest(platform=platform_name, architecture=architecture):
+                source_paths = MODULE.source_paths_for_target(platform_name, architecture)
+                self.assertIn(MODULE.VULKAN_SELECTOR_PATCH_PATH, source_paths)
+                inventory = MODULE._source_inventory(self.source_repo, source_paths)
+                rows = [
+                    row for row in inventory
+                    if row[0] == MODULE.VULKAN_SELECTOR_PATCH_PATH
+                ]
+                self.assertEqual(len(rows), 1)
+                patch_path = self.source_repo / MODULE.VULKAN_SELECTOR_PATCH_PATH
+                self.assertEqual(
+                    rows[0][3],
+                    MODULE._sha256_bytes(patch_path.read_bytes()),
+                )
+                self.assertEqual(rows[0][2], "file")
+
+        before = self._prepare("linux", "x64")
+        patch_path = self.source_repo / MODULE.VULKAN_SELECTOR_PATCH_PATH
+        self._write(patch_path, "RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_V1 changed\n")
+        after = self._prepare("linux", "x64")
+        self.assertNotEqual(
+            before["input_fingerprint_sha256"],
+            after["input_fingerprint_sha256"],
+        )
+
+    def test_selector_patch_inventory_rejects_symlink(self):
+        patch_path = self.source_repo / MODULE.VULKAN_SELECTOR_PATCH_PATH
+        patch_path.unlink()
+        outside = self.base / "outside-selector.patch"
+        self._write(outside, "outside repository\n")
+        patch_path.symlink_to(outside)
+        source_paths = MODULE.source_paths_for_target("linux", "x64")
+        with self.assertRaisesRegex(MODULE.BundleArtifactError, "missing or unsafe"):
+            MODULE._source_inventory(self.source_repo, source_paths)
+
     def _create_linux_bundle(self, root: pathlib.Path):
         backend = root / self.linux_roots[1]
         notices = root / self.linux_roots[0]
@@ -156,6 +203,17 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
     def _clone_for_staging(self):
         clone = self.base / "stage-repo"
         subprocess.run(["git", "clone", "--quiet", str(self.source_repo), str(clone)], check=True)
+
+        patch_relative = pathlib.PurePosixPath(MODULE.VULKAN_SELECTOR_PATCH_PATH)
+        source_patch = self.source_repo.joinpath(*patch_relative.parts)
+        if source_patch.is_symlink() or not source_patch.is_file():
+            raise AssertionError("staging fixture selector patch is missing or unsafe")
+
+        staged_patch = clone.joinpath(*patch_relative.parts)
+        if staged_patch.exists() or staged_patch.is_symlink():
+            raise AssertionError("staging clone unexpectedly contains selector patch")
+        staged_patch.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_patch, staged_patch)
         return clone
 
     def test_empty_regular_bundle_file_is_valid_and_invalid_metadata_is_rejected(self):
@@ -318,6 +376,25 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                 self.base / "must-not-exist.tar.gz", self.job_name,
             )
         self.assertFalse((self.base / "must-not-exist.tar.gz").exists())
+
+    def test_candidate_rejects_missing_selector_patch_in_consumer_checkout(self):
+        input_doc, manifest, manifest_path, archive = self._source_artifact("linux", "ARM64")
+        stage_repo = self._clone_for_staging()
+        selector_patch = stage_repo / MODULE.VULKAN_SELECTOR_PATCH_PATH
+        self.assertTrue(selector_patch.is_file())
+        selector_patch.unlink()
+
+        with mock.patch.object(MODULE, "_runner_identity", return_value=self._runner("linux", "ARM64")):
+            with self.assertRaisesRegex(
+                MODULE.BundleArtifactError,
+                "approved Vulkan selector patch is missing or unsafe",
+            ):
+                MODULE.verify_manifest(
+                    stage_repo, input_doc, manifest, archive,
+                    expected_run_id="100", expected_attempt="1", expected_ref=self.ref,
+                    expected_repository=self.repository, expected_job_id=self.job_id,
+                    expected_job_name=self.job_name, expected_commit_sha=self.commit,
+                )
 
     def test_candidate_rejects_source_change_in_consumer_checkout(self):
         input_doc, manifest, manifest_path, archive = self._source_artifact("linux", "ARM64")
@@ -976,6 +1053,53 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
         self.assertNotIn("build-linux-worker.sh", block)
         self.assertNotIn("cmake --build", block)
 
+    def test_cmd_stage_forwards_exact_provenance_and_consumer_ref(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        input_doc = {"inputs": {"platform": "linux", "architecture": "x64"}}
+        output_manifest = {"input_fingerprint_sha256": "c" * 64}
+        args = SimpleNamespace(
+            repo_root=Path("/repo"),
+            inputs=Path("/tmp/reuse-inputs.json"),
+            manifest=Path("/tmp/native-backend-bundle-manifest.json"),
+            archive=Path("/tmp/native-backend-bundle.tar.gz"),
+            expected_run_id="49790994006",
+            expected_attempt="1",
+            expected_ref="refs/heads/codex/linux-legacy-actions-lock-exception-20261215",
+            expected_repository="RolanDorisTech/rdt-voice",
+            expected_job_id="linux-native-qualification",
+            expected_job_name="Build and qualify Linux x64 (no publish)",
+            expected_commit_sha="908bb482133ca7440fcb4a3797b4d0bb8cde1001",
+            artifact_id="16997455196",
+            upload_directory=Path("/tmp/verified-bundle-upload"),
+            expected_consumer_ref="refs/heads/codex/linux-legacy-actions-lock-exception-20261215",
+        )
+
+        with mock.patch.object(MODULE, "_read_json", return_value=input_doc) as read_json:
+            with mock.patch.object(
+                MODULE, "stage_candidate", return_value=output_manifest
+            ) as stage_candidate:
+                self.assertEqual(MODULE.cmd_stage(args), 0)
+
+        read_json.assert_called_once_with(args.inputs)
+        stage_candidate.assert_called_once_with(
+            args.repo_root,
+            input_doc,
+            args.manifest,
+            args.archive,
+            expected_run_id=args.expected_run_id,
+            expected_attempt=args.expected_attempt,
+            expected_ref=args.expected_ref,
+            expected_repository=args.expected_repository,
+            expected_job_id=args.expected_job_id,
+            expected_job_name=args.expected_job_name,
+            expected_commit_sha=args.expected_commit_sha,
+            artifact_id=args.artifact_id,
+            upload_directory=args.upload_directory,
+            expected_consumer_ref=args.expected_consumer_ref,
+        )
+
     def test_legacy_linux_origin_requires_exact_identity_and_surviving_lineage(self):
         artifact_id = "16840158652"
         identity = MODULE.LEGACY_LINUX_PACKAGE_ONLY_REUSE[artifact_id]
@@ -1038,6 +1162,21 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                         tampered, history, artifact_id="17770001", **expected
                     )
                 )
+
+    def test_run_identity_ref_error_reports_actual_and_expected_values(self):
+        value = {
+            "run_id": "12345",
+            "run_attempt": "1",
+            "ref": "refs/heads/wrong-branch",
+            "commit_sha": "a" * 40,
+        }
+        with self.assertRaisesRegex(
+            MODULE.BundleArtifactError,
+            r"actual='refs/heads/wrong-branch'.*expected='refs/heads/required'",
+        ):
+            MODULE._validate_run_identity(
+                value, "original bundle origin", "refs/heads/required"
+            )
 
     def test_verify_manifest_accepts_pinned_legacy_origin_with_same_workflow_path_for_both_architectures(self):
         producer = {
@@ -1264,24 +1403,46 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
         self.worker_script = (ROOT / "rdt_connect/scripts/prepare-linux-worker.sh").read_text(encoding="utf-8")
 
     def test_debian_installed_backend_failure_is_reported_in_live_job_log(self):
-        diagnostic_name = "      - name: Report Debian installed-backend qualification failure" + chr(10)
-        debian_name = "      - name: Install Debian package in a clean native container and run real inference" + chr(10)
-        manifest_name = "      - name: Create Linux release identity manifest" + chr(10)
+        diagnostic_name = "      - name: Report Debian installed-backend qualification failure\n"
+        debian_name = "      - name: Install Debian package in a clean native container and run real inference\n"
+        manifest_name = "      - name: Create Linux release identity manifest\n"
+        upload_name = "      - name: Upload qualification evidence and Linux package (never model weights)\n"
+
         self.assertEqual(self.workflow.count(diagnostic_name), 1)
         self.assertEqual(self.workflow.count(debian_name), 1)
         self.assertEqual(self.workflow.count(manifest_name), 1)
+        self.assertEqual(self.workflow.count(upload_name), 1)
+
         diagnostic_position = self.workflow.index(diagnostic_name)
         self.assertLess(self.workflow.index(debian_name), diagnostic_position)
         self.assertLess(diagnostic_position, self.workflow.index(manifest_name))
         diagnostic = self.workflow.split(diagnostic_name, 1)[1].split("      - name:", 1)[0]
+
         self.assertIn("if: always()", diagnostic)
         self.assertIn("continue-on-error: true", diagnostic)
         self.assertIn("clean-container-installed-inference.json", diagnostic)
         self.assertIn("clean-container-installed-inference.backend.log", diagnostic)
-        self.assertIn("backend_log_tail", diagnostic)
+
+        for field in (
+            '"backend_log_tail"',
+            '"backend_exit_code_before_health"',
+            '"backend_launch_identity"',
+            '"backend_log_tail_on_early_exit"',
+        ):
+            self.assertIn(field, diagnostic)
+
+        self.assertIn('tail = report.get("backend_log_tail_on_early_exit")', diagnostic)
         self.assertIn("lines[-60:]", diagnostic)
         self.assertIn("bounded[-7000:]", diagnostic)
+        self.assertIn("stream.read(32768)", diagnostic)
+        self.assertIn("stream.seek(max(0, size - 32768))", diagnostic)
+        self.assertNotIn("backend_log_path.read_text", diagnostic)
         self.assertIn("Bearer [REDACTED]", diagnostic)
+
+        upload = self.workflow.split(upload_name, 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: always()", upload)
+        self.assertIn("retention-days: 90", upload)
+        self.assertIn("${{ runner.temp }}/rdt-linux-qualification/**", upload)
 
     def test_linux_package_only_run_opts_in_pinned_legacy_bundle_lookup(self):
         candidate_step = self.workflow.split(
@@ -1521,10 +1682,10 @@ class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
         self.assertNotIn("name: ${{ steps.backend-bundle-candidate.outputs.artifact_name }}", download)
         self.assertIn("steps.backend-bundle-stage.outcome != 'success'", self.linux)
 
-    def test_windows_x64_and_arm64_have_permanent_seven_day_backend_bundle_artifacts(self):
+    def test_windows_x64_and_arm64_backend_bundle_artifacts_use_90_day_staging_retention(self):
         for workflow, architecture in ((self.windows_x64, "x64"), (self.windows_arm64, "ARM64")):
             self.assertIn(f"rdt-connect-backend-bundle-windows-{architecture}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}", workflow)
-            self.assertIn("retention-days: 7", workflow)
+            self.assertIn("retention-days: 90", workflow)
             self.assertIn("name: Upload reusable native backend bundle", workflow)
             self.assertIn("id: backend-bundle-stage", workflow)
             download = workflow.split("      - name: Download reusable Windows ", 1)[1].split("      - name:", 1)[0]

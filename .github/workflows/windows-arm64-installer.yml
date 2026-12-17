@@ -232,7 +232,7 @@ jobs:
             ${{ runner.temp }}/rdt-windows-arm64-cuda/rdt_whisper_worker_cuda.exe
             ${{ runner.temp }}/rdt-windows-arm64-cuda/rdt_whisper_worker_cuda.manifest.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Stamp failure-safe ARM64 CUDA Ninja checkpoint
         id: stamp-cuda-checkpoint
@@ -804,7 +804,7 @@ jobs:
           name: rdt-windows-worker-component-arm64-cpu-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-prebuilt-worker-components/cpu/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
       - name: Prepare exact Windows ARM64 dotprod worker cache identity
         id: worker_arm64_dotprod_inputs
@@ -982,7 +982,7 @@ jobs:
           name: rdt-windows-worker-component-arm64-dotprod-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-prebuilt-worker-components/dotprod/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
       - name: Prepare exact Windows ARM64 vulkan worker cache identity
         id: worker_arm64_vulkan_inputs
@@ -1160,7 +1160,7 @@ jobs:
           name: rdt-windows-worker-component-arm64-vulkan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-prebuilt-worker-components/vulkan/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
       - name: Preserve Windows ARM64 CMake build progress after independent component attempts
         id: native_build_checkpoint_stamp
@@ -1295,7 +1295,7 @@ jobs:
           name: rdt-connect-backend-bundle-windows-ARM64-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
 
       - name: Upload Windows ARM64 native worker diagnostics
@@ -1307,7 +1307,7 @@ jobs:
             ${{ runner.temp }}/rdt-ARM64-worker-*.log
             ${{ runner.temp }}/rdt-ARM64-worker-*-cmake-diagnostics/**
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90
 
       - name: Install frontend dependencies
         working-directory: rdt_connect
@@ -1315,11 +1315,11 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { throw 'Windows frontend dependency installation failed.' }
-      - name: Stamp isolated Windows build version (2A07 namespace)
+      - name: Stamp isolated Windows build version (2A08 namespace)
         working-directory: rdt_connect
         shell: pwsh
         run: |
-          node scripts/stamp-platform-build.cjs windows 2A07
+          node scripts/stamp-platform-build.cjs windows 2A08
           if ($LASTEXITCODE -ne 0) { throw 'Windows build marker/version stamping failed.' }
           node scripts/test-platform-build-stamping.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
@@ -1453,7 +1453,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          retention-days: 7
+          retention-days: 90
           name: rdt-windows-arm64-installed-qualification-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-windows-arm64-installed/
           if-no-files-found: warn
@@ -1597,7 +1597,7 @@ jobs:
           foreach ($item in $installers) { $assets += @($item.FullName, ($item.FullName + '.sha256'), ($item.FullName + '.sig'), ($item.FullName + '.sig.sha256')) }
           $arguments = @(
             'rdt_connect/scripts/release_artifact_manifest.py',
-            '--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A07',
+            '--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A08',
             '--tauri-config', 'rdt_connect/src-tauri/tauri.conf.json',
             '--repository', $env:GITHUB_REPOSITORY, '--source-sha', $env:GITHUB_SHA,
             '--source-ref', $env:GITHUB_REF, '--run-id', $env:GITHUB_RUN_ID,
@@ -1621,7 +1621,7 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-ARM64-DISTRIBUTION.zip
             ${{ runner.temp }}/RDT-Connect-Windows-ARM64-DISTRIBUTION.zip.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Upload Windows pre-install guide artifact
         uses: actions/upload-artifact@v7.0.2
@@ -1631,7 +1631,7 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Upload test installer artifact
         uses: actions/upload-artifact@v7.0.2
@@ -1643,7 +1643,7 @@ jobs:
             rdt_connect/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
             rdt_connect/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Upload Windows ARM64 release identity manifest
         uses: actions/upload-artifact@v7.0.2
@@ -1651,7 +1651,7 @@ jobs:
           name: rdt-connect-windows-arm64-release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-release-manifest/release-manifest.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
       - name: Upload Windows ARM64 failure diagnostics and partial packages
         if: failure()
         uses: actions/upload-artifact@v7.0.2
@@ -1666,4 +1666,4 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-ARM64-DISTRIBUTION.zip*
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip*
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90

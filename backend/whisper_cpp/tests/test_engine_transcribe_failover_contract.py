@@ -189,6 +189,67 @@ class EngineTranscribeFailoverContractTests(unittest.TestCase):
         self.assertNotIn("partial", result["text"])
         self.assertEqual(len(self.demotions), 1)
 
+    def test_post_inference_profile_recheck_failure_skips_candidate_and_replays_complete_request(self):
+        cuda_key = str(self.cuda.resolve())
+        vulkan_key = str(self.vulkan.resolve())
+        self.send_behaviors[cuda_key] = [
+            lambda request_id: self._success(
+                request_id, "untrusted-profile-mismatch-result"
+            )
+        ]
+        self.send_behaviors[vulkan_key] = [
+            lambda request_id: self._success(
+                request_id, "verified-vulkan-result"
+            )
+        ]
+
+        recheck_calls = []
+
+        def reject_first_profile_recheck(_elapsed_ms):
+            recheck_calls.append(len(recheck_calls) + 1)
+            if len(recheck_calls) == 1:
+                raise RuntimeError("first_start_profile_identity_changed")
+
+        self.engine._record_successful_inference = reject_first_profile_recheck
+        result = self._run()
+
+        self.assertEqual(self.start_calls, [cuda_key, vulkan_key])
+        self.assertEqual(self.send_calls, [cuda_key, vulkan_key])
+        self.assertEqual(len(recheck_calls), 2)
+        self.assertEqual(result["text"], "verified-vulkan-result")
+        self.assertNotIn("untrusted-profile-mismatch-result", result["text"])
+        self.assertIn(cuda_key, self.engine._bad_worker_paths)
+        self.assertEqual(self.demotions, [])
+
+    def test_saved_profile_integrity_errors_are_unavailable_candidate_failures(self):
+        integrity_errors = (
+            "first_start_profile_worker_exited_after_inference",
+            "first_start_profile_worker_path_changed",
+            "first_start_profile_worker_hash_changed",
+            "first_start_profile_provider_changed",
+            "first_start_profile_variant_changed",
+            "first_start_profile_identity_changed",
+        )
+        unrelated_errors = (
+            "worker_inference_failed",
+            "worker_out_of_memory",
+            "worker_transcription_timeout",
+            "invalid_audio",
+            "request_cancelled",
+        )
+
+        for reason in integrity_errors:
+            with self.subTest(reason=reason):
+                self.assertTrue(
+                    self.engine._is_unavailable_candidate_failure(reason)
+                )
+
+        for reason in unrelated_errors:
+            with self.subTest(reason=reason):
+                self.assertFalse(
+                    self.engine._is_unavailable_candidate_failure(reason)
+                )
+
     def test_invalid_audio_is_not_replayed_or_failed_over(self):
         cuda_key = str(self.cuda.resolve())
         self.send_behaviors[cuda_key] = [

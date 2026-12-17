@@ -357,3 +357,38 @@ class WorkflowReliabilityPolicyContract(unittest.TestCase):
             "Artifact uploads need explicit retention between 1 and 90 days:\n"
             + "\n".join(failures),
         )
+
+class PublicReleaseStagingRetentionContract(unittest.TestCase):
+    """Keep all four Windows/Linux qualification artifact groups available for review."""
+
+    def test_all_windows_linux_qualification_uploads_retain_for_90_days(self):
+        root = Path(__file__).resolve().parents[3]
+        expected_uploads = {
+            ".github/workflows/windows-x64-installer.yml": 12,
+            ".github/workflows/windows-arm64-installer.yml": 12,
+            ".github/workflows/linux-native-qualification.yml": 3,
+        }
+        failures = []
+
+        for relative, expected_count in expected_uploads.items():
+            content = (root / relative).read_text(encoding="utf-8")
+            lines = content.splitlines()
+            upload_count = sum(
+                line.strip().startswith("uses: actions/upload-artifact@")
+                for line in lines
+            )
+            retention_values = [
+                line.split(":", 1)[1].strip()
+                for line in lines
+                if line.strip().startswith("retention-days:")
+            ]
+            if upload_count != expected_count or retention_values != ["90"] * expected_count:
+                failures.append(
+                    f"{relative}: uploads={upload_count}, retention={retention_values}"
+                )
+
+        self.assertFalse(
+            failures,
+            "All Windows/Linux qualification uploads must use 90-day staging retention: "
+            + "; ".join(failures),
+        )

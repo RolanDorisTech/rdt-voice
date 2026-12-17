@@ -719,6 +719,7 @@ try {
         minimum_transcript_content_characters = $minimumTranscriptContentCharacters
         transcript_content_quality_verified = $transcriptContentQualityVerified
         segment_count = $segments.Count
+        segment_timestamps_checked = $false
         segment_timestamps_valid = $false
         audio_duration_seconds = $audioDurationSeconds
         transcript_text_recorded = $false
@@ -731,6 +732,7 @@ try {
     if ($segments.Count -eq 0) {
         throw "INSTALLED_CPU_TRANSCRIPTION_SEGMENTS_MISSING"
     }
+    $report.transcription["segment_timestamps_checked"] = $true
     foreach ($segment in $segments) {
         $startValue = 0.0
         $endValue = 0.0

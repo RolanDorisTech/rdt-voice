@@ -136,10 +136,14 @@ def source_paths_for_component(
     worker_root = root / "backend/whisper_cpp/worker"
     if worker_root.is_symlink() or not worker_root.is_dir():
         raise SystemExit("native worker source directory is missing or unsafe")
+    selector_patch = "backend/whisper_cpp/worker/patches/ggml-vulkan-physical-selector-v1.patch"
     for path in worker_root.rglob("*"):
         if path.is_symlink():
             raise SystemExit(f"worker source tree contains a symlink: {path}")
         if path.is_file():
+            relative = path.relative_to(root).as_posix()
+            if component != "vulkan" and relative == selector_patch:
+                continue
             paths.add(path)
 
     if component == "cuda":

@@ -98,6 +98,19 @@ class LinuxWorkerComponentCacheWorkflowTests(unittest.TestCase):
         self.assertIn('"runner": dict(runner)', self.cache_helper)
         self.assertIn('"dpkg_inventory_sha256"', self.cache_helper)
 
+    def test_vulkan_selector_patch_is_only_a_vulkan_component_input(self) -> None:
+        for component in ("cpu", "cuda", "vulkan", "dotprod"):
+            start = self.cache_helper.index(f'    "{component}": {{')
+            block = self.cache_helper[start:self.cache_helper.index('    },', start)]
+            if component == "vulkan":
+                self.assertIn("VULKAN_SELECTOR_PATCH_PATH", block)
+            else:
+                self.assertNotIn("VULKAN_SELECTOR_PATCH_PATH", block)
+
+        self.assertIn('component == "vulkan"', self.cache_helper)
+        self.assertIn("str(row[0]) != VULKAN_SELECTOR_PATCH_PATH", self.cache_helper)
+        self.assertIn("approved Vulkan selector patch is missing or unsafe", self.cache_helper)
+
     def test_single_variant_mode_preserves_default_all_mode_and_rejects_bad_selection(self) -> None:
         self.assertIn('ONLY_VARIANT="${RDT_ONLY_VARIANT:-all}"', self.variant_script)
         self.assertIn("all|cpu|cuda|vulkan|dotprod", self.variant_script)
@@ -166,6 +179,24 @@ class LinuxWorkerComponentCacheWorkflowTests(unittest.TestCase):
     def test_linux_workflow_does_not_pipe_build_or_test_output_through_tee(self) -> None:
         self.assertNotIn("2>&1 | tee", self.workflow)
 
+
+    def test_linux_worker_component_output_matches_bundle_staging_directory(self) -> None:
+        helper = (ROOT / ".github/scripts/prepare-linux-worker-component.sh").read_text(encoding="utf-8")
+        builder = (ROOT / "backend/whisper_cpp/scripts/build-linux-worker.sh").read_text(encoding="utf-8")
+        bundler = (ROOT / "rdt_connect/scripts/prepare-linux-bundle.sh").read_text(encoding="utf-8")
+        self.assertIn("VARIANTS_ROOT=" + chr(34) + "$RUNNER_TEMP/rdt-linux-workers/variants" + chr(34), helper)
+        self.assertIn("RDT_LINUX_WORKER_VARIANTS_DIR=" + chr(34) + "$RUNNER_TEMP/rdt-linux-workers/variants" + chr(34), self.workflow)
+        self.assertIn("VARIANT_DIR=" + chr(34) + "${RDT_LINUX_WORKER_VARIANTS_DIR:-", bundler)
+        self.assertIn("for variant in cuda vulkan dotprod; do", bundler)
+        self.assertIn("RDT_ONLY_VARIANT=" + chr(34) + "$COMPONENT" + chr(34), helper)
+        self.assertIn("BUILT_WORKER=" + chr(34) + "$BUILD_ROOT/variants/$WORKER_NAME" + chr(34), helper)
+        self.assertIn("install -m 0755 " + chr(34) + "$BUILT_WORKER" + chr(34) + " " + chr(34) + "$WORKER" + chr(34), helper)
+        self.assertIn("-DRDT_ENABLE_VULKAN=" + chr(34) + "$vulkan" + chr(34), builder)
+        self.assertIn("-DRDT_ENABLE_ARM_DOTPROD=" + chr(34) + "$dotprod" + chr(34), builder)
+        for component, worker in (("cuda", "rdt_whisper_worker_cuda"), ("vulkan", "rdt_whisper_worker_vulkan"), ("dotprod", "rdt_whisper_worker_dotprod")): self.assertIn(f"WORKER_NAME={worker}", helper)
+        for component in ("cuda", "vulkan", "dotprod"): self.assertIn(f"prepare-linux-worker-component.sh {component}", self.workflow)
+        self.assertIn("test -x " + chr(34) + "${STAGE_ROOT}/rdt_whisper_worker_vulkan" + chr(34), bundler)
+        self.assertIn("test -x " + chr(34) + "${STAGE_ROOT}/rdt_whisper_worker_dotprod" + chr(34), bundler)
 
 if __name__ == "__main__":
     unittest.main()

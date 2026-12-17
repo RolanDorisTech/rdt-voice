@@ -1,0 +1,96 @@
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 5587dfc..057ad21 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -335,6 +335,66 @@ static bool vk_instance_initialized = false;
+
+ vk_instance_t vk_instance;
+
++// RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_V1
++static size_t rdt_whisper_vk_physical_device_index(size_t backend_device_index) {
++    if (backend_device_index >= vk_instance.device_indices.size()) {
++        return static_cast<size_t>(-1);
++    }
++    return vk_instance.device_indices[backend_device_index];
++}
++
++// RDT_WHISPER_VULKAN_PHYSICAL_IDENTITY_V1
++static bool rdt_whisper_vk_physical_device_identity(
++        size_t backend_device_index,
++        uint8_t * device_uuid,
++        uint32_t * vendor_id,
++        uint32_t * device_id,
++        uint32_t * driver_id,
++        uint32_t * driver_version) {
++    if (backend_device_index >= vk_instance.device_indices.size() ||
++        device_uuid == nullptr || vendor_id == nullptr || device_id == nullptr ||
++        driver_id == nullptr || driver_version == nullptr) {
++        return false;
++    }
++
++    const size_t physical_index = vk_instance.device_indices[backend_device_index];
++    const std::vector<vk::PhysicalDevice> devices =
++        vk_instance.instance.enumeratePhysicalDevices();
++    if (physical_index >= devices.size()) {
++        return false;
++    }
++
++    vk::PhysicalDeviceProperties2 properties = {};
++    vk::PhysicalDeviceDriverProperties driver_properties = {};
++    vk::PhysicalDeviceIDProperties identity_properties = {};
++    properties.pNext = &driver_properties;
++    driver_properties.pNext = &identity_properties;
++    devices[physical_index].getProperties2(&properties);
++
++    // RDT benchmark hardware classes require real 16-bit PCI identifiers.
++    if (properties.properties.vendorID == 0 ||
++        properties.properties.vendorID > 0xffffU ||
++        properties.properties.deviceID == 0 ||
++        properties.properties.deviceID > 0xffffU) {
++        return false;
++    }
++
++    bool uuid_nonzero = false;
++    for (uint32_t i = 0; i < VK_UUID_SIZE; ++i) {
++        device_uuid[i] = identity_properties.deviceUUID[i];
++        uuid_nonzero = uuid_nonzero || device_uuid[i] != 0;
++    }
++    if (!uuid_nonzero) {
++        return false;
++    }
++
++    *vendor_id = properties.properties.vendorID;
++    *device_id = properties.properties.deviceID;
++    *driver_id = static_cast<uint32_t>(driver_properties.driverID);
++    *driver_version = properties.properties.driverVersion;
++    return true;
++}
++
+ static VkDeviceSize ggml_vk_get_max_buffer_range(const ggml_backend_vk_context * ctx, const vk_buffer &buf, const VkDeviceSize offset) {
+     const VkDeviceSize range = std::min(VkDeviceSize{buf->size - offset},
+                                         VkDeviceSize{ctx->device->properties.limits.maxStorageBufferRange});
+@@ -16157,11 +16217,23 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
+     return devices[device];
+ }
+
++// RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_PROC_V1
++// RDT_WHISPER_VULKAN_PHYSICAL_IDENTITY_PROC_V1
++static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t, const char * name) {
++    if (name != nullptr && strcmp(name, "rdt_whisper_vk_physical_device_index") == 0) {
++        return reinterpret_cast<void *>(rdt_whisper_vk_physical_device_index);
++    }
++    if (name != nullptr && strcmp(name, "rdt_whisper_vk_physical_device_identity") == 0) {
++        return reinterpret_cast<void *>(rdt_whisper_vk_physical_device_identity);
++    }
++    return nullptr;
++}
++
+ static const struct ggml_backend_reg_i ggml_backend_vk_reg_i = {
+     /* .get_name         = */ ggml_backend_vk_reg_get_name,
+     /* .get_device_count = */ ggml_backend_vk_reg_get_device_count,
+     /* .get_device       = */ ggml_backend_vk_reg_get_device,
+-    /* .get_proc_address = */ NULL,
++    /* .get_proc_address = */ ggml_backend_vk_reg_get_proc_address,
+ };
+
+ ggml_backend_reg_t ggml_backend_vk_reg() {

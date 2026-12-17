@@ -320,6 +320,57 @@ struct ProviderInfo {
     std::string identity_value;
 };
 
+#if defined(RDT_ENABLE_VULKAN) && RDT_ENABLE_VULKAN
+static bool rdt_vulkan_get_physical_identity(
+        ggml_backend_reg_t registry,
+        size_t backend_index,
+        std::uint8_t * uuid,
+        std::uint32_t * vendor_id,
+        std::uint32_t * device_id,
+        std::uint32_t * driver_id,
+        std::uint32_t * driver_version) {
+    using identity_fn = bool (*)(
+        size_t, std::uint8_t *, std::uint32_t *, std::uint32_t *,
+        std::uint32_t *, std::uint32_t *);
+    auto get_identity = reinterpret_cast<identity_fn>(
+        ggml_backend_reg_get_proc_address(
+            registry, "rdt_whisper_vk_physical_device_identity"));
+    return get_identity != nullptr &&
+        get_identity(backend_index, uuid, vendor_id, device_id,
+                     driver_id, driver_version);
+}
+
+static bool rdt_vulkan_uuid_nonzero(const std::uint8_t * uuid) {
+    if (uuid == nullptr) return false;
+    for (std::size_t i = 0; i < 16; ++i) {
+        if (uuid[i] != 0) return true;
+    }
+    return false;
+}
+
+static std::string rdt_vulkan_uuid_hex(const std::uint8_t * uuid) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(32);
+    for (std::size_t i = 0; i < 16; ++i) {
+        result.push_back(digits[(uuid[i] >> 4) & 0x0f]);
+        result.push_back(digits[uuid[i] & 0x0f]);
+    }
+    return result;
+}
+
+static std::string rdt_vulkan_pci_id_hex(std::uint32_t value) {
+    static constexpr char digits[] = "0123456789abcdef";
+    if (value > 0xffffU) return "0000";
+    std::string result(4, '0');
+    for (int i = 3; i >= 0; --i) {
+        result[static_cast<std::size_t>(i)] = digits[value & 0x0fU];
+        value >>= 4;
+    }
+    return result;
+}
+#endif
+
 static bool select_provider(ProviderInfo &out) {
 #if defined(RDT_ENABLE_CUDA) && RDT_ENABLE_CUDA
     const char *registry_name = "CUDA";
@@ -340,11 +391,13 @@ static bool select_provider(ProviderInfo &out) {
     if (!reg) return false;
 
     ggml_backend_dev_t selected = nullptr;
+    size_t selected_index = 0;
     for (auto wanted_type : {GGML_BACKEND_DEVICE_TYPE_GPU, GGML_BACKEND_DEVICE_TYPE_IGPU}) {
         for (size_t i = 0; i < ggml_backend_reg_dev_count(reg); ++i) {
             ggml_backend_dev_t dev = ggml_backend_reg_dev_get(reg, i);
             if (dev && ggml_backend_dev_type(dev) == wanted_type) {
                 selected = dev;
+                selected_index = i;
                 break;
             }
         }
@@ -365,6 +418,24 @@ static bool select_provider(ProviderInfo &out) {
                        out.identity_value.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     }
+
+#if defined(RDT_ENABLE_VULKAN) && RDT_ENABLE_VULKAN
+    if (out.provider == "vulkan" && out.identity_kind != "pci-bdf") {
+        std::uint8_t uuid[16] = {};
+        std::uint32_t vendor_id = 0;
+        std::uint32_t device_id = 0;
+        std::uint32_t driver_id = 0;
+        std::uint32_t driver_version = 0;
+        if (!rdt_vulkan_get_physical_identity(
+                reg, selected_index, uuid, &vendor_id, &device_id,
+                &driver_id, &driver_version) ||
+            !rdt_vulkan_uuid_nonzero(uuid)) {
+            return false;
+        }
+        out.identity_kind = "vulkan-device-uuid";
+        out.identity_value = rdt_vulkan_uuid_hex(uuid);
+    }
+#endif
 
     const char *description = ggml_backend_dev_description(selected);
     const char *name = ggml_backend_dev_name(selected);
@@ -435,6 +506,16 @@ static int list_provider_devices() {
 
         std::string identity_kind = "unavailable";
         std::string identity_value = "-";
+#if defined(RDT_ENABLE_VULKAN) && RDT_ENABLE_VULKAN
+        std::uint8_t vulkan_uuid[16] = {};
+        std::uint32_t vulkan_vendor_id = 0;
+        std::uint32_t vulkan_device_id = 0;
+        std::uint32_t vulkan_driver_id = 0;
+        std::uint32_t vulkan_driver_version = 0;
+        const bool have_vulkan_identity = rdt_vulkan_get_physical_identity(
+            registry, index, vulkan_uuid, &vulkan_vendor_id, &vulkan_device_id,
+            &vulkan_driver_id, &vulkan_driver_version);
+#endif
         if (props.device_id && std::regex_match(props.device_id, pci_bdf)) {
             identity_kind = "pci-bdf";
             identity_value = props.device_id;
@@ -443,6 +524,11 @@ static int list_provider_devices() {
                 identity_value.begin(),
                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); }
             );
+#if defined(RDT_ENABLE_VULKAN) && RDT_ENABLE_VULKAN
+        } else if (have_vulkan_identity && rdt_vulkan_uuid_nonzero(vulkan_uuid)) {
+            identity_kind = "vulkan-device-uuid";
+            identity_value = rdt_vulkan_uuid_hex(vulkan_uuid);
+#endif
         }
 
         size_t selector_index = index;
@@ -461,6 +547,31 @@ static int list_provider_devices() {
             rdt_device_type = "integrated";
         }
 
+#if defined(RDT_ENABLE_VULKAN) && RDT_ENABLE_VULKAN
+        if (have_vulkan_identity) {
+            std::cout << "DEVICE\t4\t" << provider_name
+                      << "\t" << selector_index
+                      << "\t" << safe_device_field(props.name)
+                      << "\t" << identity_kind
+                      << "\t" << identity_value
+                      << "\t" << rdt_vulkan_pci_id_hex(vulkan_vendor_id)
+                      << "\t" << rdt_vulkan_pci_id_hex(vulkan_device_id)
+                      << "\t" << vulkan_driver_id
+                      << "\t" << vulkan_driver_version
+                      << "\t" << props.memory_total
+                      << "\t" << rdt_device_type
+                      << std::endl;
+        } else {
+            std::cout << "DEVICE\t3\t" << provider_name
+                      << "\t" << selector_index
+                      << "\t" << safe_device_field(props.name)
+                      << "\t" << identity_kind
+                      << "\t" << identity_value
+                      << "\t" << props.memory_total
+                      << "\t" << rdt_device_type
+                      << std::endl;
+        }
+#else
         std::cout << "DEVICE\t3\t" << provider_name
                   << "\t" << selector_index
                   << "\t" << safe_device_field(props.name)
@@ -469,6 +580,7 @@ static int list_provider_devices() {
                   << "\t" << props.memory_total
                   << "\t" << rdt_device_type
                   << std::endl;
+#endif
         ++emitted;
     }
 

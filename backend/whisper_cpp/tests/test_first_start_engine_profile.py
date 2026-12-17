@@ -64,15 +64,20 @@ class FirstStartEngineProfileTests(unittest.TestCase):
 
     def _current_runtime_identity(self):
         document = json.loads(self.report_path.read_text(encoding="utf-8"))
-        saved = document["engine_profile"]["selected_runtime"]
+        profile = document.get("engine_profile")
+        if not isinstance(profile, dict):
+            profile = document.get("partial_engine_profile")
+        if not isinstance(profile, dict):
+            raise AssertionError("test report has no engine profile")
+        saved = profile["selected_runtime"]
         candidate = dict(saved)
         worker_path = Path(str(saved.get("worker_path") or ""))
         if worker_path.is_file():
             candidate["worker_path"] = str(worker_path.resolve())
             candidate["worker_sha256"] = self._sha256(worker_path)
         return {
-            "runtime_fingerprint": document["engine_profile"]["runtime_fingerprint"],
-            "worker_build": document["engine_profile"]["worker_build"],
+            "runtime_fingerprint": profile["runtime_fingerprint"],
+            "worker_build": profile["worker_build"],
             "candidates": [candidate],
         }
 
@@ -106,6 +111,33 @@ class FirstStartEngineProfileTests(unittest.TestCase):
         self.assertEqual(selected["worker_path"], str(self.worker_path.resolve()))
         self.assertEqual(selected["provider"], "cuda")
         self.assertEqual(selected["identity_value"], "0000:01:00.0")
+
+
+    def test_accepts_incomplete_priority_fallback_profile_after_full_validation(self):
+        self._write_report()
+        document = json.loads(
+            self.report_path.read_text(encoding="utf-8")
+        )
+        profile = document["engine_profile"]
+        profile["selection_kind"] = "priority_fallback"
+        self.report_path.write_text(
+            json.dumps({
+                "completed": False,
+                "partial_engine_profile": profile,
+            }),
+            encoding="utf-8",
+        )
+
+        selected, reason = self._load()
+
+        self.assertIsNone(reason)
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected["provider"], "cuda")
+        self.assertEqual(selected["identity_value"], "0000:01:00.0")
+        self.assertEqual(
+            selected["worker_path"],
+            str(self.worker_path.resolve()),
+        )
 
     def test_rejects_worker_hash_changed_after_benchmark(self):
         self._write_report()

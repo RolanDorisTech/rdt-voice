@@ -62,6 +62,28 @@ class WindowsNativeWorkerComponentArtifactTests(unittest.TestCase):
         self.assertNotIn(".github/workflows/windows-arm64-installer.yml", arm64)
         self.assertNotIn(".github/workflows/windows-x64-installer.yml", arm64)
 
+    def test_vulkan_selector_patch_is_vulkan_only_source_input(self) -> None:
+        selector_patch = "backend/whisper_cpp/worker/patches/ggml-vulkan-physical-selector-v1.patch"
+        for architecture in ("x64", "ARM64"):
+            vulkan_paths = {
+                record["path"]
+                for record in artifact.source_inventory(ROOT, "vulkan", architecture)
+            }
+            self.assertIn(selector_patch, vulkan_paths)
+            for component in ("cpu",):
+                component_paths = {
+                    record["path"]
+                    for record in artifact.source_inventory(ROOT, component, architecture)
+                }
+                self.assertNotIn(selector_patch, component_paths)
+
+        self.assertNotIn(selector_patch, {record["path"] for record in artifact.source_inventory(ROOT, "cuda", "x64")})
+        dotprod_paths = {
+            record["path"]
+            for record in artifact.source_inventory(ROOT, "dotprod", "ARM64")
+        }
+        self.assertNotIn(selector_patch, dotprod_paths)
+
     def test_cpu_fingerprint_excludes_cuda_and_vulkan_sdk_identities(self) -> None:
         doc = self.base_inputs("x64", "cpu")
         inputs = artifact.validate_inputs(doc)["inputs"]

@@ -67,6 +67,48 @@ def process_tree_rss_kib(root_pid: int) -> int:
     return sum(rss.get(pid, 0) for pid in selected)
 
 
+def _read_backend_log_tail(log_path, *, max_lines=20, max_chars=4800):
+    """Read the newest diagnostic lines with bounded memory."""
+    if max_lines <= 0 or max_chars <= 0:
+        return ""
+
+    lines = []
+    max_line_chars = min(300, max_chars)
+    try:
+        with log_path.open("r", encoding="utf-8", errors="replace") as stream:
+            while True:
+                line_prefix = ""
+                saw_data = False
+
+                while True:
+                    chunk = stream.readline(4096)
+                    if not chunk:
+                        break
+
+                    saw_data = True
+                    if len(line_prefix) < max_line_chars:
+                        remaining = max_line_chars - len(line_prefix)
+                        line_prefix += chunk[:remaining]
+
+                    if chunk.endswith("\n"):
+                        break
+
+                if not saw_data:
+                    break
+
+                lines.append(line_prefix.rstrip("\r\n"))
+                if len(lines) > max_lines:
+                    lines.pop(0)
+
+    except OSError as exc:
+        return f"<backend log unavailable: {type(exc).__name__}>"
+
+    while lines and len("\n".join(lines)) > max_chars:
+        lines.pop(0)
+
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", type=Path, required=True, help="packaged rdt_voice_backend executable")
@@ -150,9 +192,30 @@ def main() -> int:
             "RDT_AUTH": "on", "model_dir": str(model_dir), "tailscale": "off",
             "worker_override": str(worker), "tls": "loopback HTTP qualification only",
         }
+        backend_command = [
+            str(backend), "--host", "127.0.0.1", "--port", str(port)
+        ]
+        report["backend_command"] = list(backend_command)
+        launch_identity = {
+            "backend_path": str(backend),
+            "backend_sha256": report["backend_sha256"],
+            "backend_size_bytes": backend.stat().st_size,
+            "worker_path": str(worker),
+            "worker_sha256": report["worker_sha256"],
+            "worker_size_bytes": worker.stat().st_size,
+            "argv": list(backend_command),
+            "benchmark_report_env_present": bool(env.get("RDT_BENCHMARK_REPORT_PATH")),
+            "benchmark_profile_env_present": bool(env.get("RDT_BENCHMARK_PROFILE_PATH")),
+        }
+        report["backend_launch_identity"] = launch_identity
+        print("RDT_PACKAGED_BACKEND_LAUNCH=" + repr(launch_identity), flush=True)
+        print(
+            "RDT_PACKAGED_BACKEND_COMMAND=" + repr(backend_command),
+            flush=True,
+        )
         with log_path.open("wb") as log:
             proc = subprocess.Popen(
-                [str(backend), "--host", "127.0.0.1", "--port", str(port)],
+                backend_command,
                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                 env=env, start_new_session=True,
             )
@@ -168,6 +231,13 @@ def main() -> int:
                     health = None
                     while time.monotonic() - started < 60:
                         if proc.poll() is not None:
+                            log.flush()
+                            backend_log_tail = _read_backend_log_tail(log_path)
+                            report["backend_exit_code_before_health"] = proc.returncode
+                            report["backend_log_tail_on_early_exit"] = backend_log_tail
+                            print("RDT_PACKAGED_BACKEND_EARLY_EXIT_LOG_BEGIN", flush=True)
+                            print(backend_log_tail or "<backend log is empty>", flush=True)
+                            print("RDT_PACKAGED_BACKEND_EARLY_EXIT_LOG_END", flush=True)
                             raise RuntimeError(f"packaged_backend_exited_before_health code={proc.returncode}")
                         try:
                             resp = client.get(base + "/health", headers=headers)
@@ -292,7 +362,7 @@ def main() -> int:
                         proc.wait(timeout=5)
                 report["backend_returncode_after_shutdown"] = proc.returncode
                 log.flush()
-                report["backend_log_tail"] = log_path.read_text(encoding="utf-8", errors="replace")[-12000:]
+                report["backend_log_tail"] = _read_backend_log_tail(log_path, max_lines=80, max_chars=12000)
                 # Preserve diagnostic evidence even when the qualification fails.
                 args.output_json.parent.mkdir(parents=True, exist_ok=True)
                 args.output_json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -335,9 +405,7 @@ if __name__ == "__main__":
                 "backend_log_path": str(log_path),
             })
             if log_path.is_file():
-                report["backend_log_tail"] = log_path.read_text(
-                    encoding="utf-8", errors="replace"
-                )[-20000:]
+                report["backend_log_tail"] = _read_backend_log_tail(log_path, max_lines=80, max_chars=12000)
 
             tmp = report_path.with_suffix(report_path.suffix + ".tmp")
             tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n",

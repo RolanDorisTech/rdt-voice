@@ -31,7 +31,7 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("github-token: ${{ github.token }}", self.workflow)
         self.assertIn("id: verify-cuda-worker", self.workflow)
         self.assertIn("if: steps.stage-cuda-worker.outcome != 'success'", self.workflow)
-        self.assertIn("retention-days: 7", self.workflow)
+        self.assertIn("retention-days: 90", self.workflow)
 
     def test_arm64_cuda_cross_build_has_six_hour_job_budget(self):
         lines = self.workflow.splitlines()
@@ -260,7 +260,7 @@ class WindowsArm64CudaCrossRunReuseContractTests(unittest.TestCase):
             "--repository $env:GITHUB_REPOSITORY",
             "if: steps.stage-cuda-worker.outcome != 'success'",
             "build-windows-arm64-cuda-worker.ps1",
-            "retention-days: 7",
+            "retention-days: 90",
         ):
             self.assertIn(marker, build)
         self.assertIn("--expected-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}'", build)

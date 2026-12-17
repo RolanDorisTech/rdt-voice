@@ -82,7 +82,7 @@ def test_package_requires_independent_final_stage_verification_and_durable_fallb
             assert "steps." + prefix + "_stage_verify.outcome == 'success'" in fallback["if"]
             assert "steps." + prefix + "_publish_verify.outcome == 'success'" in fallback["if"]
             assert fallback["with"]["if-no-files-found"] == "error"
-            assert fallback["with"]["retention-days"] == 7
+            assert fallback["with"]["retention-days"] == 90
 
 
 def test_native_cmake_checkpoint_save_policy_is_target_specific_and_worker_gates_remain_strict():

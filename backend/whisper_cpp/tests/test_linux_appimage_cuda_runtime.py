@@ -228,14 +228,14 @@ class TestLinuxCudaWorkerRuntimePathContract:
         assert 'grep -Fq "$CUDA_RUNTIME_PATH" <<<"$LDD_OUT"' in install_step
         assert 'if [[ -n "$UNRESOLVED_OUT" ]]; then' in install_step
 
-    def test_overlay_provenance_is_uploaded_for_seven_days(self):
+    def test_overlay_provenance_is_uploaded_for_90_days(self):
         workflow = self.workflow_text()
         start = workflow.index("- name: Upload Linux CUDA worker runtime-path overlay provenance")
         end = workflow.find("\n      - name:", start + 1)
         step = workflow[start:] if end < 0 else workflow[start:end]
 
         assert "actions/upload-artifact@v7.0.2" in step
-        assert "retention-days: 7" in step
+        assert "retention-days: 90" in step
         assert "rdt-linux-cuda-worker-rpath-overlay" in step
         assert "steps.linux_cuda_worker_rpath.outcome == 'success'" in step
 

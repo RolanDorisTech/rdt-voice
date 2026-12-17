@@ -150,7 +150,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_native_release_orchestrator_targets_1d54_and_seven_day_retention():
+def test_native_release_orchestrator_targets_1d54_and_90_day_retention():
     import re
     from pathlib import Path
 
@@ -178,8 +178,8 @@ def test_native_release_orchestrator_targets_1d54_and_seven_day_retention():
             workflow,
         )
         assert retention_values, f"No numeric artifact retention declarations in {filename}"
-        assert all(value == "7" for value in retention_values), (
-            f"Artifact retention must remain seven days in {filename}: {retention_values}"
+        assert all(value == "90" for value in retention_values), (
+            f"Artifact staging retention must remain 90 days in {filename}: {retention_values}"
         )
 
 

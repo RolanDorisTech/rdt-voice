@@ -17,7 +17,7 @@ on:
         description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
         required: false
         type: boolean
-        default: true
+        default: false
   push:
     branches:
       - "windows-port-*"
@@ -44,7 +44,7 @@ on:
         description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
         required: false
         type: boolean
-        default: true
+        default: false
 permissions:
   actions: read
   contents: read

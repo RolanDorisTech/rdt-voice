@@ -7,7 +7,7 @@ on:
         description: Require exact worker cache hits and never compile on a miss
         required: false
         type: boolean
-        default: false
+        default: true
       reuse_only:
         description: "Require a verified reusable Windows x64 backend bundle; set false only for an explicitly authorized fresh native build."
         required: false
@@ -29,7 +29,7 @@ on:
         description: Require exact worker cache hits and never compile on a miss
         required: false
         type: boolean
-        default: false
+        default: true
       reuse_only:
         description: "Require a verified reusable Windows x64 backend bundle; set false only for an explicitly authorized fresh native build."
         required: false
@@ -294,9 +294,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Verified Windows x64 backend bundle staging failed; rebuilding this target.' }
 
       - name: Install pinned Windows x64 Vulkan SDK
-        if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
-          && inputs.require_worker_component_cache_hits != true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -351,9 +349,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Vulkan shader compiler verification failed.' }
 
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
-          && inputs.require_worker_component_cache_hits != true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -690,7 +686,7 @@ jobs:
       - name: Verify cached Windows x64 cpu worker
         id: worker_x64_cpu_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome
-          == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true'  && steps.worker_x64_cpu_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -704,9 +700,7 @@ jobs:
           \ exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/cpu'\n"
       - name: Build Windows x64 cpu worker only when cache is unavailable
         id: worker_x64_cpu_build
-        if: >-
-          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' && steps.worker_x64_cpu_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
-          && inputs.require_worker_component_cache_hits != true
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' && steps.worker_x64_cpu_cache_verify.outcome != 'success' && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -865,7 +859,7 @@ jobs:
       - name: Verify cached Windows x64 cuda worker
         id: worker_x64_cuda_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome
-          == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true'  && steps.worker_x64_cuda_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -879,9 +873,7 @@ jobs:
           \ exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/cuda'\n"
       - name: Build Windows x64 cuda worker only when cache is unavailable
         id: worker_x64_cuda_build
-        if: >-
-          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' && steps.worker_x64_cuda_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
-          && inputs.require_worker_component_cache_hits != true
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' && steps.worker_x64_cuda_cache_verify.outcome != 'success' && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -1102,7 +1094,7 @@ jobs:
       - name: Verify cached Windows x64 vulkan worker
         id: worker_x64_vulkan_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome
-          == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true'  && steps.worker_x64_vulkan_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id003
         shell: pwsh
@@ -1116,9 +1108,7 @@ jobs:
           \ x64 vulkan worker failed exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/vulkan'\n"
       - name: Build Windows x64 vulkan worker only when cache is unavailable
         id: worker_x64_vulkan_build
-        if: >-
-          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_x64_vulkan_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
-          && inputs.require_worker_component_cache_hits != true
+        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_x64_vulkan_cache_verify.outcome != 'success' && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id003
         shell: pwsh

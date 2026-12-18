@@ -17,7 +17,7 @@ on:
         description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
         required: false
         type: boolean
-        default: false
+        default: true
   push:
     branches:
       - "windows-port-*"
@@ -44,7 +44,7 @@ on:
         description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
         required: false
         type: boolean
-        default: false
+        default: true
 permissions:
   actions: read
   contents: read
@@ -555,9 +555,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Verified Windows ARM64 backend bundle staging failed; rebuilding this target.' }
 
       - name: Install pinned Windows ARM64 Vulkan SDK
-        if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
-          && inputs.require_worker_component_cache_hits != true
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

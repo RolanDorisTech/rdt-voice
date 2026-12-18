@@ -89,12 +89,9 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         linux = (ROOT / ".github/workflows/linux-port-check.yml").read_text()
         self.assertLess(
             linux.index("Generate and verify embedded RDT Voice Dev13/R99 resources"),
-            linux.index("Test shared GGML and backend contracts"),
-        )
-        self.assertLess(
-            linux.index("Test shared GGML and backend contracts"),
             linux.index("Compile Linux desktop application"),
         )
+        self.assertNotIn("Test shared GGML and backend contracts", linux)
 
     def test_generator_checks_csp_oom_contract_and_promotes_transactionally(self):
         self.assertIn("check-embedded-rdt-voice.mjs", self.source)

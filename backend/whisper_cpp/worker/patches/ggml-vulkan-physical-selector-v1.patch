@@ -3,9 +3,9 @@ index 5587dfc..057ad21 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -335,6 +335,66 @@ static bool vk_instance_initialized = false;
-
+ 
  vk_instance_t vk_instance;
-
+ 
 +// RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_V1
 +static size_t rdt_whisper_vk_physical_device_index(size_t backend_device_index) {
 +    if (backend_device_index >= vk_instance.device_indices.size()) {
@@ -72,7 +72,7 @@ index 5587dfc..057ad21 100644
 @@ -16157,11 +16217,23 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
      return devices[device];
  }
-
+ 
 +// RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_PROC_V1
 +// RDT_WHISPER_VULKAN_PHYSICAL_IDENTITY_PROC_V1
 +static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t, const char * name) {
@@ -92,5 +92,5 @@ index 5587dfc..057ad21 100644
 -    /* .get_proc_address = */ NULL,
 +    /* .get_proc_address = */ ggml_backend_vk_reg_get_proc_address,
  };
-
+ 
  ggml_backend_reg_t ggml_backend_vk_reg() {

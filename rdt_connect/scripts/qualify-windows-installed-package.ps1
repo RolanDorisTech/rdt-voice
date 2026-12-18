@@ -101,11 +101,26 @@ function Invoke-BoundedNativeProcess {
         $startInfo.Environment[[string]$entry.Key] = [string]$entry.Value
     }
 
-    [System.IO.File]::WriteAllText(
+    $logStartedUtc = [DateTime]::UtcNow
+    $logLabel = ([string]$Label -replace '[\r\n\t]+', ' ').Trim()
+    $logHeader = @(
+        "RDT_NATIVE_PROCESS_LOG_V1"
+        "label=$logLabel"
+        "executable=$([System.IO.Path]::GetFileName($FilePath))"
+        "argument_count=$(@($Arguments).Count)"
+        "timeout_seconds=$TimeoutSeconds"
+        "started_utc=$($logStartedUtc.ToString('o'))"
+        "output_follows="
+    )
+        [System.IO.File]::WriteAllText(
         $LogPath,
-        "",
+        ($logHeader -join [Environment]::NewLine) + [Environment]::NewLine,
         [System.Text.UTF8Encoding]::new($false)
     )
+    $processStarted = $false
+    $processExitCode = $null
+    $processFailure = $null
+    $processTimedOut = $false
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo = $startInfo
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -114,6 +129,7 @@ function Invoke-BoundedNativeProcess {
         if (-not $process.Start()) {
             throw "$($Label)_failed_to_start"
         }
+        $processStarted = $true
         $stdoutTask = $process.StandardOutput.ReadLineAsync()
         $stderrTask = $process.StandardError.ReadLineAsync()
 
@@ -156,6 +172,7 @@ function Invoke-BoundedNativeProcess {
                 -not $process.HasExited -and
                 $stopwatch.Elapsed.TotalSeconds -gt $TimeoutSeconds
             ) {
+        $processTimedOut = $true
                 $process.Kill($true)
                 $process.WaitForExit()
                 throw "$($Label)_timed_out_after_${TimeoutSeconds}_seconds"
@@ -164,9 +181,11 @@ function Invoke-BoundedNativeProcess {
         }
 
         $process.WaitForExit()
-        return [int]$process.ExitCode
+        $processExitCode = [int]$process.ExitCode
+        return $processExitCode
     } catch {
-        if (-not $process.HasExited) {
+        $processFailure = $_.Exception.Message
+        if ($processStarted -and -not $process.HasExited) {
             try {
                 $process.Kill($true)
                 $process.WaitForExit()
@@ -175,7 +194,36 @@ function Invoke-BoundedNativeProcess {
         throw
     } finally {
         $stopwatch.Stop()
-        $process.Dispose()
+        try {
+            $exitCodeText = if ($null -eq $processExitCode) {
+                "unavailable"
+            } else {
+                [string]$processExitCode
+            }
+            $logResult = @(
+                ""
+                "RDT_NATIVE_PROCESS_RESULT_V1"
+                "process_started=$processStarted"
+                "exit_code=$exitCodeText"
+                "timed_out=$processTimedOut"
+                "duration_ms=$($stopwatch.ElapsedMilliseconds)"
+                "completed_utc=$([DateTime]::UtcNow.ToString('o'))"
+            )
+            if (-not [string]::IsNullOrWhiteSpace($processFailure)) {
+                $safeFailure = ([string]$processFailure -replace '[\r\n\t]+', ' ').Trim()
+                if ($safeFailure.Length -gt 500) {
+                $safeFailure = $safeFailure.Substring(0, 500)
+                }
+                $logResult += "failure=$safeFailure"
+            }
+                [System.IO.File]::AppendAllText(
+                $LogPath,
+                ($logResult -join [Environment]::NewLine) + [Environment]::NewLine,
+                [System.Text.UTF8Encoding]::new($false)
+            )
+        } finally {
+            $process.Dispose()
+        }
     }
 }
 

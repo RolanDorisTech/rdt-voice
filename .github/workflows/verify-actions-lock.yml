@@ -11,6 +11,7 @@ on:
       - "**/action.yml"
       - "**/action.yaml"
   push:
+    branches: [main]
     paths:
       - ".github/workflows/**"
       - ".github/actions/**"

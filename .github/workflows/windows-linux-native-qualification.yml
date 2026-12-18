@@ -14,9 +14,6 @@ on:
         required: false
         default: true
         type: boolean
-  push:
-    branches:
-      - "validation/windows-job-object-1d54-20261208T192500Z"
 
 permissions:
   contents: read

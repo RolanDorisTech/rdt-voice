@@ -63,20 +63,6 @@ jobs:
         uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.13.16"
-      - name: Run first-start cancellation and session-budget contracts
-        shell: pwsh
-        run: |
-          python -u backend/whisper_cpp/tests/test_first_start_tauri_cancellation_contract.py
-          if ($LASTEXITCODE -ne 0) { throw 'First-start cancellation contract failed.' }
-          python -u backend/whisper_cpp/tests/test_first_start_session_budget_contract.py
-          if ($LASTEXITCODE -ne 0) { throw 'First-start session-budget contract failed.' }
-          python -u backend/whisper_cpp/tests/test_native_build_artifact_manifest.py
-          if ($LASTEXITCODE -ne 0) { throw 'Native artifact provenance contract failed.' }
-          python -u backend/whisper_cpp/tests/test_native_artifact_run_validation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Native artifact run-reuse contract failed.' }
-          python -u backend/whisper_cpp/tests/test_native_artifact_reuse_workflow_contract.py
-          if ($LASTEXITCODE -ne 0) { throw 'Native artifact workflow contract failed.' }
-
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2.9.3
         with:

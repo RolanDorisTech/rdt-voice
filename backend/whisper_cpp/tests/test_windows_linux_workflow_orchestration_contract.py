@@ -7,7 +7,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
-    def test_native_workflows_are_reusable_and_keep_existing_triggers(self):
+    def test_native_workflows_are_reusable_and_keep_target_specific_push_triggers(self):
         names = (
             "linux-native-qualification.yml",
             "windows-x64-installer.yml",
@@ -18,6 +18,23 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
             self.assertRegex(text, r"(?m)^  workflow_call\s*:")
             self.assertRegex(text, r"(?m)^  workflow_dispatch\s*:")
             self.assertRegex(text, r"(?m)^  push\s*:")
+
+    def test_combined_orchestrator_never_runs_automatically_on_push(self):
+        text = (WORKFLOWS / "windows-linux-native-qualification.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(text, r"(?m)^  workflow_dispatch\s*:")
+        self.assertNotRegex(text, r"(?m)^  push\s*:")
+
+    def test_port_checks_do_not_repeat_shared_backend_contract_suites(self):
+        linux = (WORKFLOWS / "linux-port-check.yml").read_text(encoding="utf-8")
+        windows = (WORKFLOWS / "windows-port-check.yml").read_text(encoding="utf-8")
+
+        self.assertNotIn('Install isolated Python contract-test dependencies', linux)
+        self.assertNotIn('Test shared GGML and backend contracts', linux)
+        self.assertIn('Set up Python 3.12 for native build scripts', linux)
+        self.assertNotIn('Run first-start cancellation and session-budget contracts', windows)
+        self.assertIn('Set up Python for Windows source contracts', windows)
 
     def test_orchestrator_calls_all_three_native_workflows(self):
         text = (WORKFLOWS / "windows-linux-native-qualification.yml").read_text(
@@ -159,10 +176,9 @@ def test_native_release_orchestrator_targets_1d54_and_90_day_retention():
         encoding="utf-8"
     )
 
-    expected_branch = '      - "validation/windows-job-object-1d54-20261208T192500Z"'
     retired_branch = "windows-linux-1d47-integration-20261122"
 
-    assert expected_branch in combined
+    assert not re.search(r"(?m)^  push\s*:", combined)
     assert retired_branch not in combined
 
     workflows = (

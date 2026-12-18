@@ -33,6 +33,32 @@ class NativeReuseOnlyCachePreflightContractTests(unittest.TestCase):
         arm64 = read_yaml("windows-arm64-installer.yml")
         self.assertEqual(arm64["on"]["workflow_call"]["inputs"]["allow_arm64_cuda_worker_build"]["default"], "false")
 
+    def test_arm64_cache_only_retry_requires_verified_exact_component_cache_hits(self):
+        arm64 = read_yaml("windows-arm64-installer.yml")
+        for event in ("workflow_call", "workflow_dispatch"):
+            cache_only = arm64["on"][event]["inputs"]["require_worker_component_cache_hits"]
+            self.assertEqual(cache_only["default"], "false")
+            self.assertEqual(cache_only["type"], "boolean")
+
+        items = steps(arm64, "package")
+        for component in ("cpu", "dotprod", "vulkan"):
+            restore = step_by_id(items, f"worker_arm64_{component}_cache_restore")
+            verify = step_by_id(items, f"worker_arm64_{component}_cache_verify")
+            build = step_by_id(items, f"worker_arm64_{component}_build")
+            self.assertIn("outputs.cache-hit == 'true'", verify["if"])
+            self.assertIn("require_worker_component_cache_hits != true", build["if"])
+            self.assertEqual(restore["uses"], "actions/cache/restore@v6.1.0")
+
+        readiness = step_by_id(items, "worker_readiness")["run"]
+        self.assertIn("$requireComponentCacheHits", readiness)
+        self.assertIn("Required exact reusable Windows ARM64 worker cache hit missing:", readiness)
+        self.assertIn("CacheRestore=", readiness)
+        self.assertIn("CacheHit=", readiness)
+
+    def test_feature_branch_pushes_do_not_duplicate_pr_contract_runs(self):
+        for filename in ("platform-contracts.yml", "verify-actions-lock.yml"):
+            self.assertEqual(read_yaml(filename)["on"]["push"]["branches"], ["main"])
+
     def test_windows_cache_verification_precedes_readiness_without_component_builds(self):
         for filename, build_ids in (
             ("windows-x64-installer.yml", ("worker_x64_cpu_build", "worker_x64_cuda_build", "worker_x64_vulkan_build")),

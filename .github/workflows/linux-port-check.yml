@@ -54,13 +54,11 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7.0.1
-      - name: Set up Python for contract tests
+      - name: Set up Python 3.12 for native build scripts
         uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
           architecture: ${{ matrix.python-architecture }}
-          cache: pip
-          cache-dependency-path: backend/linux/requirements-test.txt
 
       - name: Install Linux desktop build dependencies
         run: |
@@ -115,21 +113,6 @@ jobs:
       - name: Generate and verify embedded RDT Voice Dev13/R99 resources
         working-directory: rdt_connect
         run: python3 scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
-
-      - name: Install isolated Python contract-test dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/rdt-contract-test-env"
-          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m pip install \
-            --disable-pip-version-check --retries 3 --timeout 30 \
-            -r backend/linux/requirements-test.txt
-      - name: Test shared GGML and backend contracts
-        env:
-          PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp
-        run: |
-          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/whisper_cpp/tests -v
-          "$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/windows/tests -v
 
       - name: Build frontend
         working-directory: rdt_connect

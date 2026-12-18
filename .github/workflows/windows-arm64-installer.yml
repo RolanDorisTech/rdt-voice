@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      require_worker_component_cache_hits:
+        description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - "windows-port-*"
@@ -35,6 +40,11 @@ on:
         default: false
         type: boolean
 
+      require_worker_component_cache_hits:
+        description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
+        required: false
+        type: boolean
+        default: false
 permissions:
   actions: read
   contents: read
@@ -693,7 +703,7 @@ jobs:
       - name: Verify cached Windows ARM64 cpu worker
         id: worker_arm64_cpu_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_cpu_inputs.outcome
-          == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' && steps.worker_arm64_cpu_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -708,7 +718,7 @@ jobs:
       - name: Build Windows ARM64 cpu worker only when cache is unavailable
         id: worker_arm64_cpu_build
         if: >-
-          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_cpu_inputs.outcome == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' && steps.worker_arm64_cpu_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_cpu_inputs.outcome == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' && steps.worker_arm64_cpu_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -869,7 +879,7 @@ jobs:
       - name: Verify cached Windows ARM64 dotprod worker
         id: worker_arm64_dotprod_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_dotprod_inputs.outcome
-          == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' && steps.worker_arm64_dotprod_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -884,7 +894,7 @@ jobs:
       - name: Build Windows ARM64 dotprod worker only when cache is unavailable
         id: worker_arm64_dotprod_build
         if: >-
-          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_dotprod_inputs.outcome == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' && steps.worker_arm64_dotprod_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_dotprod_inputs.outcome == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' && steps.worker_arm64_dotprod_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -1046,7 +1056,7 @@ jobs:
       - name: Verify cached Windows ARM64 vulkan worker
         id: worker_arm64_vulkan_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_vulkan_inputs.outcome
-          == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_arm64_vulkan_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id003
         shell: pwsh
@@ -1061,7 +1071,7 @@ jobs:
       - name: Build Windows ARM64 vulkan worker only when cache is unavailable
         id: worker_arm64_vulkan_build
         if: >-
-          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_vulkan_inputs.outcome == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_arm64_vulkan_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_vulkan_inputs.outcome == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_arm64_vulkan_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id003
         shell: pwsh
@@ -1232,11 +1242,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components'
           $checks = @(
-          [pscustomobject]@{ Component='cpu'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_arm64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_cpu_build.outcome }}' }
-          [pscustomobject]@{ Component='dotprod'; Worker='rdt_whisper_worker_dotprod.exe'; StageVerify='${{ steps.worker_arm64_dotprod_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_dotprod_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_dotprod_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_dotprod_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_dotprod_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_dotprod_build.outcome }}' }
-          [pscustomobject]@{ Component='vulkan'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_arm64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_vulkan_build.outcome }}' }
+          [pscustomobject]@{ Component='cpu'; CacheRestore='${{ steps.worker_arm64_cpu_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_cpu_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_arm64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_cpu_build.outcome }}' }
+          [pscustomobject]@{ Component='dotprod'; CacheRestore='${{ steps.worker_arm64_dotprod_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_dotprod_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker_dotprod.exe'; StageVerify='${{ steps.worker_arm64_dotprod_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_dotprod_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_dotprod_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_dotprod_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_dotprod_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_dotprod_build.outcome }}' }
+          [pscustomobject]@{ Component='vulkan'; CacheRestore='${{ steps.worker_arm64_vulkan_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_vulkan_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_arm64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_vulkan_build.outcome }}' }
           )
+          Write-Host 'WINDOWS_ARM64_COMPONENT_OUTCOMES_BEGIN'
+          $checks | Format-Table Component, CacheRestore, CacheHit, StageVerify, CacheVerify, CacheSave, CacheSaveRecovery, ArtifactFallback, Build -AutoSize | Out-String | Write-Host
+          Write-Host 'WINDOWS_ARM64_COMPONENT_OUTCOMES_END'
+          $requireComponentCacheHits = '${{ inputs.require_worker_component_cache_hits }}' -eq 'true'
           foreach ($check in $checks) {
+            if ($requireComponentCacheHits -and $check.CacheHit -ne 'true') {
+              throw "Required exact reusable Windows ARM64 worker cache hit missing: $($check.Component) (restore=$($check.CacheRestore), cache-hit=$($check.CacheHit))."
+            }
             $componentDirectory = Join-Path $root $check.Component
             if (-not (Test-Path -LiteralPath $componentDirectory -PathType Container)) {
               throw "Required worker component was not staged: $($check.Component)"
@@ -1261,10 +1278,16 @@ jobs:
             $stampOutcome = '${{ steps.native_build_checkpoint_stamp.outcome }}'
             $saveOutcome = '${{ steps.native_build_checkpoint_save.outcome }}'
             $recoveryOutcome = '${{ steps.native_build_checkpoint_save_recovery.outcome }}'
-            if ($stampOutcome -ne 'success' -or
-                ($saveOutcome -ne 'success' -and $recoveryOutcome -ne 'success')) {
-              throw 'A native component build was attempted but its resumable CMake checkpoint was not stamped and durably saved.'
+            $checkpointSaved = ($stampOutcome -eq 'success' -and
+                ($saveOutcome -eq 'success' -or $recoveryOutcome -eq 'success'))
+            if (-not $checkpointSaved) {
+              Write-Warning 'CMake resume checkpoint was not saved; all required workers have passed independent verification and durable cache or run-artifact checks.'
+              Write-Host 'WINDOWS_ARM64_CMAKE_CHECKPOINT=BEST_EFFORT_SAVE_UNAVAILABLE'
+            } else {
+              Write-Host 'WINDOWS_ARM64_CMAKE_CHECKPOINT=RESUMABLE_STATE_SAVED'
             }
+          } else {
+            Write-Host 'WINDOWS_ARM64_CMAKE_CHECKPOINT=NOT_REQUIRED_NO_COMPONENT_BUILDS'
           }
           Write-Host 'WINDOWS_ARM64_WORKER_SET_READY=' ($checks.Component -join ',')
           Write-Host "WINDOWS_WORKER_STAGING_ROOT=$root"

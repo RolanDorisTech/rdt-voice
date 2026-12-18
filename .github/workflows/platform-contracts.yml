@@ -3,6 +3,7 @@ name: Cross-platform contract validation
 on:
   workflow_call:
   push:
+    branches: [main]
     paths:
       - ".github/scripts/validate-platform-contracts.sh"
       - ".github/scripts/ubuntu-apt.sh"

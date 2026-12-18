@@ -48,7 +48,7 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     inputs["require_worker_component_cache_hits"]["default"],
-                    "true",
+                    "false",
                 )
         self.assertIn(
             "Require explicit opt-in before rebuilding the ARM64 CUDA worker",

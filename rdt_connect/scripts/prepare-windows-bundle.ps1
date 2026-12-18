@@ -135,9 +135,6 @@ $WhisperCppSource = (Resolve-Path -LiteralPath $WhisperCppSource).Path
 $cmakeWhisperSource = $WhisperCppSource.Replace('\', '/')
 Write-Host "Verified whisper.cpp source root: $cmakeWhisperSource"
 
-if ($EnableVulkan -and -not $env:VULKAN_SDK) {
-  throw 'Vulkan was requested, but VULKAN_SDK is not set. Install the Vulkan SDK before building.'
-}
 $hasPrebuiltCudaWorker = -not [string]::IsNullOrWhiteSpace($PrebuiltCudaWorker)
 $hasPrebuiltCudaManifest = -not [string]::IsNullOrWhiteSpace($PrebuiltCudaWorkerManifest)
 if ($hasPrebuiltCudaWorker -ne $hasPrebuiltCudaManifest) {
@@ -324,6 +321,9 @@ function Build-WorkerVariant {
     [string]$ArmDotprod = 'OFF',
     [string]$CudaArch = ''
   )
+  if ($Vulkan -eq 'ON' -and -not $env:VULKAN_SDK) {
+    throw 'Vulkan worker compilation requires VULKAN_SDK. Install the Vulkan SDK before building.'
+  }
   $workerBuildBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
   $dir = Join-Path $workerBuildBase "rdt-$TargetArch-worker-$Variant"
   $cmakeArgs = @(

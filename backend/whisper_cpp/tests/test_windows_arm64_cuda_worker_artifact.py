@@ -101,7 +101,8 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
             + artifact.CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK.decode("ascii")
             + "endfunction()\n"
         )
-        (worker_dir / "CMakeLists.txt").write_text(cmake_fixture, encoding="utf-8")
+        # Keep the baseline fixture byte-stable; CRLF behavior has a separate regression test.
+        (worker_dir / "CMakeLists.txt").write_bytes(cmake_fixture.encode("utf-8"))
         patch_path = self.root / artifact.VULKAN_SELECTOR_PATCH_PATH
         patch_path.parent.mkdir(parents=True, exist_ok=True)
         patch_path.write_text("fixture Vulkan selector patch v1\\n", encoding="utf-8")

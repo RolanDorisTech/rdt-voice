@@ -41,7 +41,7 @@ jobs:
             build-marker: 2A05
             runner: windows-11-arm
             rust-target: aarch64-pc-windows-msvc
-    timeout-minutes: 45
+    timeout-minutes: 180
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1

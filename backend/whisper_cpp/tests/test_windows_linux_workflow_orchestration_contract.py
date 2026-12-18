@@ -271,3 +271,53 @@ def test_native_cpu_smoke_sets_backend_import_root_on_windows_and_linux():
         assert len(env_positions) == 1
         position = env_positions[0]
         assert block[position:position + 2] == expected_env
+
+def test_windows_architecture_compile_check_timeout_is_180_minutes():
+    lines = (WORKFLOWS / "windows-port-check.yml").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    start = lines.index("  windows-architecture-check:")
+    end = next(
+        (
+            i for i in range(start + 1, len(lines))
+            if lines[i].startswith("  ")
+            and not lines[i].startswith("    ")
+            and lines[i].rstrip().endswith(":")
+        ),
+        len(lines),
+    )
+    timeouts = [
+        line.strip()
+        for line in lines[start:end]
+        if line.startswith("    timeout-minutes:")
+    ]
+    assert timeouts == ["timeout-minutes: 180"]
+
+
+def test_windows_x64_updater_contract_timeout_is_10_minutes():
+    lines = (WORKFLOWS / "windows-x64-installer.yml").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    starts = [
+        i for i, line in enumerate(lines)
+        if line.startswith("  ")
+        and not line.startswith("    ")
+        and line.rstrip().endswith(":")
+    ]
+    found = None
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(lines)
+        block = lines[start:end]
+        if any(
+            line.strip() == "name: Fast Windows updater artifact contract"
+            for line in block
+        ):
+            found = block
+            break
+    assert found is not None, "Windows x64 updater-contract job is missing"
+    timeouts = [
+        line.strip()
+        for line in found
+        if line.startswith("    timeout-minutes:")
+    ]
+    assert timeouts == ["timeout-minutes: 10"]

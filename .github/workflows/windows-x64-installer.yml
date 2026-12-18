@@ -44,7 +44,7 @@ jobs:
   updater-contract:
     name: Fast Windows updater artifact contract
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1

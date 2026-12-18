@@ -1504,6 +1504,40 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
         self.assertIn("isolated Vulkan build requires Vulkan enabled and required", self.worker_script)
         self.assertIn("isolated dot-product build requires Linux ARM64", self.worker_script)
 
+    def test_linux_component_builder_enables_only_the_requested_provider(self):
+        component_script = (
+            ROOT / ".github/scripts/prepare-linux-worker-component.sh"
+        ).read_text(encoding="utf-8")
+
+        component_start = component_script.index('    cuda|vulkan|dotprod)')
+        mode_start = component_script.index('      ENABLE_CUDA=OFF', component_start)
+        mode_end = component_script.index('      WHISPER_CPP_SOURCE=', mode_start)
+        mode_block = component_script[mode_start:mode_end]
+        invocation_start = component_script.index(
+            '      WHISPER_CPP_SOURCE="$SOURCE"', mode_end
+        )
+        invocation_end = component_script.index(
+            'prepare-linux-worker.sh"', invocation_start
+        )
+        invocation_block = component_script[invocation_start:invocation_end]
+        for component, expected in (
+            ("cuda", ("ENABLE_CUDA=ON", "REQUIRE_CUDA=ON")),
+            ("vulkan", ("ENABLE_VULKAN=ON", "REQUIRE_VULKAN=ON")),
+        ):
+            with self.subTest(component=component):
+                self.assertIn(f"        {component})", mode_block)
+                for assignment in expected:
+                    self.assertIn(assignment, mode_block)
+
+        self.assertIn("      dotprod)\n          ;;", mode_block)
+        self.assertIn('RDT_ENABLE_VULKAN="$ENABLE_VULKAN"', invocation_block)
+        self.assertIn('RDT_ENABLE_CUDA="$ENABLE_CUDA"', invocation_block)
+        self.assertIn('RDT_REQUIRE_CUDA="$REQUIRE_CUDA"', invocation_block)
+        self.assertIn('RDT_REQUIRE_VULKAN="$REQUIRE_VULKAN"', invocation_block)
+        self.assertNotIn("RDT_ENABLE_VULKAN=ON RDT_ENABLE_CUDA=ON", component_script)
+        self.assertNotIn("RDT_REQUIRE_CUDA=ON RDT_REQUIRE_VULKAN=ON", component_script)
+
+
     def test_worker_script_keeps_cpu_variant_default_for_existing_callers(self):
         self.assertIn('CPU_VARIANT_MODE="$(normalize_mode "${RDT_BUILD_CPU_VARIANT:-ON}")"', self.worker_script)
         self.assertIn('if [[ "$CPU_VARIANT_MODE" == ON ]]; then', self.worker_script)
@@ -1694,10 +1728,28 @@ class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
             self.assertIn("steps.backend-bundle-stage.outcome != 'success'", workflow)
             self.assertIn("steps.backend-bundle-build.outcome == 'success'", workflow)
 
-    def test_windows_toolkit_installs_are_skipped_only_after_verified_backend_bundle_stage(self):
-        for workflow, install_name in ((self.windows_x64, "Install CUDA 13.5 toolkit (no NVIDIA driver)"), (self.windows_arm64, "Stage pinned native ARM64 CUDA runtime (no compiler or driver)")):
-            step = workflow.split(f"      - name: {install_name}\n", 1)[1].split("      - name:", 1)[0]
-            self.assertIn("if: ${{ steps.backend-bundle-stage.outcome != 'success' }}", step)
+    def test_windows_build_toolchains_are_skipped_in_reuse_only_mode(self):
+        cases = (
+            (self.windows_x64, "Install pinned Windows x64 Vulkan SDK"),
+            (self.windows_x64, "Install CUDA 13.5 toolkit (no NVIDIA driver)"),
+            (self.windows_arm64, "Install pinned Windows ARM64 Vulkan SDK"),
+        )
+        for workflow, install_name in cases:
+            with self.subTest(install_name=install_name):
+                step = workflow.split(
+                    f"      - name: {install_name}\n", 1
+                )[1].split("      - name:", 1)[0]
+                self.assertIn("steps.backend-bundle-stage.outcome != 'success'", step)
+                self.assertIn("inputs.reuse_only != true", step)
+                self.assertIn("&&", step)
+
+    def test_windows_arm64_cuda_runtime_redist_still_stages_when_bundle_is_not_reused(self):
+        step = self.windows_arm64.split(
+            "      - name: Stage pinned native ARM64 CUDA runtime (no compiler or driver)\n",
+            1,
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("steps.backend-bundle-stage.outcome != 'success'", step)
+        self.assertNotIn("inputs.reuse_only", step)
 
     def test_current_r99_resources_are_regenerated_even_when_backend_bundle_is_reused(self):
         for workflow, label in ((self.windows_x64, "Generate and verify embedded Dev13/R99 Voice resources (Windows x64)"), (self.windows_arm64, "Generate and verify embedded Dev13/R99 Voice resources (Windows ARM64)")):

@@ -94,9 +94,17 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
         (worker_dir / "rdt_whisper_worker.cpp").write_text(
             "int main() { return 0; }\n", encoding="utf-8"
         )
-        (worker_dir / "CMakeLists.txt").write_text(
-            "project(rdt_worker)\n", encoding="utf-8"
+        cmake_fixture = (
+            "project(rdt_worker)\n"
+            + artifact.CUDA_CMAKE_FULL_INDEX_COMMAND.decode("ascii")
+            + "\nfunction(rdt_verify_exact_vulkan_selector_diff)\n"
+            + artifact.CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK.decode("ascii")
+            + "endfunction()\n"
         )
+        (worker_dir / "CMakeLists.txt").write_text(cmake_fixture, encoding="utf-8")
+        patch_path = self.root / artifact.VULKAN_SELECTOR_PATCH_PATH
+        patch_path.parent.mkdir(parents=True, exist_ok=True)
+        patch_path.write_text("fixture Vulkan selector patch v1\\n", encoding="utf-8")
         self.environment = make_environment()
         self.inputs = artifact.prepare_inputs(self.root, self.environment)
         self.worker = make_pe(Path(self.temp.name) / "rdt_whisper_worker_cuda.exe")
@@ -129,6 +137,182 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
         source.write_text("int main() { return 1; }\n", encoding="utf-8")
         current = artifact.prepare_inputs(self.root, self.environment)
         with self.assertRaisesRegex(artifact.ArtifactError, "fingerprint mismatch"):
+            artifact.verify_artifact(current, self.manifest, self.worker)
+
+    def test_vulkan_selector_patch_change_preserves_cuda_compatibility_but_keeps_full_integrity(self):
+        patch_path = self.root / artifact.VULKAN_SELECTOR_PATCH_PATH
+        old_full_inventory = self.inputs["inputs"]["source_files"]
+        old_cuda_fingerprint = self.inputs["inputs"]["cuda_build_fingerprint_sha256"]
+
+        patch_path.write_text("fixture Vulkan selector patch v2\n", encoding="utf-8")
+        current = artifact.prepare_inputs(self.root, self.environment)
+
+        self.assertNotEqual(
+            current["input_fingerprint_sha256"],
+            self.inputs["input_fingerprint_sha256"],
+        )
+        self.assertNotEqual(current["inputs"]["source_files"], old_full_inventory)
+        self.assertEqual(
+            current["inputs"]["cuda_build_fingerprint_sha256"],
+            old_cuda_fingerprint,
+        )
+        artifact.verify_artifact(current, self.manifest, self.worker)
+        artifact.verify_package(
+            self.root, self.manifest, self.worker, "75-real;86-real;89-virtual"
+        )
+
+    def test_vulkan_full_index_validation_flag_does_not_invalidate_cuda_compatibility(self):
+        cmake_path = self.root / artifact.CUDA_WORKER_CMAKE_PATH
+        original = cmake_path.read_bytes()
+        self.assertEqual(original.count(artifact.CUDA_CMAKE_FULL_INDEX_COMMAND), 1)
+        cmake_path.write_bytes(
+            original.replace(
+                artifact.CUDA_CMAKE_FULL_INDEX_COMMAND,
+                artifact.CUDA_CMAKE_PORTABLE_INDEX_COMMAND,
+                1,
+            )
+        )
+
+        current = artifact.prepare_inputs(self.root, self.environment)
+        self.assertNotEqual(
+            current["inputs"]["source_files"],
+            self.inputs["inputs"]["source_files"],
+        )
+        self.assertEqual(
+            current["inputs"]["cuda_build_fingerprint_sha256"],
+            self.inputs["inputs"]["cuda_build_fingerprint_sha256"],
+        )
+        artifact.verify_artifact(current, self.manifest, self.worker)
+
+    def test_vulkan_verifier_diagnostic_expansion_does_not_invalidate_cuda_compatibility(self):
+        cmake_path = self.root / artifact.CUDA_WORKER_CMAKE_PATH
+        original = cmake_path.read_bytes()
+        base_block = artifact.CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK
+        expanded_block = artifact.CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK
+        self.assertEqual(original.count(base_block), 1)
+
+        cmake_path.write_bytes(original.replace(base_block, expanded_block, 1))
+        current = artifact.prepare_inputs(self.root, self.environment)
+
+        self.assertNotEqual(
+            current["inputs"]["source_files"],
+            self.inputs["inputs"]["source_files"],
+        )
+        self.assertEqual(
+            current["inputs"]["cuda_build_fingerprint_sha256"],
+            self.inputs["inputs"]["cuda_build_fingerprint_sha256"],
+        )
+        artifact.verify_artifact(current, self.manifest, self.worker)
+
+    def test_legacy_vulkan_verifier_change_reuses_crlf_cmake_manifest(self):
+        # Model a Windows checkout: text sources use CRLF, while actions.lock
+        # is explicitly pinned to LF by the repository's .gitattributes.
+        windows_sources = [
+            self.root / relative
+            for relative in artifact.SOURCE_FILES
+            if relative != ".github/workflows/actions.lock"
+        ]
+        windows_sources.extend(
+            path for path in (self.root / "backend/whisper_cpp/worker").rglob("*")
+            if path.is_file()
+        )
+        for path in windows_sources:
+            original = path.read_bytes().replace(b"\r\n", b"\n")
+            path.write_bytes(original.replace(b"\n", b"\r\n"))
+
+        baseline_windows = artifact.prepare_inputs(self.root, self.environment)
+        baseline_manifest = artifact.create_manifest(
+            baseline_windows,
+            self.worker,
+            repository="RolanDorisTech/rdt-voice",
+            run_id="100",
+            attempt="1",
+            ref="refs/heads/validation/windows-linux-release",
+            commit_sha="1" * 40,
+            nvcc_version="Cuda compilation tools, release 13.5, V13.5.50",
+            workflow_ref=WORKFLOW_REF,
+        )
+
+        cmake_path = self.root / artifact.CUDA_WORKER_CMAKE_PATH
+        original = cmake_path.read_bytes()
+        base_crlf = artifact.CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK.replace(
+            b"\n", b"\r\n"
+        )
+        expanded_crlf = artifact.CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK.replace(
+            b"\n", b"\r\n"
+        )
+        expanded = original.replace(base_crlf, expanded_crlf, 1)
+        self.assertNotEqual(expanded, original)
+        cmake_path.write_bytes(expanded)
+
+        current = artifact.prepare_inputs(self.root, self.environment)
+        self.assertEqual(
+            current["inputs"]["cuda_build_fingerprint_sha256"],
+            baseline_windows["inputs"]["cuda_build_fingerprint_sha256"],
+        )
+        artifact._validate_inputs_manifest(current)
+        artifact.verify_artifact(current, baseline_manifest, self.worker)
+
+    def test_unapproved_vulkan_verifier_diagnostic_change_fails_closed(self):
+        cmake_path = self.root / artifact.CUDA_WORKER_CMAKE_PATH
+        original = cmake_path.read_bytes()
+        base_block = artifact.CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK
+        expanded_block = artifact.CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK
+        self.assertEqual(original.count(base_block), 1)
+
+        tampered_block = expanded_block.replace(
+            b"strict byte-for-byte comparison retained",
+            b"unapproved comparison modification",
+            1,
+        )
+        cmake_path.write_bytes(original.replace(base_block, tampered_block, 1))
+        with self.assertRaisesRegex(
+            artifact.ArtifactError,
+            "unapproved or ambiguous Vulkan verifier diagnostic block",
+        ):
+            artifact.prepare_inputs(self.root, self.environment)
+
+    def test_legacy_schema_v3_manifest_reuses_across_vulkan_only_patch_change(self):
+        legacy = copy.deepcopy(self.manifest)
+        legacy_inputs = legacy["inputs"]
+        legacy_inputs.pop("cuda_build_source_files")
+        legacy_inputs.pop("cuda_build_fingerprint_sha256")
+
+        cmake_path = self.root / artifact.CUDA_WORKER_CMAKE_PATH
+        legacy_cmake = cmake_path.read_bytes().replace(
+            artifact.CUDA_CMAKE_FULL_INDEX_COMMAND,
+            artifact.CUDA_CMAKE_PORTABLE_INDEX_COMMAND,
+            1,
+        )
+        for entry in legacy_inputs["source_files"]:
+            if entry["path"] == artifact.CUDA_WORKER_CMAKE_PATH:
+                entry["size_bytes"] = len(legacy_cmake)
+                entry["sha256"] = hashlib.sha256(legacy_cmake).hexdigest()
+                break
+        else:
+            self.fail("legacy full source inventory omitted worker CMakeLists.txt")
+
+        legacy["input_fingerprint_sha256"] = artifact._sha256_bytes(
+            artifact._canonical_json(legacy_inputs)
+        )
+        patch_path = self.root / artifact.VULKAN_SELECTOR_PATCH_PATH
+        patch_path.write_text("fixture Vulkan selector patch v2\n", encoding="utf-8")
+        current = artifact.prepare_inputs(self.root, self.environment)
+
+        artifact.verify_artifact(current, legacy, self.worker)
+
+    def test_material_worker_cmake_change_invalidates_cuda_compatibility(self):
+        cmake_path = self.root / artifact.CUDA_WORKER_CMAKE_PATH
+        original = cmake_path.read_bytes()
+        cmake_path.write_bytes(
+            original.replace(b"project(rdt_worker)", b"project(rdt_worker_changed)", 1)
+        )
+        current = artifact.prepare_inputs(self.root, self.environment)
+        self.assertNotEqual(
+            current["inputs"]["cuda_build_fingerprint_sha256"],
+            self.inputs["inputs"]["cuda_build_fingerprint_sha256"],
+        )
+        with self.assertRaisesRegex(artifact.ArtifactError, "input fingerprint mismatch"):
             artifact.verify_artifact(current, self.manifest, self.worker)
 
     def test_builder_script_change_invalidates_component_cache(self):
@@ -237,7 +421,12 @@ class WindowsArm64CudaWorkerArtifactTests(unittest.TestCase):
                 expected_ref="refs/heads/validation/windows-linux-release",
             )
         source = self.root / "backend/whisper_cpp/worker/CMakeLists.txt"
-        source.write_text("changed cmake\n", encoding="utf-8")
+        source.write_text(
+            source.read_text(encoding="utf-8").replace(
+                "project(rdt_worker)", "project(rdt_worker_changed)", 1
+            ),
+            encoding="utf-8",
+        )
         with self.assertRaisesRegex(artifact.ArtifactError, "different source files"):
             artifact.verify_package(
                 self.root, self.manifest, self.worker, "75-real;86-real;89-virtual",

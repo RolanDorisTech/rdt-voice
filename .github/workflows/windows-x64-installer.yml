@@ -2,6 +2,12 @@ name: RDT Connect Windows x64 Installer
 
 on:
   workflow_call:
+    inputs:
+      reuse_only:
+        description: "Require a verified reusable Windows x64 backend bundle; set false only for an explicitly authorized fresh native build."
+        required: false
+        type: boolean
+        default: true
   push:
     branches:
       - "windows-port-*"
@@ -13,6 +19,12 @@ on:
       - "site/**"
       - "assets/**"
   workflow_dispatch:
+    inputs:
+      reuse_only:
+        description: "Require a verified reusable Windows x64 backend bundle; set false only for an explicitly authorized fresh native build."
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   actions: read
@@ -272,7 +284,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Verified Windows x64 backend bundle staging failed; rebuilding this target.' }
 
       - name: Install pinned Windows x64 Vulkan SDK
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -327,7 +340,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Vulkan shader compiler verification failed.' }
 
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -583,7 +597,8 @@ jobs:
           python rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { throw 'Embedded RDT Voice resource generation failed.' }
       - name: Fetch exact pinned whisper.cpp for Windows x64 backend bundle (cache miss only)
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: pwsh
         run: |
           & .github/scripts/fetch-pinned-whisper-source.ps1 `
@@ -596,7 +611,8 @@ jobs:
         continue-on-error: true
         env:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: pwsh
         run: 'python rdt_connect/scripts/native_build_checkpoint.py key --repo-root $env:GITHUB_WORKSPACE --architecture
           x64 --source (Join-Path $env:RUNNER_TEMP ''whisper.cpp'') --components ''cpu,cuda,vulkan'' --output $env:GITHUB_OUTPUT
@@ -676,9 +692,8 @@ jobs:
           \ exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/cpu'\n"
       - name: Build Windows x64 cpu worker only when cache is unavailable
         id: worker_x64_cpu_build
-        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome
-          == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' && steps.worker_x64_cpu_cache_verify.outcome
-          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        if: >-
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' && steps.worker_x64_cpu_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -851,7 +866,8 @@ jobs:
           \ exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/cuda'\n"
       - name: Build Windows x64 cuda worker only when cache is unavailable
         id: worker_x64_cuda_build
-        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' && steps.worker_x64_cuda_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        if: >-
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' && steps.worker_x64_cuda_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -1086,9 +1102,8 @@ jobs:
           \ x64 vulkan worker failed exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=x64/vulkan'\n"
       - name: Build Windows x64 vulkan worker only when cache is unavailable
         id: worker_x64_vulkan_build
-        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome
-          == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_x64_vulkan_cache_verify.outcome
-          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        if: >-
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_x64_vulkan_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
         continue-on-error: true
         env: *id003
         shell: pwsh

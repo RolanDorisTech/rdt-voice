@@ -12,13 +12,13 @@ on:
         description: "Require a verified prior backend bundle; stop before any component build on a cache miss."
         required: false
         type: boolean
-        default: false
+        default: true
   workflow_dispatch:
     inputs:
       reuse_only:
         description: "Require a verified existing backend bundle and stop before component compilation on a cache miss."
         required: false
-        default: false
+        default: true
         type: boolean
       target_arch:
         description: Linux architecture to qualify
@@ -508,14 +508,6 @@ jobs:
             --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
             --upload-directory "$RUNNER_TEMP/rdt-backend-bundle/upload"
 
-      - name: Enforce Linux package-only reuse before component compilation
-        if: ${{ inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
-        shell: bash
-        run: |
-          echo "STOP: package-only Linux run could not verify and stage a compatible backend bundle." >&2
-          echo "No CPU, CUDA, Vulkan, or ARM dotprod component build will be attempted." >&2
-          exit 1
-
       - name: Refresh staged Linux Python backend and republish reusable bundle
         id: backend-python-refresh
         if: ${{ steps.backend-bundle-stage.outcome == 'success' }}
@@ -770,7 +762,8 @@ jobs:
           } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
 
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -792,7 +785,8 @@ jobs:
           /usr/local/cuda-13.5/bin/nvcc --version
 
       - name: Install Linux Vulkan build dependencies
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         run: |
           set -euo pipefail
           sudo bash .github/scripts/ubuntu-apt.sh update
@@ -842,7 +836,8 @@ jobs:
       - name: Derive Linux CPU CMake build-tree checkpoint key
         id: linux-cpu-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -890,6 +885,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-cpu-build-tree-key.outcome }}
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cpu-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cpu-build-tree-verify.outcome }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -945,7 +941,8 @@ jobs:
       - name: Derive Linux CUDA CMake build-tree checkpoint key
         id: linux-cuda-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -994,6 +991,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cuda-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cuda-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 300m env \
@@ -1049,7 +1047,8 @@ jobs:
       - name: Derive Linux VULKAN CMake build-tree checkpoint key
         id: linux-vulkan-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -1098,6 +1097,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-vulkan-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-vulkan-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -1153,7 +1153,8 @@ jobs:
       - name: Derive Linux DOTPROD CMake build-tree checkpoint key
         id: linux-dotprod-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -1202,6 +1203,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-dotprod-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-dotprod-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -1244,6 +1246,30 @@ jobs:
             ${{ runner.temp }}/rdt-linux-component-build/dotprod/cmake-dotprod
             ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/dotprod
           key: ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Require all Linux worker components from verified caches in reuse-only mode
+        id: reuse-only-component-cache-readiness
+        if: ${{ inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          RDT_LINUX_ARCH: ${{ matrix.arch }}
+          RDT_LINUX_CPU_CACHE_OUTCOME: ${{ steps.cache-linux-cpu-ready.outcome }}
+          RDT_LINUX_CUDA_CACHE_OUTCOME: ${{ steps.cache-linux-cuda-ready.outcome }}
+          RDT_LINUX_VULKAN_CACHE_OUTCOME: ${{ steps.cache-linux-vulkan-ready.outcome }}
+          RDT_LINUX_DOTPROD_CACHE_OUTCOME: ${{ steps.cache-linux-dotprod-ready.outcome }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ "$RDT_LINUX_CPU_CACHE_OUTCOME" == success ]] || missing+=(cpu)
+          [[ "$RDT_LINUX_CUDA_CACHE_OUTCOME" == success ]] || missing+=(cuda)
+          [[ "$RDT_LINUX_VULKAN_CACHE_OUTCOME" == success ]] || missing+=(vulkan)
+          if [[ "$RDT_LINUX_ARCH" == ARM64 ]]; then
+            [[ "$RDT_LINUX_DOTPROD_CACHE_OUTCOME" == success ]] || missing+=(dotprod)
+          fi
+          if (( ${#missing[@]} > 0 )); then
+            printf 'STOP: reuse-only mode; no Linux component was built. Missing verified cache components: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+          printf 'LINUX_REUSE_ONLY_COMPONENT_PREFLIGHT=PASS arch=%s\n' "$RDT_LINUX_ARCH"
       - name: Build one-folder Linux backend bundle
         id: backend-bundle-create-build
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}

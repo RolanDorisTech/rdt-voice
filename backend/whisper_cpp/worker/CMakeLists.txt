@@ -186,7 +186,7 @@ if(EXISTS "${WHISPER_CPP_SOURCE}/.git" OR IS_SYMLINK "${WHISPER_CPP_SOURCE}/.git
     execute_process(
       COMMAND "${GIT_EXECUTABLE}" -C "${_RDT_VK_APPLY_ROOT}"
         -c color.ui=false -c core.quotePath=false
-        diff --no-ext-diff --no-color --unified=3
+        diff --no-ext-diff --no-color --full-index --unified=3
         "--src-prefix=${_RDT_VK_DIFF_SRC_PREFIX}"
         "--dst-prefix=${_RDT_VK_DIFF_DST_PREFIX}"
         -- "${_RDT_VK_DIFF_PATH}"
@@ -196,7 +196,11 @@ if(EXISTS "${WHISPER_CPP_SOURCE}/.git" OR IS_SYMLINK "${WHISPER_CPP_SOURCE}/.git
     )
     if(NOT _RDT_VK_DIFF_RESULT EQUAL 0
        OR NOT "${_RDT_VK_ACTUAL_DIFF}" STREQUAL "${_RDT_VK_EXPECTED_DIFF}")
-      message(FATAL_ERROR "Pinned GGML diff is not byte-for-byte the repository-owned RDT Vulkan patch: ${_RDT_VK_DIFF_ERROR}")
+      string(LENGTH "${_RDT_VK_EXPECTED_DIFF}" _RDT_VK_EXPECTED_DIFF_LENGTH)
+      string(LENGTH "${_RDT_VK_ACTUAL_DIFF}" _RDT_VK_ACTUAL_DIFF_LENGTH)
+      string(SHA256 _RDT_VK_EXPECTED_DIFF_SHA256 "${_RDT_VK_EXPECTED_DIFF}")
+      string(SHA256 _RDT_VK_ACTUAL_DIFF_SHA256 "${_RDT_VK_ACTUAL_DIFF}")
+      message(FATAL_ERROR "Pinned GGML diff mismatch; strict byte-for-byte comparison retained; git_exit=${_RDT_VK_DIFF_RESULT}; expected_bytes=${_RDT_VK_EXPECTED_DIFF_LENGTH}; expected_sha256=${_RDT_VK_EXPECTED_DIFF_SHA256}; actual_bytes=${_RDT_VK_ACTUAL_DIFF_LENGTH}; actual_sha256=${_RDT_VK_ACTUAL_DIFF_SHA256}; git_error=${_RDT_VK_DIFF_ERROR}")
     endif()
 
     execute_process(

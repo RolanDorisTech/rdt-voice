@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index 5587dfc..057ad21 100644
+index 5587dfc2848d393ff8d2c62cf497c7c07156396e..057ad21ca738ef003601ab5bf9d64dd163544794 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -335,6 +335,66 @@ static bool vk_instance_initialized = false;

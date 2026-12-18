@@ -119,7 +119,7 @@ if [[ "$patch_already_applied" == true ]]; then
   done
 
   actual_diff="$(git -C "$patch_root" -c color.ui=false -c core.quotePath=false \
-    diff --no-ext-diff --no-color --unified=3 \
+    diff --no-ext-diff --no-color --full-index --unified=3 \
     "--src-prefix=$diff_src_prefix" "--dst-prefix=$diff_dst_prefix" \
     -- "$diff_path")"
   patch_text="$(cat "$patch_file")"

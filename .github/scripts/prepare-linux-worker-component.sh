@@ -106,6 +106,10 @@ if [[ "$cache_hit" == true ]]; then
   echo "LINUX_WORKER_COMPONENT_REUSED=$COMPONENT"
 else
   echo "LINUX_WORKER_COMPONENT_CACHE_MISS=$COMPONENT"
+  if [[ "${RDT_LINUX_REUSE_ONLY:-false}" == "true" ]]; then
+    echo "STOP: Linux $COMPONENT cache is missing or invalid in reuse-only mode; no component build was started." >&2
+    exit 2
+  fi
   if [[ "${RDT_LINUX_BUILD_TREE_KEY_OUTCOME:-}" != "success" ]]; then
     echo "STOP: Linux $COMPONENT checkpoint identity did not succeed; refusing an uncheckpointed build." >&2
     exit 2
@@ -153,14 +157,32 @@ else
       fi
       ;;
     cuda|vulkan|dotprod)
+      ENABLE_CUDA=OFF
+      ENABLE_VULKAN=OFF
+      REQUIRE_CUDA=OFF
+      REQUIRE_VULKAN=OFF
+      case "$COMPONENT" in
+        cuda)
+          ENABLE_CUDA=ON
+          REQUIRE_CUDA=ON
+          ;;
+        vulkan)
+          ENABLE_VULKAN=ON
+          REQUIRE_VULKAN=ON
+          ;;
+        dotprod)
+          ;;
+      esac
       WHISPER_CPP_SOURCE="$SOURCE" \
       RDT_LINUX_WORKER_BUILD_DIR="$BUILD_ROOT" \
       RDT_BUILD_PYTHON="$PYTHON" \
       RDT_BUILD_CPU_VARIANT=OFF \
       RDT_ONLY_VARIANT="$COMPONENT" \
       RDT_CUDA_ARCHITECTURES="${RDT_CUDA_ARCHITECTURES:-}" \
-      RDT_ENABLE_VULKAN=ON RDT_ENABLE_CUDA=ON \
-      RDT_REQUIRE_CUDA=ON RDT_REQUIRE_VULKAN=ON \
+      RDT_ENABLE_VULKAN="$ENABLE_VULKAN" \
+      RDT_ENABLE_CUDA="$ENABLE_CUDA" \
+      RDT_REQUIRE_CUDA="$REQUIRE_CUDA" \
+      RDT_REQUIRE_VULKAN="$REQUIRE_VULKAN" \
         bash "$REPO_ROOT/rdt_connect/scripts/prepare-linux-worker.sh"
       BUILT_WORKER="$BUILD_ROOT/variants/$WORKER_NAME"
       test -x "$BUILT_WORKER"

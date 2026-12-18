@@ -3,6 +3,11 @@ name: RDT Connect Windows x64 Installer
 on:
   workflow_call:
     inputs:
+      require_worker_component_cache_hits:
+        description: Require exact worker cache hits and never compile on a miss
+        required: false
+        type: boolean
+        default: false
       reuse_only:
         description: "Require a verified reusable Windows x64 backend bundle; set false only for an explicitly authorized fresh native build."
         required: false
@@ -20,6 +25,11 @@ on:
       - "assets/**"
   workflow_dispatch:
     inputs:
+      require_worker_component_cache_hits:
+        description: Require exact worker cache hits and never compile on a miss
+        required: false
+        type: boolean
+        default: false
       reuse_only:
         description: "Require a verified reusable Windows x64 backend bundle; set false only for an explicitly authorized fresh native build."
         required: false
@@ -286,6 +296,7 @@ jobs:
       - name: Install pinned Windows x64 Vulkan SDK
         if: >-
           ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+          && inputs.require_worker_component_cache_hits != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -342,6 +353,7 @@ jobs:
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
         if: >-
           ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+          && inputs.require_worker_component_cache_hits != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -694,6 +706,7 @@ jobs:
         id: worker_x64_cpu_build
         if: >-
           ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cpu_inputs.outcome == 'success' && steps.worker_x64_cpu_inputs.outputs.enabled == 'true' && steps.worker_x64_cpu_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
+          && inputs.require_worker_component_cache_hits != true
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -868,6 +881,7 @@ jobs:
         id: worker_x64_cuda_build
         if: >-
           ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_cuda_inputs.outcome == 'success' && steps.worker_x64_cuda_inputs.outputs.enabled == 'true' && steps.worker_x64_cuda_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
+          && inputs.require_worker_component_cache_hits != true
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -1104,6 +1118,7 @@ jobs:
         id: worker_x64_vulkan_build
         if: >-
           ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_x64_vulkan_inputs.outcome == 'success' && steps.worker_x64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_x64_vulkan_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true }}
+          && inputs.require_worker_component_cache_hits != true
         continue-on-error: true
         env: *id003
         shell: pwsh
@@ -1275,14 +1290,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components'
           $checks = @(
-          [pscustomobject]@{ Component='cpu'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_x64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_cpu_build.outcome }}' }
-          [pscustomobject]@{ Component='cuda'; Worker='rdt_whisper_worker_cuda.exe'; StageVerify='${{ steps.worker_x64_cuda_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_cuda_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_cuda_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_cuda_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_cuda_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_cuda_build.outcome }}' }
-          [pscustomobject]@{ Component='vulkan'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_x64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_x64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_vulkan_build.outcome }}' }
+          [pscustomobject]@{ Component='cpu'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_x64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_cpu_cache_verify.outcome }}'; CacheHit='${{ steps.worker_x64_cpu_cache_restore.outputs.cache-hit }}'; CacheSave='${{ steps.worker_x64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_cpu_build.outcome }}' }
+          [pscustomobject]@{ Component='cuda'; Worker='rdt_whisper_worker_cuda.exe'; StageVerify='${{ steps.worker_x64_cuda_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_cuda_cache_verify.outcome }}'; CacheHit='${{ steps.worker_x64_cuda_cache_restore.outputs.cache-hit }}'; CacheSave='${{ steps.worker_x64_cuda_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_cuda_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_cuda_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_cuda_build.outcome }}' }
+          [pscustomobject]@{ Component='vulkan'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_x64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_x64_vulkan_cache_verify.outcome }}'; CacheHit='${{ steps.worker_x64_vulkan_cache_restore.outputs.cache-hit }}'; CacheSave='${{ steps.worker_x64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_x64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_x64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_x64_vulkan_build.outcome }}' }
           )
           Write-Host 'WINDOWS_X64_COMPONENT_OUTCOMES_BEGIN'
           $checks | Format-Table Component, StageVerify, CacheVerify, CacheSave, CacheSaveRecovery, ArtifactFallback, Build -AutoSize | Out-String | Write-Host
           Write-Host 'WINDOWS_X64_COMPONENT_OUTCOMES_END'
+          $requireComponentCacheHits = '${{ inputs.require_worker_component_cache_hits }}' -eq 'true'
           foreach ($check in $checks) {
+              if ($requireComponentCacheHits -and $check.CacheHit -ne 'true') {
+                  throw "Required exact reusable Windows x64 worker cache hit missing: $($check.Component)."
+              }
+
             $componentDirectory = Join-Path $root $check.Component
             if (-not (Test-Path -LiteralPath $componentDirectory -PathType Container)) {
               throw "Required worker component was not staged: $($check.Component)"

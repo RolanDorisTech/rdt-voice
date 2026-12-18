@@ -30,7 +30,7 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
         linux = (WORKFLOWS / "linux-port-check.yml").read_text(encoding="utf-8")
         windows = (WORKFLOWS / "windows-port-check.yml").read_text(encoding="utf-8")
 
-        self.assertNotIn('Install isolated Python contract-test dependencies', linux)
+        self.assertNotIn('Install isolated Windows regression-test dependencies', linux)
         self.assertNotIn('Test shared GGML and backend contracts', linux)
         self.assertIn('Set up Python 3.12 for native build scripts', linux)
         self.assertNotIn('Run first-start cancellation and session-budget contracts', windows)

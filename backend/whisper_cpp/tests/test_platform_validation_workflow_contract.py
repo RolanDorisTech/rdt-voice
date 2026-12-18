@@ -144,31 +144,28 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
         self.assertIn('          test "$CONTRACTS_RESULT" = success', gate)
 
 
-    def test_linux_port_check_exposes_backend_hardware_modules(self):
-        workflow = (
+    def test_linux_port_check_keeps_unique_desktop_build_coverage(self):
+        linux_workflow = (
             ROOT / ".github/workflows/linux-port-check.yml"
         ).read_text(encoding="utf-8")
-        lines = workflow.splitlines()
-        step = next(
-            (
-                i for i, line in enumerate(lines)
-                if line.strip() == "- name: Test shared GGML and backend contracts"
-            ),
-            None,
+        self.assertNotIn(
+            "Test shared GGML and backend contracts",
+            linux_workflow,
+            "Shared Python contracts must not be duplicated in the Linux port workflow.",
         )
-        self.assertIsNotNone(step, "Shared backend contract step must exist.")
-        if step is None:
-            return
-        self.assertEqual(
-            [line.strip() for line in lines[step:step + 4]],
-            [
-                "- name: Test shared GGML and backend contracts",
-                "env:",
-                "PYTHONPATH: ${{ github.workspace }}/backend/whisper_cpp",
-                "run: |",
-            ],
-            "Linux port check must expose backend hardware modules to Python.",
-        )
+        self.assertNotIn("backend/whisper_cpp/tests", linux_workflow)
+
+        contracts_workflow = (
+            ROOT / ".github/workflows/platform-contracts.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("validate-platform-contracts.sh", contracts_workflow)
+
+        validation_script = (
+            ROOT / ".github/scripts/validate-platform-contracts.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn("backend/whisper_cpp/tests", validation_script)
+        self.assertIn("backend/windows/tests", validation_script)
+
 
     def test_linux_native_regression_test_dependencies_are_isolated(self):
         import pathlib

@@ -557,6 +557,7 @@ jobs:
       - name: Install pinned Windows ARM64 Vulkan SDK
         if: >-
           ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+          && inputs.require_worker_component_cache_hits != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

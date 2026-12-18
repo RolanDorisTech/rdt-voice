@@ -59,18 +59,26 @@ class WindowsX64CheckpointBestEffortContractTests(unittest.TestCase):
         self.assertIn("steps.native_build_checkpoint_stamp.outputs.saved == 'true'", workflow)
         self.assertIn("steps.native_build_checkpoint_save.outcome != 'success'", workflow)
 
-    def test_windows_arm64_checkpoint_contract_remains_strict(self):
+    def test_windows_arm64_checkpoint_is_best_effort_after_verified_workers(self):
         workflow = ARM64.read_text(encoding="utf-8")
-        self.assertIn("$stampOutcome -ne 'success'", workflow)
+        self.assertIn("if ($check.StageVerify -ne 'success')", workflow)
         self.assertIn(
-            "$saveOutcome -ne 'success' -and $recoveryOutcome -ne 'success'",
+            "Worker $($check.Component) has no durable cache or run-artifact fallback.",
             workflow,
         )
         self.assertIn(
+            "CMake resume checkpoint was not saved; all required workers have passed independent verification",
+            workflow,
+        )
+        self.assertIn(
+            "WINDOWS_ARM64_CMAKE_CHECKPOINT=BEST_EFFORT_SAVE_UNAVAILABLE",
+            workflow,
+        )
+        self.assertIn(
+            "WINDOWS_ARM64_CMAKE_CHECKPOINT=NOT_REQUIRED_NO_COMPONENT_BUILDS",
+            workflow,
+        )
+        self.assertNotIn(
             "resumable CMake checkpoint was not stamped and durably saved",
             workflow,
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

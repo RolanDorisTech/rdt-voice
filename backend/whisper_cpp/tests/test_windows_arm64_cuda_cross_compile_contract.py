@@ -1,6 +1,7 @@
 from pathlib import Path
 import re
 import unittest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -37,7 +38,18 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         coordinator = (
             ROOT / ".github/workflows/windows-linux-native-qualification.yml"
         ).read_text(encoding="utf-8")
-        self.assertEqual(self.workflow.count("default: false"), 2)
+        workflow_doc = yaml.load(self.workflow, Loader=yaml.BaseLoader)
+        for event_name in ("workflow_call", "workflow_dispatch"):
+            with self.subTest(event=event_name):
+                inputs = workflow_doc["on"][event_name]["inputs"]
+                self.assertEqual(
+                    inputs["allow_arm64_cuda_worker_build"]["default"],
+                    "false",
+                )
+                self.assertEqual(
+                    inputs["require_worker_component_cache_hits"]["default"],
+                    "false",
+                )
         self.assertIn(
             "Require explicit opt-in before rebuilding the ARM64 CUDA worker",
             self.workflow,

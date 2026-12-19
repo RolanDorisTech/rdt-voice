@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out reviewed qualification source
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
 
       - name: Verify original artifact provenance
         env:
@@ -104,7 +104,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Check out patched qualification source
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
 
       - name: Parse installed qualification script before installation
         shell: pwsh
@@ -206,7 +206,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Check out patched qualification source
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
 
       - name: Parse installed qualification script before installation
         shell: pwsh

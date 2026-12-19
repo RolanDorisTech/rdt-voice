@@ -33,52 +33,20 @@ def single_step(workflow: str, name: str) -> str:
 
 
 class CISharedContractTestDependencyTests(unittest.TestCase):
-    def test_linux_port_preflight_uses_isolated_pinned_test_dependencies(self):
+    def test_linux_port_preflight_tracks_test_dependency_changes_without_duplicating_contract_suite(self):
         workflow = (
             ROOT / ".github/workflows/linux-port-check.yml"
         ).read_text(encoding="utf-8")
-
         self.assertEqual(
             workflow.count('      - "backend/linux/requirements-test.txt"'),
             2,
         )
-
-        install = single_step(
-            workflow,
+        self.assertIn("Set up Python 3.12 for native build scripts", workflow)
+        self.assertNotIn("backend/whisper_cpp/tests", workflow)
+        self.assertNotIn(
             "Install isolated Python contract-test dependencies",
-        )
-        setup = single_step(
             workflow,
-            "Set up Python for contract tests",
         )
-        self.assertIn('uses: actions/setup-python@v7.1.0', setup)
-        self.assertIn('python-version: "3.12"', setup)
-        self.assertIn('architecture: ${{ matrix.python-architecture }}', setup)
-        self.assertIn('cache: pip', setup)
-        self.assertIn('cache-dependency-path: backend/linux/requirements-test.txt', setup)
-        self.assertIn('python-architecture: x64', workflow)
-        self.assertIn('python-architecture: arm64', workflow)
-
-        self.assertIn('python3 -m venv "$RUNNER_TEMP/rdt-contract-test-env"', install)
-        self.assertIn(
-            '"$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m pip install',
-            install,
-        )
-        self.assertIn("backend/linux/requirements-test.txt", install)
-
-        tests = single_step(
-            workflow,
-            "Test shared GGML and backend contracts",
-        )
-        self.assertIn(
-            '"$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/whisper_cpp/tests',
-            tests,
-        )
-        self.assertIn(
-            '"$RUNNER_TEMP/rdt-contract-test-env/bin/python" -m unittest discover -s backend/windows/tests',
-            tests,
-        )
-        self.assertNotIn("python3 -m unittest discover", tests)
 
     def test_native_cpu_smoke_installs_test_dependencies_on_both_runner_os_types(self):
         workflow = (

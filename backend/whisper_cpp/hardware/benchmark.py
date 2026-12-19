@@ -30,6 +30,7 @@ def _provider(value: object) -> str:
     raise ValueError("benchmark_provider_invalid")
 
 
+
 def _candidate_identity_valid(candidate: Mapping[str, Any]) -> bool:
     """Accept only stable, provider-appropriate hardware identities."""
     provider = _provider(candidate.get("provider", ""))
@@ -44,17 +45,24 @@ def _candidate_identity_valid(candidate: Mapping[str, Any]) -> bool:
             r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", value
         ))
 
+    if provider == "vulkan" and kind == "vulkan-device-uuid":
+        return bool(
+            re.fullmatch(r"[0-9a-f]{32}", value)
+            and value != "0" * 32
+        )
+
     if kind == "dxgi-luid":
-        # Windows DXGI LUID: two canonical 32-bit hexadecimal components.
         return bool(re.fullmatch(r"[0-9a-f]{8}:[0-9a-f]{8}", value))
 
     if provider == "cuda" and kind == "cuda-uuid":
         return bool(re.fullmatch(
-            r"GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value,
+            r"GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+            value,
             flags=re.IGNORECASE,
         ))
 
     return False
+
 
 
 _RANKING_HISTORY_LIMIT = 128
@@ -380,15 +388,85 @@ def _candidate_key(
     return (score, _stable_candidate_key(candidate))
 
 
-def _fallback_candidate_key(candidate: Mapping[str, Any]) -> tuple[Any, ...]:
-    """Legacy deterministic fallback only; never used to order comparisons."""
+def _fallback_candidate_key(
+    candidate: Mapping[str, Any],
+    estimate: Mapping[str, Any] | None = None,
+) -> tuple[Any, ...]:
+    """Order incomplete first-start attempts without claiming measured speed.
+
+    Qualified history remains an expected-cost signal. When no compatible
+    history exists, prefer discrete GPUs, then integrated/unknown GPUs,
+    ARM dotprod CPU, and portable CPU. Capability and verified dedicated
+    memory refine candidates within those tiers. Stable physical identity,
+    never runtime selector order, resolves ties.
+
+    CUDA versus Vulkan on the same NVIDIA adapter is handled by the
+    physical-device grouping in run_first_start_benchmark.
+    """
     provider = _provider(candidate["provider"])
-    return (
-        -int(candidate.get("capability_score", 0)),
-        -_PROVIDER_PRIORITY[provider],
-        -max(0, int(candidate.get("dedicated_memory_bytes", 0))),
-        str(candidate["candidate_id"]),
+    descriptor = " ".join(
+        str(candidate.get(field) or "").strip().lower()
+        for field in (
+            "worker_variant",
+            "worker_path",
+            "worker_name",
+            "variant",
+        )
     )
+    is_arm_dotprod = provider == "cpu" and "dotprod" in descriptor
+
+    if provider in {"cuda", "vulkan"}:
+        device_type = str(
+            candidate.get("device_type", "unknown") or "unknown"
+        ).strip().lower()
+        fallback_tier = {
+            "discrete": 0,
+            "integrated": 1,
+            "unknown": 2,
+        }.get(device_type, 2)
+    elif is_arm_dotprod:
+        device_type = "cpu"
+        fallback_tier = 3
+    elif provider == "cpu":
+        device_type = "cpu"
+        fallback_tier = 4
+    else:
+        device_type = "unknown"
+        fallback_tier = 5
+
+    estimated_cost = _candidate_key(candidate, estimate)[0]
+
+    raw_memory = candidate.get("dedicated_memory_bytes", 0)
+    try:
+        dedicated_memory = (
+            max(0, int(raw_memory))
+            if device_type == "discrete" and not isinstance(raw_memory, bool)
+            else 0
+        )
+    except (TypeError, ValueError, OverflowError):
+        dedicated_memory = 0
+
+    raw_capability = candidate.get("capability_score", 0)
+    try:
+        capability = (
+            float(raw_capability)
+            if not isinstance(raw_capability, bool)
+            else 0.0
+        )
+    except (TypeError, ValueError, OverflowError):
+        capability = 0.0
+    if not math.isfinite(capability):
+        capability = 0.0
+
+    return (
+        fallback_tier,
+        estimated_cost,
+        -dedicated_memory,
+        -capability,
+        _stable_candidate_key(candidate),
+    )
+
+
 
 
 def _public_candidate(candidate: Mapping[str, Any]) -> dict[str, Any]:
@@ -1067,11 +1145,12 @@ def _benchmark_cohort_key(
     candidate: Mapping[str, Any],
     context: Mapping[str, Any],
 ) -> tuple[str, ...] | None:
-    """Return a conservative equivalence key for a physically identified GPU.
+    """Return a conservative equivalence key for one physical GPU/provider.
 
-    BDF and provider selector values deliberately do not participate: they
-    identify individual physical devices, not equivalent hardware. Unknown
-    identities, device classes, worker builds, or driver versions never merge.
+    The stable PCI BDF is part of the key: distinct physical GPUs must never
+    collapse into one comparison, even when model, driver, and worker match.
+    Runtime selector ordinals are deliberately excluded because enumeration
+    order is not hardware identity.
     """
     provider = _provider(candidate.get("provider", ""))
     if provider not in {"cuda", "vulkan"}:
@@ -1079,7 +1158,17 @@ def _benchmark_cohort_key(
 
     identity_kind = str(candidate.get("identity_kind") or "").strip().lower()
     identity_value = str(candidate.get("identity_value") or "").strip().lower()
-    if identity_kind != "pci-bdf" or not _BDF_RE.fullmatch(identity_value):
+    if identity_kind == "pci-bdf":
+        if not _BDF_RE.fullmatch(identity_value):
+            return None
+    elif (
+        provider == "vulkan"
+        and identity_kind == "vulkan-device-uuid"
+        and re.fullmatch(r"[0-9a-f]{32}", identity_value)
+        and identity_value != "0" * 32
+    ):
+        pass
+    else:
         return None
 
     hardware_class = str(candidate.get("hardware_class") or "").strip().lower()
@@ -1135,6 +1224,8 @@ def _benchmark_cohort_key(
 
     return (
         provider,
+        identity_kind,
+        identity_value,
         hardware_class,
         device_type,
         worker_hash,
@@ -1416,49 +1507,9 @@ def run_first_start_benchmark(
         # This only controls attempt order; qualified measured medians below
         # remain the sole basis for a measured winner.
         def hardware_priority_key(candidate: Mapping[str, Any]):
-            provider = _provider(candidate["provider"])
-            worker_name = Path(str(candidate.get("worker_path") or "")).name.lower()
-            worker_variant = str(candidate.get("worker_variant") or "").lower()
-            is_arm_dotprod = (
-                provider == "cpu"
-                and (
-                    "dotprod" in worker_name
-                    or "dotprod" in worker_variant
-                    or worker_variant == "arm-dotprod"
-                )
-            )
-            if provider in {"cuda", "vulkan"}:
-                device_type = str(
-                    candidate.get("device_type", "unknown") or "unknown"
-                ).strip().lower()
-                fallback_tier = {
-                    "discrete": 0,
-                    "integrated": 1,
-                    "unknown": 2,
-                }.get(device_type, 2)
-                # Only verified discrete VRAM is a memory-ranking signal.
-                dedicated_memory = (
-                    max(0, int(candidate.get("dedicated_memory_bytes", 0) or 0))
-                    if device_type == "discrete" else 0
-                )
-            elif is_arm_dotprod:
-                fallback_tier = 3
-                dedicated_memory = 0
-            else:
-                fallback_tier = 4
-                dedicated_memory = 0
-
-            capability = int(candidate.get("capability_score", 0) or 0)
-            estimated_cost = _candidate_key(
+            return _fallback_candidate_key(
                 candidate,
                 ranking_profiles[str(candidate["candidate_id"])],
-            )[0]
-            return (
-                fallback_tier,
-                estimated_cost,
-                -dedicated_memory,
-                -capability,
-                _stable_candidate_key(candidate),
             )
 
         def physical_gpu_group(candidate: Mapping[str, Any]):
@@ -1467,7 +1518,15 @@ def run_first_start_benchmark(
             identity_value = str(candidate.get("identity_value", "")).lower()
             if (
                 provider in {"cuda", "vulkan"}
-                and identity_kind == "pci-bdf"
+                and (
+                    identity_kind == "pci-bdf"
+                    or (
+                        provider == "vulkan"
+                        and identity_kind == "vulkan-device-uuid"
+                        and bool(re.fullmatch(r"[0-9a-f]{32}", identity_value))
+                        and identity_value != "0" * 32
+                    )
+                )
                 and identity_value not in {"", "-"}
             ):
                 return ("physical-gpu", identity_kind, identity_value)

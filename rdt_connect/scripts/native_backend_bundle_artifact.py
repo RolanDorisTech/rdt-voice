@@ -27,6 +27,7 @@ from typing import Any
 
 SCHEMA = "rdt-connect-native-backend-bundle"
 SCHEMA_VERSION = 1
+VULKAN_SELECTOR_PATCH_PATH = "backend/whisper_cpp/worker/patches/ggml-vulkan-physical-selector-v1.patch"
 DEFAULT_WORKFLOW_PATH = ".github/workflows/windows-linux-native-qualification.yml"
 TARGETS = {
     ("linux", "x64"): "rdt-connect-backend-bundle-linux-x64",
@@ -151,7 +152,7 @@ LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
         "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
         "architecture": "x64",
         "ref": "refs/heads/codex/r99-lf-linux-component-cache-20261211",
-        "workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
         "size_bytes": 712696869,
     },
     "16843062600": {
@@ -160,15 +161,60 @@ LEGACY_LINUX_PACKAGE_ONLY_REUSE = {
         "commit_sha": "ffd1843662d96ec10bb5182dc53f9979b2a68b0c",
         "architecture": "ARM64",
         "ref": "refs/heads/codex/r99-lf-linux-component-cache-20261211",
-        "workflow_path": ".github/workflows/windows-linux-native-qualification.yml",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
         "size_bytes": 824276687,
     },
+    "16997455196": {
+        "run_id": "49790994006",
+        "attempt": "1",
+        "commit_sha": "908bb482133ca7440fcb4a3797b4d0bb8cde1001",
+        "architecture": "x64",
+        "ref": "refs/heads/codex/linux-legacy-actions-lock-exception-20261215",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
+        "size_bytes": 712697195,
+    },
+    "16996178162": {
+        "run_id": "49790994006",
+        "attempt": "1",
+        "commit_sha": "908bb482133ca7440fcb4a3797b4d0bb8cde1001",
+        "architecture": "ARM64",
+        "ref": "refs/heads/codex/linux-legacy-actions-lock-exception-20261215",
+        "workflow_path": ".github/workflows/linux-native-qualification.yml",
+        "size_bytes": 824277017,
+    },
+}
+LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS = frozenset({
+    "16997455196",
+    "16996178162",
+})
+LEGACY_LINUX_PACKAGE_ONLY_RECENT_PRODUCER_SOURCE_ROWS = {
+    ".github/workflows/actions.lock": {
+        "sha256": "a84709c92c2e4849fef7874ad4985728d7de40c6e4012a5ca83aec76a615583b",
+        "size_bytes": 6348
+    },
+    ".github/workflows/linux-native-qualification.yml": {
+        "sha256": "5af765f2af1f8bbb270cb50c25bb5de0826f2e02b4919c33b0a0ad490a49658a",
+        "size_bytes": 110528
+    },
+    "backend/whisper_cpp/model_registry.py": {
+        "sha256": "2a71655bbaf5d50e8fd13d545f222c08e17648f7e0354a4d9479760eda41cc08",
+        "size_bytes": 16554
+    },
+    "rdt_connect/scripts/native_backend_bundle_artifact.py": {
+        "sha256": "7df5382845b053ac22a42dd98b2055b887173731c905f41d40a26b5786e61620",
+        "size_bytes": 93119
+    }
 }
 LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS = (
     ".github/workflows/linux-native-qualification.yml",
     "rdt_connect/scripts/native_backend_bundle_artifact.py",
+    ".github/workflows/actions.lock",
 )
 LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
+    ".github/workflows/actions.lock": {
+        "sha256": "e03f576626eaae444b26c9994d2f9d8034ef65e604b72c2a978af3d431d7f08c",
+        "size_bytes": 5903,
+    },
     ".github/workflows/linux-native-qualification.yml": {
         "sha256": "94f1fd5ecaf17d336e159a87dc8323410457db1a2a5f11cae062de74a30e9dd8",
         "size_bytes": 72984,
@@ -178,16 +224,31 @@ LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS = {
         "size_bytes": 64112,
     },
 }
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "ce9273423a36caa40c9adf08b09447775a2e6d5c7c3f45c07852d62b1722b4d1"
-LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 77602
-LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "e836fecdefc99874062de35cb2c62ce21047df0e824d1d0016d97d81b4ac5c95"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "c39bc4addd9b17beacc23f4b026a70082287bddca3e10331c16b1aef90d27783"
+LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = 125827
+LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "3ec083651b735c73f65abcdece8101fb7c5e512af6e444e4e143473ad7635794"
+LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS = {
+    ".github/workflows/actions.lock": {
+        "sha256": "997d4aa4171f4ea981363a21a8233443d5f1aaf2028668aaaca432d4e8e75311",
+        "size_bytes": 6434,
+    },
+    "backend/whisper_cpp/model_registry.py": {
+        "sha256": "5dfad4825f6a4bfb55bd599475fd160dd857a733a6112725033bbf9d9caab487",
+        "size_bytes": 17813,
+    },
+}
 
 
 def source_paths_for_target(platform_name: str, architecture: str) -> list[str]:
     target = (platform_name, architecture)
     if target not in TARGETS:
         raise BundleArtifactError(f"unsupported native bundle target: {platform_name}/{architecture}")
-    return sorted(set(SOURCE_PATHS[platform_name]) | {TARGET_WORKFLOW_PATHS[target]} | set(TARGET_EXTRA_SOURCE_PATHS[target]))
+    return sorted(
+        set(SOURCE_PATHS[platform_name])
+        | {TARGET_WORKFLOW_PATHS[target]}
+        | set(TARGET_EXTRA_SOURCE_PATHS[target])
+        | {VULKAN_SELECTOR_PATCH_PATH}
+    )
 
 
 
@@ -276,6 +337,8 @@ def _sha256_bytes(value: bytes) -> str:
 def _legacy_helper_source_sha256(source: bytes | None = None) -> str | None:
     """Hash this helper after replacing exactly one self-digest assignment."""
     payload = pathlib.Path(__file__).read_bytes() if source is None else source
+    # Git for Windows may materialize this text file with CRLF endings.
+    payload = payload.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     assignment_pattern = re.compile(
         rb'(?m)^LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256 = "[0-9a-f]{64}"$'
     )
@@ -373,6 +436,42 @@ def _source_inventory(root: pathlib.Path, source_paths: list[str]) -> list[list[
         else:
             raise BundleArtifactError(f"unsupported Git mode {mode} for {relative.as_posix()}")
         entries.append([relative.as_posix(), mode, kind, _sha256_bytes(payload), len(payload)])
+    if VULKAN_SELECTOR_PATCH_PATH in source_paths:
+        patch_path = root / VULKAN_SELECTOR_PATCH_PATH
+        if patch_path.is_symlink() or not patch_path.is_file():
+            raise BundleArtifactError(
+                "approved Vulkan selector patch is missing or unsafe: "
+                + VULKAN_SELECTOR_PATCH_PATH
+            )
+        try:
+            resolved_root = root.resolve(strict=True)
+            resolved_patch = patch_path.resolve(strict=True)
+            resolved_patch.relative_to(resolved_root)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise BundleArtifactError(
+                "approved Vulkan selector patch resolves outside the repository"
+            ) from exc
+
+        existing_patch = next(
+            (row for row in entries if row[0] == VULKAN_SELECTOR_PATCH_PATH),
+            None,
+        )
+        if existing_patch is not None:
+            if existing_patch[1] not in ("100644", "100755") or existing_patch[2] != "file":
+                raise BundleArtifactError(
+                    "approved Vulkan selector patch must be a regular tracked file"
+                )
+        else:
+            payload = resolved_patch.read_bytes()
+            mode = "100755" if resolved_patch.stat().st_mode & 0o111 else "100644"
+            entries.append([
+                VULKAN_SELECTOR_PATCH_PATH,
+                mode,
+                "file",
+                _sha256_bytes(payload),
+                len(payload),
+            ])
+
     entries.sort(key=lambda row: str(row[0]))
     if not entries:
         raise BundleArtifactError("source inventory is empty; check --source-path values")
@@ -424,7 +523,114 @@ def _runner_identity() -> dict[str, str]:
     }
 
 
-def _validate_environment(value: Any, platform_name: str, architecture: str) -> dict[str, Any]:
+def _libc_identity(value: Any) -> tuple[str, tuple[int, ...]] | None:
+    """Parse a libc family and numeric version from runner provenance."""
+    if isinstance(value, (list, tuple)):
+        text = " ".join(str(part) for part in value)
+    else:
+        text = str(value or "")
+    text = text.strip().casefold()
+    match = re.search(
+        r"([a-z][a-z0-9_-]*?)[\s:/_|-]+([0-9]+(?:\.[0-9]+)+)",
+        text,
+    )
+    if match is None:
+        return None
+    family = match.group(1).strip("-_")
+    version = tuple(int(part) for part in match.group(2).split("."))
+    return (family, version) if family and version else None
+
+
+def _validate_package_reuse_runner_compatibility(
+    producer_runner: Any,
+    live_runner: dict[str, str],
+    platform_name: str,
+    architecture: str,
+) -> None:
+    """Allow hosted-image refreshes without changing producer build provenance.
+
+    Native binaries depend on target OS/architecture and libc ABI compatibility,
+    not on an identical GitHub VM image revision or kernel release. The producer
+    runner identity remains embedded in the input fingerprint after validation.
+    """
+    if not isinstance(producer_runner, dict):
+        raise BundleArtifactError("package-only producer runner identity is missing")
+
+    expected_os = "Windows" if platform_name == "windows" else "Linux"
+    expected_arch = "X64" if architecture.casefold() == "x64" else "ARM64"
+
+    for identity_name, expected in (
+        ("runner_os", expected_os),
+        ("runner_arch", expected_arch),
+    ):
+        producer_value = producer_runner.get(identity_name)
+        live_value = live_runner.get(identity_name)
+        if (
+            not isinstance(producer_value, str)
+            or not isinstance(live_value, str)
+            or producer_value.casefold() != expected.casefold()
+            or live_value.casefold() != expected.casefold()
+        ):
+            raise BundleArtifactError(
+                f"package-only reuse runner {identity_name} does not match "
+                f"the required {expected} target"
+            )
+
+    producer_image = producer_runner.get("image_os")
+    live_image = live_runner.get("image_os")
+    if (
+        not isinstance(producer_image, str)
+        or not producer_image.strip()
+        or not isinstance(live_image, str)
+        or not live_image.strip()
+        or producer_image.casefold() != live_image.casefold()
+    ):
+        raise BundleArtifactError(
+            "package-only reuse requires the same hosted runner OS image family"
+        )
+
+    for identity_name in ("image_version", "release"):
+        if (
+            not isinstance(producer_runner.get(identity_name), str)
+            or not producer_runner[identity_name].strip()
+            or not isinstance(live_runner.get(identity_name), str)
+            or not live_runner[identity_name].strip()
+        ):
+            raise BundleArtifactError(
+                f"package-only runner provenance is missing {identity_name}"
+            )
+
+    producer_libc = _libc_identity(producer_runner.get("libc"))
+    live_libc = _libc_identity(live_runner.get("libc"))
+    if producer_libc is None or live_libc is None:
+        raise BundleArtifactError(
+            "package-only reuse cannot establish producer/current libc compatibility"
+        )
+
+    producer_family, producer_version = producer_libc
+    live_family, live_version = live_libc
+    if producer_family != live_family:
+        raise BundleArtifactError(
+            "package-only reuse requires the same libc implementation"
+        )
+
+    width = max(len(producer_version), len(live_version))
+    producer_version = producer_version + (0,) * (width - len(producer_version))
+    live_version = live_version + (0,) * (width - len(live_version))
+    if live_version < producer_version:
+        raise BundleArtifactError(
+            "package-only reuse rejected: current runner libc is older than "
+            "the producer bundle's libc ABI baseline"
+        )
+
+
+def _validate_environment(
+    value: Any,
+    platform_name: str,
+    architecture: str,
+    *,
+    allow_compatible_package_reuse_runner: bool = False,
+) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise BundleArtifactError("backend build environment contract must be a JSON object")
     toolchain = value.get("toolchain")
@@ -437,15 +643,32 @@ def _validate_environment(value: Any, platform_name: str, architecture: str) -> 
     for key, item in configuration.items():
         if not isinstance(key, str) or not key or not isinstance(item, (str, int, bool, list, dict)):
             raise BundleArtifactError("backend configuration contract contains an invalid field")
-    runner = _runner_identity()
-    if not runner["image_os"] or not runner["image_version"]:
+
+    live_runner = _runner_identity()
+    if not live_runner.get("image_os") or not live_runner.get("image_version"):
         raise BundleArtifactError("hosted runner ImageOS and ImageVersion are required")
+
     expected_os = "Windows" if platform_name == "windows" else "Linux"
     expected_arch = "X64" if architecture.casefold() == "x64" else "ARM64"
-    if runner["runner_os"].casefold() != expected_os.casefold():
-        raise BundleArtifactError(f"expected {expected_os} runner; got {runner['runner_os']}")
-    if runner["runner_arch"].casefold() != expected_arch.casefold():
-        raise BundleArtifactError(f"expected {expected_arch} runner; got {runner['runner_arch']}")
+    if live_runner["runner_os"].casefold() != expected_os.casefold():
+        raise BundleArtifactError(f"expected {expected_os} runner; got {live_runner['runner_os']}")
+    if live_runner["runner_arch"].casefold() != expected_arch.casefold():
+        raise BundleArtifactError(f"expected {expected_arch} runner; got {live_runner['runner_arch']}")
+
+    if allow_compatible_package_reuse_runner:
+        producer_runner = value.get("runner")
+        _validate_package_reuse_runner_compatibility(
+            producer_runner,
+            live_runner,
+            platform_name,
+            architecture,
+        )
+        # Keep the original producer identity in the normalized input document.
+        # This preserves its fingerprint and proves which machine built the workers.
+        runner = producer_runner
+    else:
+        runner = live_runner
+
     return {
         "platform": platform_name,
         "architecture": architecture,
@@ -533,12 +756,15 @@ def prepare_package_only_inputs(
 
     producer_environment = candidate_inputs.get("environment")
     current_environment = _validate_environment(
-        producer_environment, platform_name, architecture
+        producer_environment,
+        platform_name,
+        architecture,
+        allow_compatible_package_reuse_runner=True,
     )
     if current_environment != producer_environment:
         raise BundleArtifactError(
             "package-only reuse requires an exact live hosted runner identity "
-            "match, including ImageOS, ImageVersion, architecture, kernel and libc"
+            "match, including ImageOS, ImageVersion, architecture, release provenance and libc"
         )
 
     configuration = producer_environment["configuration"]
@@ -678,6 +904,14 @@ def _approved_legacy_linux_package_only_inputs_match(
 
     expected = input_doc["inputs"]
     candidate = candidate_inputs
+    ignored_source_paths = list(LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS)
+    if artifact_id in LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS:
+        ignored_source_paths.append("backend/whisper_cpp/model_registry.py")
+    producer_source_rows = (
+        LEGACY_LINUX_PACKAGE_ONLY_RECENT_PRODUCER_SOURCE_ROWS
+        if artifact_id in LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS
+        else LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS
+    )
 
     if (
         expected.get("platform") != "linux"
@@ -694,7 +928,7 @@ def _approved_legacy_linux_package_only_inputs_match(
     if not isinstance(expected_inventory, list) or not isinstance(candidate_inventory, list):
         return False
 
-    for path in LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS:
+    for path in ignored_source_paths:
         expected_rows = [
             row for row in expected_inventory
             if isinstance(row, list) and row and row[0] == path
@@ -706,7 +940,7 @@ def _approved_legacy_linux_package_only_inputs_match(
         if len(expected_rows) != 1 or len(candidate_rows) != 1:
             return False
 
-        producer_identity = LEGACY_LINUX_PACKAGE_ONLY_PRODUCER_SOURCE_ROWS[path]
+        producer_identity = producer_source_rows[path]
         exact_producer_row = [
             path,
             "100644",
@@ -725,7 +959,7 @@ def _approved_legacy_linux_package_only_inputs_match(
                 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256,
                 LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE,
             ]
-        else:
+        elif path == "rdt_connect/scripts/native_backend_bundle_artifact.py":
             helper_source = pathlib.Path(__file__).read_bytes()
             normalized_helper_sha = _legacy_helper_source_sha256(helper_source)
             if normalized_helper_sha != LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256:
@@ -737,11 +971,22 @@ def _approved_legacy_linux_package_only_inputs_match(
                 _sha256_bytes(helper_source),
                 len(helper_source),
             ]
+        else:
+            current_identity = LEGACY_LINUX_PACKAGE_ONLY_CURRENT_SOURCE_ROWS.get(path)
+            if current_identity is None:
+                return False
+            exact_current_row = [
+                path,
+                "100644",
+                "file",
+                current_identity["sha256"],
+                current_identity["size_bytes"],
+            ]
 
         if expected_rows[0] != exact_current_row:
             return False
 
-    ignored = set(LEGACY_LINUX_PACKAGE_ONLY_IGNORED_PATHS)
+    ignored = set(ignored_source_paths)
     expected_normalized = {
         key: value for key, value in expected.items()
         if key != "source_inventory"
@@ -1094,7 +1339,7 @@ def _validate_run_identity(value: Any, label: str, expected_ref: str | None = No
     if not run_id.isdigit() or int(run_id) <= 0 or not attempt.isdigit() or int(attempt) <= 0:
         raise BundleArtifactError(f"{label} run ID/attempt is invalid")
     if not isinstance(ref, str) or not ref.startswith("refs/heads/") or (expected_ref and ref != expected_ref):
-        raise BundleArtifactError(f"{label} ref does not match the required branch")
+        raise BundleArtifactError(f"{label} ref does not match the required branch (actual={ref!r}, expected={expected_ref!r})")
     if not isinstance(commit_sha, str) or len(commit_sha) != 40 or any(ch not in "0123456789abcdef" for ch in commit_sha):
         raise BundleArtifactError(f"{label} commit SHA is invalid")
     return {"run_id": run_id, "run_attempt": attempt, "ref": ref, "commit_sha": commit_sha}
@@ -1323,7 +1568,13 @@ def verify_manifest(
         raise BundleArtifactError("candidate backend bundle belongs to a different repository")
 
     reuse_history = _validate_reuse_history(manifest.get("reuse_history"))
-    if origin.get("workflow_path") == _current_workflow_path():
+    # Trust this workflow's origin as current-branch provenance only when its
+    # ref is exactly the current expected ref. A same-named workflow on another
+    # branch must pass the exact legacy identity and reuse-lineage allowlist.
+    if (
+        origin.get("workflow_path") == _current_workflow_path()
+        and origin.get("ref") == expected_ref
+    ):
         origin_ref = expected_ref
     else:
         legacy_origin = _approved_legacy_linux_origin(
@@ -1486,6 +1737,7 @@ def find_candidate(
     *, api_url: str, token: str, repository: str, branch: str, current_run_id: str,
     artifact_name: str, job_name: str, job_step_name: str,
     workflow_path: str | None = None,
+    allow_legacy_package_only: bool = False,
 ) -> dict[str, str] | None:
     if not repository or not token or not branch or not current_run_id.isdigit() or int(current_run_id) <= 0:
         raise BundleArtifactError("GitHub candidate selection context is incomplete")
@@ -1498,12 +1750,18 @@ def find_candidate(
         raise BundleArtifactError("backend bundle candidate lookup requires a canonical .github/workflows file")
 
     search_specs = [(safe_workflow_path, branch, None, None)]
-    if branch == "main":
+    # The one-time pinned Linux package-only migration may also be selected
+    # from a repair branch, but only when the caller explicitly opts in.
+    if branch == "main" or allow_legacy_package_only:
         legacy_record = next(
             (
                 (source_id, record)
                 for source_id, record in LEGACY_LINUX_PACKAGE_ONLY_REUSE.items()
                 if artifact_name == TARGETS[("linux", record["architecture"])]
+                and (
+                    not allow_legacy_package_only
+                    or source_id in LEGACY_LINUX_PACKAGE_ONLY_RECENT_ARTIFACT_IDS
+                )
             ),
             None,
         )
@@ -1515,29 +1773,48 @@ def find_candidate(
                 search_specs.append((source_path, source_branch, source_id, record))
 
     for source_path, source_branch, legacy_artifact_id, legacy_identity in search_specs:
-        query = urllib.parse.urlencode({"branch": source_branch, "per_page": 100})
-        workflow_file = urllib.parse.quote(source_path.name, safe="")
-        runs_doc = _api_json(
-            api_url,
-            token,
-            f"/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}",
-        )
-        runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
-        if not isinstance(runs, list):
-            raise BundleArtifactError("GitHub returned a malformed workflow-run list")
-        runs = [row for row in runs if isinstance(row, dict)]
-        runs.sort(
-            key=lambda row: (str(row.get("created_at", "")), int(row.get("id") or 0)),
-            reverse=True,
-        )
+        if legacy_identity is None:
+            query = urllib.parse.urlencode({"branch": source_branch, "per_page": 100})
+            workflow_file = urllib.parse.quote(source_path.name, safe="")
+            runs_doc = _api_json(
+                api_url,
+                token,
+                f"/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}",
+            )
+            runs = runs_doc.get("workflow_runs", []) if isinstance(runs_doc, dict) else []
+            if not isinstance(runs, list):
+                raise BundleArtifactError("GitHub returned a malformed workflow-run list")
+            runs = [row for row in runs if isinstance(row, dict)]
+            runs.sort(
+                key=lambda row: (str(row.get("created_at", "")), int(row.get("id") or 0)),
+                reverse=True,
+            )
+            runs = runs[:40]
+        else:
+            # This migration is pinned to one producer run. Resolve that run
+            # directly instead of relying on a rolling, capped workflow history.
+            pinned_run_id = legacy_identity["run_id"]
+            pinned_run = _api_json(
+                api_url,
+                token,
+                f"/repos/{repository}/actions/runs/{pinned_run_id}",
+            )
+            runs = [pinned_run] if isinstance(pinned_run, dict) else []
 
-        for run in runs[:40]:
+        for run in runs:
             run_id = str(run.get("id", ""))
             if run_id == current_run_id or not run_id.isdigit() or int(run_id) <= 0:
                 continue
             if run.get("status") != "completed" or run.get("head_branch") != source_branch:
                 continue
-            if run.get("event") == "pull_request" or run.get("pull_requests"):
+            if run.get("event") == "pull_request":
+                continue
+            # GitHub can associate a manually dispatched run with an open PR
+            # when its branch is that PR's head. Permit that metadata only for
+            # the explicitly pinned legacy package-only producer. The exact
+            # run/attempt/SHA/event/repository/job/artifact checks below still
+            # have to match before the bundle can be selected.
+            if run.get("pull_requests") and legacy_identity is None:
                 continue
 
             run_path = run.get("path")
@@ -1715,6 +1992,7 @@ def cmd_select(args: argparse.Namespace) -> int:
             branch=args.branch, current_run_id=args.current_run_id,
             artifact_name=args.artifact_name, job_name=args.job_name,
             job_step_name=args.job_step_name, workflow_path=args.workflow_path,
+            allow_legacy_package_only=args.allow_legacy_package_only == "true",
         )
         if candidate:
             values.update(candidate)
@@ -1789,6 +2067,10 @@ def build_parser() -> argparse.ArgumentParser:
     select.add_argument("--artifact-name", required=True)
     select.add_argument("--job-name", required=True)
     select.add_argument("--job-step-name", default="Upload reusable native backend bundle")
+    select.add_argument(
+        "--allow-legacy-package-only", choices=("true", "false"), default="false",
+        help="allow the exact pinned Linux legacy bundle only for package-only reuse runs",
+    )
     select.set_defaults(func=cmd_select)
     stage = commands.add_parser("stage")
     stage.add_argument("--repo-root", type=pathlib.Path, required=True)

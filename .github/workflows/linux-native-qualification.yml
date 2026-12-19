@@ -12,13 +12,13 @@ on:
         description: "Require a verified prior backend bundle; stop before any component build on a cache miss."
         required: false
         type: boolean
-        default: false
+        default: true
   workflow_dispatch:
     inputs:
       reuse_only:
         description: "Require a verified existing backend bundle and stop before component compilation on a cache miss."
         required: false
-        default: false
+        default: true
         type: boolean
       target_arch:
         description: Linux architecture to qualify
@@ -218,13 +218,13 @@ jobs:
           set -euo pipefail
           case "${TARGET_ARCH:-both}" in
             both)
-              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L002"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L002"}]}'
               ;;
             x64)
-              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L001"}]}'
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L002"}]}'
               ;;
             ARM64)
-              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L001"}]}'
+              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L002"}]}'
               ;;
             *)
               echo "Unsupported target_arch: ${TARGET_ARCH}" >&2
@@ -443,7 +443,8 @@ jobs:
           python3 rdt_connect/scripts/native_backend_bundle_artifact.py select \
             --artifact-name "$artifact_base" \
             --job-name "Build and qualify Linux $BUILD_ARCH (no publish)" \
-            --job-step-name "Upload reusable native backend bundle"
+            --job-step-name "Upload reusable native backend bundle" \
+            --allow-legacy-package-only "${{ inputs.reuse_only }}"
 
       - name: Download reusable Linux backend bundle
         id: backend-bundle-download
@@ -507,13 +508,222 @@ jobs:
             --artifact-id "${{ steps.backend-bundle-candidate.outputs.artifact_id }}" \
             --upload-directory "$RUNNER_TEMP/rdt-backend-bundle/upload"
 
-      - name: Enforce Linux package-only reuse before component compilation
-        if: ${{ inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
+      - name: Refresh staged Linux Python backend and republish reusable bundle
+        id: backend-python-refresh
+        if: ${{ steps.backend-bundle-stage.outcome == 'success' }}
         shell: bash
+        env:
+          RDT_PYTHON: ${{ runner.temp }}/rdt-python/bin/python
+          RDT_WORKFLOW_FILE_PATH: .github/workflows/linux-native-qualification.yml
+          RDT_WORKFLOW_REPOSITORY: ${{ github.repository }}
+          RDT_WORKFLOW_REF: ${{ format('{0}/.github/workflows/linux-native-qualification.yml@{1}', github.repository, github.ref) }}
+          RDT_WORKFLOW_SHA: ${{ github.sha }}
         run: |
-          echo "STOP: package-only Linux run could not verify and stage a compatible backend bundle." >&2
-          echo "No CPU, CUDA, Vulkan, or ARM dotprod component build will be attempted." >&2
-          exit 1
+          set -euo pipefail
+          BACKEND_DIR="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources/rdt_voice_backend"
+          UPLOAD_DIR="$RUNNER_TEMP/rdt-backend-bundle/upload"
+          REUSE_INPUTS="$RUNNER_TEMP/rdt-backend-bundle/reuse-inputs.json"
+          REFRESH_ROOT="$RUNNER_TEMP/rdt-linux-python-backend-refresh"
+          BACKUP_ROOT="$REFRESH_ROOT/backup"
+          SWAP_ROOT="$BACKEND_DIR/.python-backend-refresh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          COMMITTED=0
+
+          test -x "$BACKEND_DIR/rdt_voice_backend"
+          test -d "$BACKEND_DIR/_internal"
+          test -s "$REUSE_INPUTS"
+          test -s "$UPLOAD_DIR/native-backend-bundle.tar.gz"
+          test -s "$UPLOAD_DIR/native-backend-bundle-manifest.json"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffmpeg"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffprobe"
+          test -s "$BACKEND_DIR/rdt_benchmark_fixture.wav"
+          test "$("$RDT_PYTHON" -c 'import PyInstaller; print(PyInstaller.__version__)')" = "6.22.3"
+
+          cleanup_refresh() {
+            status=$?
+            set +e
+            if [[ "$COMMITTED" != "1" ]]; then
+              if [[ -d "$BACKUP_ROOT/_internal" ]]; then
+                if [[ -e "$BACKEND_DIR/_internal" ]]; then
+                  mv "$BACKEND_DIR/_internal" "$BACKUP_ROOT/_internal.failed"
+                fi
+                mv "$BACKUP_ROOT/_internal" "$BACKEND_DIR/_internal"
+              fi
+              if [[ -f "$BACKUP_ROOT/rdt_voice_backend" ]]; then
+                if [[ -e "$BACKEND_DIR/rdt_voice_backend" ]]; then
+                  mv "$BACKEND_DIR/rdt_voice_backend" "$BACKUP_ROOT/rdt_voice_backend.failed"
+                fi
+                mv "$BACKUP_ROOT/rdt_voice_backend" "$BACKEND_DIR/rdt_voice_backend"
+              fi
+              if [[ -f "$BACKUP_ROOT/native-backend-bundle.tar.gz" ]]; then
+                rm -f "$UPLOAD_DIR/native-backend-bundle.tar.gz"
+                mv "$BACKUP_ROOT/native-backend-bundle.tar.gz" "$UPLOAD_DIR/native-backend-bundle.tar.gz"
+              fi
+              if [[ -f "$BACKUP_ROOT/native-backend-bundle-manifest.json" ]]; then
+                rm -f "$UPLOAD_DIR/native-backend-bundle-manifest.json"
+                mv "$BACKUP_ROOT/native-backend-bundle-manifest.json" "$UPLOAD_DIR/native-backend-bundle-manifest.json"
+              fi
+            fi
+            rm -rf -- "$SWAP_ROOT" "$REFRESH_ROOT"
+            exit "$status"
+          }
+          trap cleanup_refresh EXIT
+
+          mkdir -p "$REFRESH_ROOT/dist" "$REFRESH_ROOT/work" "$BACKUP_ROOT"
+          mkdir "$SWAP_ROOT"
+
+          worker_names=(rdt_whisper_worker rdt_whisper_worker_cuda rdt_whisper_worker_vulkan)
+          case "$(uname -m)" in
+            aarch64|arm64) worker_names+=(rdt_whisper_worker_dotprod) ;;
+            x86_64) ;;
+            *) echo "STOP: unsupported native Linux architecture for backend refresh." >&2; exit 2 ;;
+          esac
+
+          declare -A worker_hashes=()
+          for worker in "${worker_names[@]}"; do
+            test -x "$BACKEND_DIR/$worker" || {
+              echo "STOP: staged native worker is missing: $worker" >&2
+              exit 2
+            }
+            worker_hashes["$worker"]="$(sha256sum "$BACKEND_DIR/$worker" | cut -d ' ' -f 1)"
+          done
+          FIXTURE_SHA="$(sha256sum "$BACKEND_DIR/rdt_benchmark_fixture.wav" | cut -d ' ' -f 1)"
+          test "$FIXTURE_SHA" = "296b1feaacbcc9e75ef6ea7b326000e290ce38efb734841691193d26bb1dc017"
+
+          echo "=== BUILD CURRENT PYTHON BACKEND ONLY ==="
+          "$RDT_PYTHON" -m PyInstaller \
+            --noconfirm --clean --onedir --name rdt_voice_backend \
+            --contents-directory _internal \
+            --distpath "$REFRESH_ROOT/dist" \
+            --workpath "$REFRESH_ROOT/work" \
+            --specpath "$REFRESH_ROOT" \
+            --paths "$GITHUB_WORKSPACE/backend" \
+            --paths "$GITHUB_WORKSPACE/backend/linux" \
+            --paths "$GITHUB_WORKSPACE/backend/whisper_cpp" \
+            --hidden-import model_registry \
+            --hidden-import engine \
+            --hidden-import lifetime_statistics \
+            --hidden-import qrcode.image.svg \
+            --hidden-import python_multipart \
+            --hidden-import backports.tarfile \
+            --collect-all fastapi \
+            --collect-all starlette \
+            --collect-all uvicorn \
+            --collect-all numpy \
+            --collect-all qrcode \
+            --collect-all multipart \
+            --collect-all httpx \
+            --exclude-module mlx \
+            --exclude-module mlx_whisper \
+            "$GITHUB_WORKSPACE/backend/linux/server.py"
+
+          BUILT="$REFRESH_ROOT/dist/rdt_voice_backend"
+          test -x "$BUILT/rdt_voice_backend"
+          test -d "$BUILT/_internal"
+          ELF_MACHINE="$(readelf -h "$BUILT/rdt_voice_backend" | sed -n 's/.*Machine: *//p')"
+          case "$(uname -m)" in
+            x86_64)
+              [[ "$ELF_MACHINE" == *"X86-64"* ]] || {
+                echo "STOP: refreshed backend ELF is not x86-64: $ELF_MACHINE" >&2
+                exit 2
+              }
+              ;;
+            aarch64|arm64)
+              [[ "$ELF_MACHINE" == *"AArch64"* ]] || {
+                echo "STOP: refreshed backend ELF is not AArch64: $ELF_MACHINE" >&2
+                exit 2
+              }
+              ;;
+          esac
+          BACKEND_DEPS="$(ldd "$BUILT/rdt_voice_backend")"
+          printf '%s\n' "$BACKEND_DEPS"
+          if grep -q 'not found' <<<"$BACKEND_DEPS"; then
+            echo "STOP: refreshed Python backend has unresolved shared libraries." >&2
+            exit 1
+          fi
+
+          # Only the PyInstaller executable and its private Python runtime are
+          # replaced. Native workers, FFmpeg, CUDA runtime, OpenMP, fixture,
+          # notices, and all other staged resources remain in place.
+          cp -a "$BUILT/_internal" "$SWAP_ROOT/_internal"
+          install -m 0755 "$BUILT/rdt_voice_backend" "$SWAP_ROOT/rdt_voice_backend"
+
+          mv "$BACKEND_DIR/_internal" "$BACKUP_ROOT/_internal"
+          mv "$BACKEND_DIR/rdt_voice_backend" "$BACKUP_ROOT/rdt_voice_backend"
+          mv "$SWAP_ROOT/_internal" "$BACKEND_DIR/_internal"
+          mv "$SWAP_ROOT/rdt_voice_backend" "$BACKEND_DIR/rdt_voice_backend"
+
+          test -x "$BACKEND_DIR/rdt_voice_backend"
+          test -d "$BACKEND_DIR/_internal"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffmpeg"
+          test -x "$BACKEND_DIR/ffmpeg/bin/ffprobe"
+          test -s "$BACKEND_DIR/rdt_benchmark_fixture.wav"
+          for worker in "${worker_names[@]}"; do
+            actual="$(sha256sum "$BACKEND_DIR/$worker" | cut -d ' ' -f 1)"
+            test "$actual" = "${worker_hashes[$worker]}" || {
+              echo "STOP: Python backend refresh changed native worker $worker." >&2
+              exit 1
+            }
+            echo "PRESERVED_WORKER $worker $actual"
+          done
+
+          mv "$UPLOAD_DIR/native-backend-bundle.tar.gz" "$BACKUP_ROOT/native-backend-bundle.tar.gz"
+          mv "$UPLOAD_DIR/native-backend-bundle-manifest.json" "$BACKUP_ROOT/native-backend-bundle-manifest.json"
+
+          # Recreate the reusable bundle from the refreshed executable and the
+          # already-staged workers. No CMake, CUDA, Vulkan, CPU, or dotprod build
+          # is run in this step.
+          "$RDT_PYTHON" "$GITHUB_WORKSPACE/rdt_connect/scripts/native_backend_bundle_artifact.py" create \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --inputs "$REUSE_INPUTS" \
+            --bundle-path rdt_connect/src-tauri/resources/linux-third-party-notices \
+            --bundle-path rdt_connect/src-tauri/resources/rdt_voice_backend \
+            --archive "$UPLOAD_DIR/native-backend-bundle.tar.gz" \
+            --manifest "$UPLOAD_DIR/native-backend-bundle-manifest.json" \
+            --job-name "Build and qualify Linux $BUILD_ARCH (no publish)"
+
+          # Retain the verified producer lineage written by stage_candidate().
+          "$RDT_PYTHON" - "$BACKUP_ROOT/native-backend-bundle-manifest.json" "$UPLOAD_DIR/native-backend-bundle-manifest.json" <<'PYTHON'
+          import json
+          import os
+          import pathlib
+          import sys
+
+          previous_path = pathlib.Path(sys.argv[1])
+          current_path = pathlib.Path(sys.argv[2])
+          previous = json.loads(previous_path.read_text(encoding="utf-8"))
+          current = json.loads(current_path.read_text(encoding="utf-8"))
+          for key in ("reuse_history", "input_fingerprint_migration"):
+              if key in previous:
+                  current[key] = previous[key]
+          temporary = current_path.with_name(current_path.name + ".tmp")
+          temporary.write_text(
+              json.dumps(current, sort_keys=True, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          os.replace(temporary, current_path)
+          PYTHON
+
+          "$RDT_PYTHON" - "$UPLOAD_DIR/native-backend-bundle-manifest.json" "$UPLOAD_DIR/native-backend-bundle.tar.gz" <<'PYTHON'
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          manifest = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          archive = pathlib.Path(sys.argv[2])
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          if manifest["archive"]["sha256"] != digest:
+              raise SystemExit("STOP: refreshed reusable bundle archive hash mismatch.")
+          if manifest["archive"]["size_bytes"] != archive.stat().st_size:
+              raise SystemExit("STOP: refreshed reusable bundle archive size mismatch.")
+          print("REFRESHED_BACKEND_BUNDLE_SHA256=" + digest)
+          print("REFRESHED_BACKEND_BUNDLE_BYTES=" + str(archive.stat().st_size))
+          PYTHON
+
+          echo "RDT_LINUX_PYTHON_BACKEND_REFRESH=PASS"
+          echo "RDT_MODEL_REGISTRY_SOURCE_SHA256=$(sha256sum "$GITHUB_WORKSPACE/backend/whisper_cpp/model_registry.py" | cut -d ' ' -f 1)"
+          echo "RDT_REFRESHED_BACKEND_EXECUTABLE_SHA256=$(sha256sum "$BACKEND_DIR/rdt_voice_backend" | cut -d ' ' -f 1)"
+          COMMITTED=1
 
       - name: Fetch and validate pinned whisper.cpp source
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
@@ -552,7 +762,8 @@ jobs:
           } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
 
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -574,7 +785,8 @@ jobs:
           /usr/local/cuda-13.5/bin/nvcc --version
 
       - name: Install Linux Vulkan build dependencies
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         run: |
           set -euo pipefail
           sudo bash .github/scripts/ubuntu-apt.sh update
@@ -624,7 +836,8 @@ jobs:
       - name: Derive Linux CPU CMake build-tree checkpoint key
         id: linux-cpu-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -672,6 +885,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-cpu-build-tree-key.outcome }}
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cpu-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cpu-build-tree-verify.outcome }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -727,7 +941,8 @@ jobs:
       - name: Derive Linux CUDA CMake build-tree checkpoint key
         id: linux-cuda-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -776,6 +991,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cuda-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cuda-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 300m env \
@@ -831,7 +1047,8 @@ jobs:
       - name: Derive Linux VULKAN CMake build-tree checkpoint key
         id: linux-vulkan-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -880,6 +1097,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-vulkan-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-vulkan-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -935,7 +1153,8 @@ jobs:
       - name: Derive Linux DOTPROD CMake build-tree checkpoint key
         id: linux-dotprod-build-tree-key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' && inputs.reuse_only != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -984,6 +1203,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-dotprod-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-dotprod-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -1026,6 +1246,30 @@ jobs:
             ${{ runner.temp }}/rdt-linux-component-build/dotprod/cmake-dotprod
             ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/dotprod
           key: ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Require all Linux worker components from verified caches in reuse-only mode
+        id: reuse-only-component-cache-readiness
+        if: ${{ inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        env:
+          RDT_LINUX_ARCH: ${{ matrix.arch }}
+          RDT_LINUX_CPU_CACHE_OUTCOME: ${{ steps.cache-linux-cpu-ready.outcome }}
+          RDT_LINUX_CUDA_CACHE_OUTCOME: ${{ steps.cache-linux-cuda-ready.outcome }}
+          RDT_LINUX_VULKAN_CACHE_OUTCOME: ${{ steps.cache-linux-vulkan-ready.outcome }}
+          RDT_LINUX_DOTPROD_CACHE_OUTCOME: ${{ steps.cache-linux-dotprod-ready.outcome }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ "$RDT_LINUX_CPU_CACHE_OUTCOME" == success ]] || missing+=(cpu)
+          [[ "$RDT_LINUX_CUDA_CACHE_OUTCOME" == success ]] || missing+=(cuda)
+          [[ "$RDT_LINUX_VULKAN_CACHE_OUTCOME" == success ]] || missing+=(vulkan)
+          if [[ "$RDT_LINUX_ARCH" == ARM64 ]]; then
+            [[ "$RDT_LINUX_DOTPROD_CACHE_OUTCOME" == success ]] || missing+=(dotprod)
+          fi
+          if (( ${#missing[@]} > 0 )); then
+            printf 'STOP: reuse-only mode; no Linux component was built. Missing verified cache components: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+          printf 'LINUX_REUSE_ONLY_COMPONENT_PREFLIGHT=PASS arch=%s\n' "$RDT_LINUX_ARCH"
       - name: Build one-folder Linux backend bundle
         id: backend-bundle-create-build
         if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
@@ -1074,7 +1318,7 @@ jobs:
           name: rdt-connect-backend-bundle-linux-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Install locked frontend dependencies
         working-directory: rdt_connect
@@ -1105,6 +1349,439 @@ jobs:
       - name: Merge shared RDT Voice notices into Linux package inventory
         run: python3 rdt_connect/scripts/merge-platform-third-party-notices.py --repo-root "$GITHUB_WORKSPACE" --platform linux
 
+      - name: Ensure CUDA 13.5 runtime is available for AppImage bundling
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "24.04" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: expected Ubuntu 24.04, found ${ID:-unknown} ${VERSION_ID:-unknown}" >&2
+            exit 1
+          fi
+          case "$(uname -m)" in
+            x86_64)
+              CUDA_TARGET_ARCH="x86_64"
+              NVIDIA_REPO_ARCH="x86_64"
+              EXPECTED_ELF_MACHINE="Advanced Micro Devices X86-64"
+              ;;
+            aarch64)
+              CUDA_TARGET_ARCH="sbsa"
+              NVIDIA_REPO_ARCH="sbsa"
+              EXPECTED_ELF_MACHINE="AArch64"
+              ;;
+            *)
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: unsupported architecture $(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+          CUDA_RUNTIME_LIB="/usr/local/cuda-13.5/targets/${CUDA_TARGET_ARCH}-linux/lib/libcudart.so.13"
+          if [[ ! -f "$CUDA_RUNTIME_LIB" ]]; then
+            for CUDA_ROOT in /usr/local/cuda /usr/local/cuda-13.5; do
+              if [[ -d "$CUDA_ROOT" ]]; then
+                CUDA_RUNTIME_LIB="$(find -L "$CUDA_ROOT" -type f -name libcudart.so.13 ! -path '*/stubs/*' -print -quit)"
+                if [[ -n "$CUDA_RUNTIME_LIB" ]]; then
+                  break
+                fi
+              fi
+            done
+          fi
+          if [[ ! -f "$CUDA_RUNTIME_LIB" ]]; then
+            CUDA_KEYRING_DEB="$RUNNER_TEMP/cuda-keyring_1.1-1_all.deb"
+            curl --fail --location --retry 3 --output "$CUDA_KEYRING_DEB" "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/${NVIDIA_REPO_ARCH}/cuda-keyring_1.1-1_all.deb"
+            sudo dpkg -i "$CUDA_KEYRING_DEB"
+            sudo apt-get update
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends cuda-cudart-13-5
+            CUDA_RUNTIME_LIB="/usr/local/cuda-13.5/targets/${CUDA_TARGET_ARCH}-linux/lib/libcudart.so.13"
+            if [[ ! -f "$CUDA_RUNTIME_LIB" ]]; then
+              for CUDA_ROOT in /usr/local/cuda /usr/local/cuda-13.5; do
+                if [[ -d "$CUDA_ROOT" ]]; then
+                  CUDA_RUNTIME_LIB="$(find -L "$CUDA_ROOT" -type f -name libcudart.so.13 ! -path '*/stubs/*' -print -quit)"
+                  if [[ -n "$CUDA_RUNTIME_LIB" ]]; then
+                    break
+                  fi
+                fi
+              done
+            fi
+          fi
+          if [[ ! -f "$CUDA_RUNTIME_LIB" || "$CUDA_RUNTIME_LIB" == */stubs/* ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA 13.5 runtime library was not installed for ${CUDA_TARGET_ARCH}" >&2
+            exit 1
+          fi
+          CUDA_RUNTIME_REAL="$(readlink -f "$CUDA_RUNTIME_LIB")"
+          if [[ "$CUDA_RUNTIME_REAL" == */stubs/* || ! -f "$CUDA_RUNTIME_REAL" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: resolved CUDA runtime is missing or a stub: $CUDA_RUNTIME_REAL" >&2
+            exit 1
+          fi
+          CUDA_ELF_MACHINE="$(readelf -h "$CUDA_RUNTIME_REAL" | awk -F: '/Machine:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}')"
+          if [[ "$CUDA_ELF_MACHINE" != "$EXPECTED_ELF_MACHINE" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: expected $EXPECTED_ELF_MACHINE, got $CUDA_ELF_MACHINE" >&2
+            exit 1
+          fi
+          CUDA_ELF_SONAME="$(readelf -d "$CUDA_RUNTIME_REAL" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
+          if [[ "$CUDA_ELF_SONAME" != "libcudart.so.13" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: expected SONAME libcudart.so.13, got $CUDA_ELF_SONAME" >&2
+            exit 1
+          fi
+          CUDA_RUNTIME_DIR="$(dirname "$CUDA_RUNTIME_LIB")"
+          BACKEND_RESOURCE_DIR="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources/rdt_voice_backend"
+          CUDA_BUNDLE_RUNTIME_DIR="$BACKEND_RESOURCE_DIR/cuda-runtime"
+          CUDA_WORKER="$BACKEND_RESOURCE_DIR/rdt_whisper_worker_cuda"
+          CUDA_RUNTIME_MANIFEST="$CUDA_BUNDLE_RUNTIME_DIR/cuda-runtime-manifest.json"
+          CUDA_RUNTIME_NOTICE="$CUDA_BUNDLE_RUNTIME_DIR/NOTICE.md"
+          if [[ ! -x "$CUDA_WORKER" || ! -s "$CUDA_RUNTIME_MANIFEST" || ! -s "$CUDA_RUNTIME_NOTICE" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: verified backend bundle is missing its CUDA worker/runtime manifest/notices" >&2
+            exit 1
+          fi
+          for CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            CUDA_BUNDLED_LIBRARY="$CUDA_BUNDLE_RUNTIME_DIR/$CUDA_LIBRARY"
+            if [[ ! -f "$CUDA_BUNDLED_LIBRARY" || -L "$CUDA_BUNDLED_LIBRARY" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: reusable backend bundle is missing regular runtime file $CUDA_BUNDLED_LIBRARY" >&2
+              exit 1
+            fi
+            CUDA_BUNDLED_REAL="$(readlink -f "$CUDA_BUNDLED_LIBRARY")"
+            if [[ "$CUDA_BUNDLED_REAL" == */stubs/* || ! -f "$CUDA_BUNDLED_REAL" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: bundled $CUDA_LIBRARY resolves to a missing file or CUDA stub: $CUDA_BUNDLED_REAL" >&2
+              exit 1
+            fi
+            CUDA_BUNDLED_MACHINE="$(readelf -h "$CUDA_BUNDLED_REAL" | awk -F: '/Machine:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}')"
+            if [[ "$CUDA_BUNDLED_MACHINE" != "$EXPECTED_ELF_MACHINE" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: bundled $CUDA_LIBRARY expected $EXPECTED_ELF_MACHINE, got $CUDA_BUNDLED_MACHINE" >&2
+              exit 1
+            fi
+            CUDA_BUNDLED_SONAME="$(readelf -d "$CUDA_BUNDLED_REAL" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
+            if [[ "$CUDA_BUNDLED_SONAME" != "$CUDA_LIBRARY" ]]; then
+              echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: bundled $CUDA_LIBRARY has SONAME $CUDA_BUNDLED_SONAME" >&2
+              exit 1
+            fi
+          done
+          python3 - "$CUDA_BUNDLE_RUNTIME_DIR" <<'PY_CUDA_MANIFEST'
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          runtime = pathlib.Path(sys.argv[1]).resolve(strict=True)
+          manifest_path = runtime / "cuda-runtime-manifest.json"
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("schema") != "rdt-cuda-runtime-bundle-v1" or manifest.get("platform") != "linux":
+              raise SystemExit("RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA runtime manifest schema/platform mismatch")
+          dependencies = manifest.get("dependencies")
+          files = manifest.get("files")
+          if not isinstance(dependencies, list) or not isinstance(files, dict):
+              raise SystemExit("RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA runtime manifest inventory is malformed")
+          for name in ("libcudart.so.13", "libcublas.so.13"):
+              record = files.get(name)
+              path = runtime / name
+              if name not in dependencies or not isinstance(record, dict) or not path.is_file() or path.is_symlink():
+                  raise SystemExit(f"RDT_APPIMAGE_CUDA_RUNTIME=FAIL: manifest omits or does not inventory {name}")
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              if record.get("bytes") != path.stat().st_size or record.get("sha256") != digest:
+                  raise SystemExit(f"RDT_APPIMAGE_CUDA_RUNTIME=FAIL: manifest hash/size mismatch for {name}")
+          print("RDT_APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS libcudart.so.13 libcublas.so.13")
+          PY_CUDA_MANIFEST
+          CUDA_BUNDLE_LD_LIBRARY_PATH="$CUDA_BUNDLE_RUNTIME_DIR:$CUDA_RUNTIME_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          CUDA_WORKER_DEPENDENCIES="$(env LD_LIBRARY_PATH="$CUDA_BUNDLE_LD_LIBRARY_PATH" ldd "$CUDA_WORKER" 2>&1 || true)"
+          printf '%s\n' "$CUDA_WORKER_DEPENDENCIES"
+          CUDA_UNRESOLVED="$(grep 'not found' <<<"$CUDA_WORKER_DEPENDENCIES" | grep -vE '^[[:space:]]*libcuda\.so(\.1)?[[:space:]]+=>' || true)"
+          if [[ -n "$CUDA_UNRESOLVED" ]]; then
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA worker has unresolved non-driver dependencies with its bundled runtime:" >&2
+            printf '%s\n' "$CUDA_UNRESOLVED" >&2
+            exit 1
+          fi
+          grep -F "$CUDA_BUNDLE_RUNTIME_DIR/libcudart.so.13" <<<"$CUDA_WORKER_DEPENDENCIES" >/dev/null || {
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA worker did not resolve libcudart from the reusable backend bundle" >&2
+            exit 1
+          }
+          grep -F "$CUDA_BUNDLE_RUNTIME_DIR/libcublas.so.13" <<<"$CUDA_WORKER_DEPENDENCIES" >/dev/null || {
+            echo "RDT_APPIMAGE_CUDA_RUNTIME=FAIL: CUDA worker did not resolve libcublas from the reusable backend bundle" >&2
+            exit 1
+          }
+          printf 'RDT_CUDA_RUNTIME_LIBRARY_DIR=%s\n' "$CUDA_BUNDLE_RUNTIME_DIR" >> "$GITHUB_ENV"
+          printf 'LD_LIBRARY_PATH=%s\n' "$CUDA_BUNDLE_LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "RDT_APPIMAGE_CUDA_RUNTIME=PASS bundled=$CUDA_BUNDLE_RUNTIME_DIR system_cudart=$CUDA_RUNTIME_LIB"
+          echo "RDT_APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS"
+          echo "RDT_APPIMAGE_CUDA_DRIVER=HOST_PROVIDED_NOT_BUNDLED"
+
+      - name: Patch staged Linux CUDA worker runtime search path
+        id: linux_cuda_worker_rpath
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Patch only the package-staging copy. The retained component cache
+          # and original reusable backend bundle remain byte-for-byte intact.
+          RDT_CUDA_RESOURCE_DIR="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources/rdt_voice_backend"
+          RDT_CUDA_WORKER_PATH="$RDT_CUDA_RESOURCE_DIR/rdt_whisper_worker_cuda"
+          RDT_CUDA_RUNTIME_DIR="$RDT_CUDA_RESOURCE_DIR/cuda-runtime"
+          RDT_CUDA_RUNTIME_MANIFEST="$RDT_CUDA_RUNTIME_DIR/cuda-runtime-manifest.json"
+
+          if [[ ! -x "$RDT_CUDA_WORKER_PATH" ]]; then
+            echo "STOP: staged CUDA worker is missing or not executable." >&2
+            exit 1
+          fi
+          if [[ ! -s "$RDT_CUDA_RUNTIME_MANIFEST" || ! -s "$RDT_CUDA_RUNTIME_DIR/NOTICE.md" ]]; then
+            echo "STOP: staged CUDA runtime manifest or third-party notice is missing." >&2
+            exit 1
+          fi
+
+          for RDT_CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            RDT_CUDA_LIBRARY_PATH="$RDT_CUDA_RUNTIME_DIR/$RDT_CUDA_LIBRARY"
+            if [[ ! -s "$RDT_CUDA_LIBRARY_PATH" ]]; then
+              echo "STOP: required bundled CUDA runtime is missing: $RDT_CUDA_LIBRARY_PATH" >&2
+              exit 1
+            fi
+
+            # CUDA soname symlinks are allowed only when their resolved target
+            # remains inside this package's private cuda-runtime directory.
+            RDT_CUDA_LIBRARY_REALPATH="$(realpath "$RDT_CUDA_LIBRARY_PATH")"
+            case "$RDT_CUDA_LIBRARY_REALPATH" in
+              "$RDT_CUDA_RUNTIME_DIR"/*) ;;
+              *)
+                echo "STOP: CUDA runtime symlink escapes its private directory: $RDT_CUDA_LIBRARY_PATH -> $RDT_CUDA_LIBRARY_REALPATH" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          # The NVIDIA driver is host-provided and must not be bundled.
+          RDT_CUDA_DRIVER_FILES="$(find "$RDT_CUDA_RESOURCE_DIR" \( -type f -o -type l \) -name 'libcuda.so*' -print -quit)"
+          if [[ -n "$RDT_CUDA_DRIVER_FILES" ]]; then
+            echo "STOP: NVIDIA driver library found inside packaged backend resources:" >&2
+            echo "$RDT_CUDA_DRIVER_FILES" >&2
+            exit 1
+          fi
+
+          RDT_CUDA_ORIGIN_PREFIX="\$ORIGIN"
+          RDT_CUDA_RELATIVE_LIB="${RDT_CUDA_ORIGIN_PREFIX}/lib"
+          RDT_CUDA_RELATIVE_RUNTIME="${RDT_CUDA_ORIGIN_PREFIX}/cuda-runtime"
+          RDT_CUDA_WORKER_SHA256_BEFORE="$(sha256sum "$RDT_CUDA_WORKER_PATH" | awk '{print $1}')"
+          RDT_CUDA_WORKER_RPATH_BEFORE="$(patchelf --print-rpath "$RDT_CUDA_WORKER_PATH")"
+          RDT_CUDA_WORKER_NEEDED="$(patchelf --print-needed "$RDT_CUDA_WORKER_PATH")"
+          RDT_CUDA_DYNAMIC_BEFORE="$(readelf -d "$RDT_CUDA_WORKER_PATH")"
+
+          for RDT_CUDA_NEEDED in libcudart.so.13 libcublas.so.13 libcuda.so.1; do
+            if ! grep -Fxq "$RDT_CUDA_NEEDED" <<<"$RDT_CUDA_WORKER_NEEDED"; then
+              echo "STOP: CUDA worker lacks expected direct dependency $RDT_CUDA_NEEDED." >&2
+              exit 1
+            fi
+          done
+
+          case ":${RDT_CUDA_WORKER_RPATH_BEFORE}:" in
+            *":${RDT_CUDA_RELATIVE_LIB}:"*) ;;
+            *)
+              echo "STOP: CUDA worker's existing private OpenMP RPATH is absent: $RDT_CUDA_WORKER_RPATH_BEFORE" >&2
+              exit 1
+              ;;
+          esac
+
+          if grep -Fq '(RPATH)' <<<"$RDT_CUDA_DYNAMIC_BEFORE"; then
+            RDT_CUDA_DYNAMIC_TAG="RPATH"
+          elif grep -Fq '(RUNPATH)' <<<"$RDT_CUDA_DYNAMIC_BEFORE"; then
+            RDT_CUDA_DYNAMIC_TAG="RUNPATH"
+          else
+            echo "STOP: CUDA worker has neither DT_RPATH nor DT_RUNPATH." >&2
+            exit 1
+          fi
+
+          # BEGIN RDT_CUDA_WORKER_RPATH_NORMALIZATION
+          # The reusable worker may carry an absolute CUDA toolkit path from
+          # its producer runner. Remove that path from this package copy only.
+          RDT_CUDA_ORIGIN_BRACED="\${ORIGIN}"
+
+          if [[ -z "$RDT_CUDA_WORKER_RPATH_BEFORE" ||
+                "$RDT_CUDA_WORKER_RPATH_BEFORE" == :* ||
+                "$RDT_CUDA_WORKER_RPATH_BEFORE" == *: ||
+                "$RDT_CUDA_WORKER_RPATH_BEFORE" == *::* ]]; then
+            echo "STOP: CUDA worker RPATH is empty or contains an empty search entry." >&2
+            exit 1
+          fi
+
+          RDT_CUDA_HOST_TOOLKIT_RPATH_REMOVED=()
+          RDT_CUDA_WORKER_RPATH_CHANGED=0
+          RDT_CUDA_WORKER_RPATH_AFTER=""
+          IFS=: read -r -a RDT_CUDA_RPATH_ENTRIES <<< "$RDT_CUDA_WORKER_RPATH_BEFORE"
+
+          for RDT_CUDA_RPATH_ENTRY in "${RDT_CUDA_RPATH_ENTRIES[@]}"; do
+            case "$RDT_CUDA_RPATH_ENTRY" in
+              /usr/local/cuda|/usr/local/cuda/*|/usr/local/cuda-[0-9]*)
+                RDT_CUDA_HOST_TOOLKIT_RPATH_REMOVED+=("$RDT_CUDA_RPATH_ENTRY")
+                RDT_CUDA_WORKER_RPATH_CHANGED=1
+                ;;
+              "$RDT_CUDA_ORIGIN_PREFIX"|"$RDT_CUDA_ORIGIN_PREFIX/"*|"$RDT_CUDA_ORIGIN_BRACED"|"$RDT_CUDA_ORIGIN_BRACED/"*)
+                case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+                  *":${RDT_CUDA_RPATH_ENTRY}:"*) ;;
+                  *)
+                    if [[ -z "$RDT_CUDA_WORKER_RPATH_AFTER" ]]; then
+                      RDT_CUDA_WORKER_RPATH_AFTER="$RDT_CUDA_RPATH_ENTRY"
+                    else
+                      RDT_CUDA_WORKER_RPATH_AFTER="${RDT_CUDA_WORKER_RPATH_AFTER}:${RDT_CUDA_RPATH_ENTRY}"
+                    fi
+                    ;;
+                esac
+                ;;
+              /*)
+                echo "STOP: unsupported absolute CUDA worker RPATH entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+              *)
+                echo "STOP: unsupported non-package-relative CUDA worker RPATH entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+            *":${RDT_CUDA_RELATIVE_LIB}:"*) ;;
+            *)
+              echo "STOP: package-relative private OpenMP RPATH was not preserved." >&2
+              exit 1
+              ;;
+          esac
+
+          case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+            *":${RDT_CUDA_RELATIVE_RUNTIME}:"*) ;;
+            *)
+              if [[ -z "$RDT_CUDA_WORKER_RPATH_AFTER" ]]; then
+                RDT_CUDA_WORKER_RPATH_AFTER="$RDT_CUDA_RELATIVE_RUNTIME"
+              else
+                RDT_CUDA_WORKER_RPATH_AFTER="${RDT_CUDA_WORKER_RPATH_AFTER}:${RDT_CUDA_RELATIVE_RUNTIME}"
+              fi
+              RDT_CUDA_WORKER_RPATH_CHANGED=1
+              ;;
+          esac
+
+          IFS=: read -r -a RDT_CUDA_FINAL_RPATH_ENTRIES <<< "$RDT_CUDA_WORKER_RPATH_AFTER"
+          for RDT_CUDA_RPATH_ENTRY in "${RDT_CUDA_FINAL_RPATH_ENTRIES[@]}"; do
+            case "$RDT_CUDA_RPATH_ENTRY" in
+              "$RDT_CUDA_ORIGIN_PREFIX"|"$RDT_CUDA_ORIGIN_PREFIX/"*|"$RDT_CUDA_ORIGIN_BRACED"|"$RDT_CUDA_ORIGIN_BRACED/"*) ;;
+              /*)
+                echo "STOP: final CUDA worker RPATH contains an absolute entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+              *)
+                echo "STOP: final CUDA worker RPATH contains a non-package-relative entry: $RDT_CUDA_RPATH_ENTRY" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          if [[ "$RDT_CUDA_WORKER_RPATH_CHANGED" == "1" ]]; then
+            if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RPATH" ]]; then
+              patchelf --force-rpath --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+            else
+              patchelf --set-rpath "$RDT_CUDA_WORKER_RPATH_AFTER" "$RDT_CUDA_WORKER_PATH"
+            fi
+          fi
+          # END RDT_CUDA_WORKER_RPATH_NORMALIZATION
+
+          RDT_CUDA_WORKER_RPATH_AFTER="$(patchelf --print-rpath "$RDT_CUDA_WORKER_PATH")"
+          RDT_CUDA_DYNAMIC_AFTER="$(readelf -d "$RDT_CUDA_WORKER_PATH")"
+
+          for RDT_CUDA_REQUIRED_PATH in "$RDT_CUDA_RELATIVE_LIB" "$RDT_CUDA_RELATIVE_RUNTIME"; do
+            case ":${RDT_CUDA_WORKER_RPATH_AFTER}:" in
+              *":${RDT_CUDA_REQUIRED_PATH}:"*) ;;
+              *)
+                echo "STOP: CUDA worker RPATH verification failed for $RDT_CUDA_REQUIRED_PATH" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RPATH" ]] &&
+             ! grep -Fq '(RPATH)' <<<"$RDT_CUDA_DYNAMIC_AFTER"; then
+            echo "STOP: the original DT_RPATH tag was not preserved." >&2
+            exit 1
+          fi
+          if [[ "$RDT_CUDA_DYNAMIC_TAG" == "RUNPATH" ]] &&
+             ! grep -Fq '(RUNPATH)' <<<"$RDT_CUDA_DYNAMIC_AFTER"; then
+            echo "STOP: the original DT_RUNPATH tag was not preserved." >&2
+            exit 1
+          fi
+
+          # No LD_LIBRARY_PATH override: prove resolution from the installed
+          # package-relative paths. Only a missing host NVIDIA driver is allowed.
+          RDT_CUDA_WORKER_DEPENDENCIES="$(env -u LD_LIBRARY_PATH ldd "$RDT_CUDA_WORKER_PATH" 2>&1 || true)"
+          printf '%s\n' "$RDT_CUDA_WORKER_DEPENDENCIES"
+
+          RDT_CUDA_UNRESOLVED="$(grep 'not found' <<<"$RDT_CUDA_WORKER_DEPENDENCIES" | grep -vE '^[[:space:]]*libcuda\.so\.1[[:space:]]+=>' || true)"
+          if [[ -n "$RDT_CUDA_UNRESOLVED" ]]; then
+            echo "STOP: CUDA worker has unresolved non-driver dependencies without LD_LIBRARY_PATH:" >&2
+            printf '%s\n' "$RDT_CUDA_UNRESOLVED" >&2
+            exit 1
+          fi
+
+          for RDT_CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            if ! grep -Fq "$RDT_CUDA_RUNTIME_DIR/$RDT_CUDA_LIBRARY" <<<"$RDT_CUDA_WORKER_DEPENDENCIES"; then
+              echo "STOP: $RDT_CUDA_LIBRARY did not resolve from the bundled cuda-runtime directory." >&2
+              exit 1
+            fi
+          done
+
+          if ! grep -Fq "$RDT_CUDA_RESOURCE_DIR/lib/libgomp.so.1" <<<"$RDT_CUDA_WORKER_DEPENDENCIES"; then
+            echo "STOP: private OpenMP runtime did not resolve from the staged backend lib directory." >&2
+            exit 1
+          fi
+
+          RDT_CUDA_WORKER_SHA256_AFTER="$(sha256sum "$RDT_CUDA_WORKER_PATH" | awk '{print $1}')"
+          RDT_CUDA_MANIFEST_SHA256="$(sha256sum "$RDT_CUDA_RUNTIME_MANIFEST" | awk '{print $1}')"
+          RDT_CUDA_CUDART_SHA256="$(sha256sum "$RDT_CUDA_RUNTIME_DIR/libcudart.so.13" | awk '{print $1}')"
+          RDT_CUDA_CUBLAS_SHA256="$(sha256sum "$RDT_CUDA_RUNTIME_DIR/libcublas.so.13" | awk '{print $1}')"
+
+          python3 - "$RUNNER_TEMP/rdt-linux-cuda-worker-rpath-overlay.json" \
+            "$RDT_CUDA_WORKER_SHA256_BEFORE" "$RDT_CUDA_WORKER_SHA256_AFTER" \
+            "$RDT_CUDA_WORKER_RPATH_BEFORE" "$RDT_CUDA_WORKER_RPATH_AFTER" \
+            "$RDT_CUDA_DYNAMIC_TAG" "$RDT_CUDA_MANIFEST_SHA256" \
+            "$RDT_CUDA_CUDART_SHA256" "$RDT_CUDA_CUBLAS_SHA256" \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RDT_CUDA_RELATIVE_LIB" "$RDT_CUDA_RELATIVE_RUNTIME" <<'PY_CUDA_RPATH'
+          import json
+          import pathlib
+          import sys
+
+          output = pathlib.Path(sys.argv[1])
+          output.parent.mkdir(parents=True, exist_ok=True)
+          record = {
+              "schema": "rdt-linux-cuda-worker-rpath-overlay-v1",
+              "worker": "rdt_voice_backend/rdt_whisper_worker_cuda",
+              "staged_worker_sha256_before_overlay": sys.argv[2],
+              "packaged_worker_sha256_after_overlay": sys.argv[3],
+              "rpath_before": sys.argv[4],
+              "rpath_after": sys.argv[5],
+              "host_toolkit_rpath_entries_removed": [
+                  entry for entry in sys.argv[4].split(":")
+                  if entry.startswith("/usr/local/cuda")
+                  and entry not in sys.argv[5].split(":")
+              ],
+              "dynamic_tag_preserved": sys.argv[6],
+              "cuda_runtime_manifest_sha256": sys.argv[7],
+              "libcudart_so_13_sha256": sys.argv[8],
+              "libcublas_so_13_sha256": sys.argv[9],
+              "required_relative_paths": [sys.argv[13], sys.argv[14]],
+              "validation": "ldd with LD_LIBRARY_PATH unset; private OpenMP and CUDA redistributables resolved",
+              "nvidia_driver": "host-provided; libcuda.so.1 is not bundled",
+              "commit_sha": sys.argv[10],
+              "run_id": sys.argv[11],
+              "run_attempt": sys.argv[12],
+          }
+          output.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+          print("RDT_LINUX_CUDA_WORKER_RPATH_OVERLAY=PASS")
+          print(f"RDT_CUDA_WORKER_SHA256_BEFORE={sys.argv[2]}")
+          print(f"RDT_CUDA_WORKER_SHA256_AFTER={sys.argv[3]}")
+          print(f"RDT_CUDA_WORKER_RPATH_TAG={sys.argv[6]}")
+          print(f"RDT_CUDA_WORKER_RPATH={sys.argv[5]}")
+          print(f"RDT_CUDA_RUNTIME_MANIFEST_SHA256={sys.argv[7]}")
+          print(f"RDT_CUDA_WORKER_OVERLAY_PROVENANCE={output}")
+          PY_CUDA_RPATH
+
+          echo "overlay_created=true" >> "$GITHUB_OUTPUT"
+          {
+            printf '\n### Linux CUDA worker loader-path overlay\n\n'
+            printf '%s\n' '- Verified package-staging copy only; retained component and backend bundle artifacts are unchanged.'
+            printf '%s\n' "- Preserves ${RDT_CUDA_RELATIVE_LIB} and adds ${RDT_CUDA_RELATIVE_RUNTIME}."
+            printf '%s\n' '- Preserves the existing DT_RPATH or DT_RUNPATH type.'
+            printf '%s\n' '- Private OpenMP, libcudart and libcublas resolve with LD_LIBRARY_PATH unset.'
+            printf '%s\n' '- libcuda.so.1 remains host-provided and is not bundled.'
+            printf '%s\n' '- Before/after worker hashes and runtime manifest/library hashes are in the provenance artifact.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Build Linux Debian and signed AppImage artifacts (no publish)
         env:
           VITE_RDT_LAZY_LOCALES: "true"
@@ -1196,6 +1873,33 @@ jobs:
             --stage-root "$DEB_ARCHIVE_BACKEND_DIR" \
             --notices-root "$DEB_ARCHIVE_BACKEND_DIR/third-party-notices"
           echo "DEB_ARCHIVE_PRIVATE_OPENMP=PASS"
+          DEB_CUDA_RUNTIME_DIR="$DEB_ARCHIVE_BACKEND_DIR/cuda-runtime"
+          python3 - "$DEB_CUDA_RUNTIME_DIR" <<'PY_CUDA_DEB'
+          import hashlib, json, pathlib, re, sys
+          root = pathlib.Path(sys.argv[1]).resolve(strict=True)
+          manifest_path = root / "cuda-runtime-manifest.json"
+          if not manifest_path.is_file() or manifest_path.is_symlink(): raise SystemExit("CUDA Debian manifest missing or unsafe")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("schema") != "rdt-cuda-runtime-bundle-v1" or manifest.get("platform") != "linux": raise SystemExit("CUDA Debian manifest schema/platform mismatch")
+          files = manifest.get("files"); dependencies = manifest.get("dependencies")
+          if not isinstance(files, dict) or not isinstance(dependencies, list): raise SystemExit("CUDA Debian manifest inventory malformed")
+          expected = set(files)
+          for relative, record in files.items():
+              rel = pathlib.PurePosixPath(relative)
+              if not isinstance(relative, str) or not relative or rel.is_absolute() or ".." in rel.parts or rel.as_posix() != relative or not isinstance(record, dict): raise SystemExit("CUDA Debian manifest contains an unsafe inventory entry")
+              path = root.joinpath(*rel.parts)
+              if path.is_symlink() or not path.is_file() or not path.resolve(strict=True).is_relative_to(root): raise SystemExit(f"CUDA Debian runtime file missing/unsafe: {relative}")
+              if record.get("bytes") != path.stat().st_size or record.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest(): raise SystemExit(f"CUDA Debian runtime manifest hash/size mismatch: {relative}")
+          if any(p.is_symlink() for p in root.rglob("*")): raise SystemExit("CUDA runtime package contains an unexpected symlink")
+          actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and not p.is_symlink() and p != manifest_path}
+          if actual != expected: raise SystemExit("CUDA Debian runtime inventory differs from manifest")
+          for name in ("libcudart.so.13", "libcublas.so.13"):  # required direct worker dependencies
+              if name not in dependencies or name not in files: raise SystemExit(f"CUDA Debian manifest omits required runtime: {name}")
+          if any(re.fullmatch(r"libcuda\.so(?:\.[0-9]+)*", p.name) for p in root.rglob("*")): raise SystemExit("NVIDIA driver library found inside bundled CUDA runtime")
+          print("CUDA_DEBIAN_RUNTIME_MANIFEST=PASS all files, hashes, licenses, libcudart.so.13 and libcublas.so.13")
+          PY_CUDA_DEB
+          test -s "$DEB_CUDA_RUNTIME_DIR/NOTICE.md"
+          echo "DEB_ARCHIVE_CUDA_RUNTIME_CLOSURE=PASS libcudart.so.13 libcublas.so.13"
           if ! command -v minisign >/dev/null 2>&1; then
             sudo bash .github/scripts/ubuntu-apt.sh update
             sudo bash .github/scripts/ubuntu-apt.sh install -y minisign
@@ -1220,6 +1924,13 @@ jobs:
             --backend-dir "$DEB_ARCHIVE_BACKEND_DIR" \
             --listing "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"
           echo "APPIMAGE_PRIVATE_FFMPEG_SYMLINKS=PASS"
+          for CUDA_LIBRARY in libcudart.so.13 libcublas.so.13; do
+            if ! grep -Fq "/cuda-runtime/${CUDA_LIBRARY}" "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
+              echo "STOP: signed AppImage omitted bundled CUDA runtime $CUDA_LIBRARY" >&2
+              exit 1
+            fi
+          done
+          echo "APPIMAGE_CUDA_RUNTIME_LISTING=PASS libcudart.so.13 libcublas.so.13"
           APPIMAGE_OPENMP_ROOT="$RUNNER_TEMP/rdt-linux-appimage-openmp-verify"
           test ! -e "$APPIMAGE_OPENMP_ROOT"
           unsquashfs -no-progress -d "$APPIMAGE_OPENMP_ROOT" -offset "$APPIMAGE_OFFSET" "$APPIMAGE"
@@ -1230,6 +1941,52 @@ jobs:
             --stage-root "$APPIMAGE_OPENMP_BACKEND_DIR" \
             --notices-root "$APPIMAGE_OPENMP_BACKEND_DIR/third-party-notices"
           echo "APPIMAGE_PRIVATE_OPENMP=PASS"
+          APPIMAGE_CUDA_RUNTIME_DIR="$APPIMAGE_OPENMP_BACKEND_DIR/cuda-runtime"
+          python3 - "$APPIMAGE_CUDA_RUNTIME_DIR" <<'PY_CUDA_APPIMAGE'
+          import hashlib, json, pathlib, platform, re, subprocess, sys
+          root = pathlib.Path(sys.argv[1]).resolve(strict=True)
+          manifest_path = root / "cuda-runtime-manifest.json"
+          if not manifest_path.is_file() or manifest_path.is_symlink(): raise SystemExit("CUDA AppImage manifest missing or unsafe")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("schema") != "rdt-cuda-runtime-bundle-v1" or manifest.get("platform") != "linux": raise SystemExit("CUDA AppImage manifest schema/platform mismatch")
+          files = manifest.get("files"); dependencies = manifest.get("dependencies")
+          if not isinstance(files, dict) or not isinstance(dependencies, list): raise SystemExit("CUDA AppImage manifest inventory malformed")
+          expected = set(files)
+          for relative, record in files.items():
+              rel = pathlib.PurePosixPath(relative)
+              if not isinstance(relative, str) or not relative or rel.is_absolute() or ".." in rel.parts or rel.as_posix() != relative or not isinstance(record, dict): raise SystemExit("CUDA AppImage manifest contains an unsafe inventory entry")
+              path = root.joinpath(*rel.parts)
+              if path.is_symlink() or not path.is_file() or not path.resolve(strict=True).is_relative_to(root): raise SystemExit(f"CUDA AppImage runtime file missing/unsafe: {relative}")
+              file_bytes = path.read_bytes()
+              # linuxdeploy rewrites ELF RPATH/RUNPATH while constructing the AppImage.
+              # The original bundle bytes were hash-verified before linuxdeploy; here
+              # preserve exact hashes for non-ELF data/licenses and validate ELF identity.
+              if file_bytes[:4] != b"\x7fELF":
+                  if record.get("bytes") != len(file_bytes) or record.get("sha256") != hashlib.sha256(file_bytes).hexdigest():
+                      raise SystemExit(f"CUDA AppImage runtime data/license hash/size mismatch: {relative}")
+                  continue
+              elf_header = subprocess.run(["readelf", "-h", str(path)], check=True, capture_output=True, text=True).stdout
+              machine_match = re.search(r"^\s*Machine:\s*(.+?)\s*$", elf_header, re.MULTILINE)
+              expected_machine = {"x86_64": "Advanced Micro Devices X86-64", "amd64": "Advanced Micro Devices X86-64", "aarch64": "AArch64", "arm64": "AArch64"}.get(platform.machine().lower())
+              if not expected_machine or not machine_match or machine_match.group(1) != expected_machine:
+                  raise SystemExit(f"CUDA AppImage ELF machine mismatch: {relative}")
+              elf_dynamic = subprocess.run(["readelf", "-d", str(path)], check=True, capture_output=True, text=True).stdout
+              if relative in ("libcudart.so.13", "libcublas.so.13"):
+                  soname_match = re.search(r"\(SONAME\).*?\[([^\]]+)\]", elf_dynamic)
+                  if not soname_match or soname_match.group(1) != relative:
+                      raise SystemExit(f"CUDA AppImage required library SONAME mismatch: {relative}")
+                  rpath_match = re.search(r"\((?:RPATH|RUNPATH)\).*?\[([^\]]+)\]", elf_dynamic)
+                  if not rpath_match or "$ORIGIN" not in rpath_match.group(1).split(":"):
+                      raise SystemExit(f"CUDA AppImage required library is missing its linuxdeploy $ORIGIN loader path: {relative}")
+          if any(p.is_symlink() for p in root.rglob("*")): raise SystemExit("CUDA runtime package contains an unexpected symlink")
+          actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and not p.is_symlink() and p != manifest_path}
+          if actual != expected: raise SystemExit("CUDA AppImage runtime inventory differs from manifest")
+          for name in ("libcudart.so.13", "libcublas.so.13"):  # required direct worker dependencies
+              if name not in dependencies or name not in files: raise SystemExit(f"CUDA AppImage manifest omits required runtime: {name}")
+          if any(re.fullmatch(r"libcuda\.so(?:\.[0-9]+)*", p.name) for p in root.rglob("*")): raise SystemExit("NVIDIA driver library found inside AppImage CUDA runtime")
+          print("APPIMAGE_CUDA_RUNTIME_MANIFEST=PASS exact data/license hashes, ELF architecture, SONAME, $ORIGIN RPATH, libcudart.so.13 and libcublas.so.13")
+          PY_CUDA_APPIMAGE
+          echo "APPIMAGE_CUDA_RUNTIME_CLOSURE=PASS libcudart.so.13 libcublas.so.13"
           if grep -Eq '(^|/)libcuda\.so(\.[0-9]+)*([[:space:]]|$)' "$RUNNER_TEMP/rdt-linux-qualification/appimage-files.txt"; then
              echo "STOP: signed AppImage contains host NVIDIA driver library libcuda." >&2
              exit 1
@@ -1288,6 +2045,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rdt-linux-qualification/package"
           cp "$DEB" "$APPIMAGE" "$APPIMAGE.sig" "$APPIMAGE.sha256" "$APPIMAGE.sig.sha256" "$RUNNER_TEMP/rdt-linux-qualification/package/"
 
+      - name: Upload Linux CUDA worker runtime-path overlay provenance
+        if: ${{ always() && !cancelled() && steps.linux_cuda_worker_rpath.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-linux-cuda-worker-rpath-overlay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-linux-cuda-worker-rpath-overlay.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Launch signed Linux AppImage under Xvfb
         shell: bash
         run: |
@@ -1397,15 +2162,37 @@ jobs:
               fi
               printf "%s\n" rdt_whisper_worker_vulkan >> /evidence/expected-installed-worker-inventory.txt
               diff -u /evidence/expected-installed-worker-inventory.txt /evidence/installed-worker-inventory.txt
+              # A clean host may not have an NVIDIA driver. Never bundle
+              # libcuda; only that one missing driver SONAME is optional.
+              if find "$BACKEND_DIR" \( -type f -o -type l \) -name "libcuda.so*" -print -quit | grep -q .; then
+                echo "STOP: installed Debian package contains a host NVIDIA driver library." >&2
+                exit 1
+              fi
               for binary in "$BACKEND" "$BACKEND_DIR"/rdt_whisper_worker*; do
                 test -x "$binary"
-                LDD_OUT="$(ldd "$binary" 2>&1)" || {
+                LDD_OUT="$(env -u LD_LIBRARY_PATH ldd "$binary" 2>&1)" || {
                   printf "%s\n" "$LDD_OUT"
                   exit 1
                 }
                 printf "%s\n%s\n" "=== $binary ===" "$LDD_OUT"
-                if grep -q "not found" <<<"$LDD_OUT"; then
-                  echo "STOP: installed package has an unresolved shared-library dependency: $binary" >&2
+
+                UNRESOLVED_OUT="$(grep "not found" <<<"$LDD_OUT" || true)"
+                if [[ "$binary" == "$BACKEND_DIR/rdt_whisper_worker_cuda" ]]; then
+                  # The CUDA runtime and cuBLAS must resolve privately.
+                  # Only the host-provided NVIDIA driver may be unavailable.
+                  UNRESOLVED_OUT="$(grep "not found" <<<"$LDD_OUT" | grep -vE "^[[:space:]]*libcuda\.so\.1[[:space:]]+=>" || true)"
+                  for CUDA_RUNTIME_LIBRARY in libcudart.so.13 libcublas.so.13; do
+                    CUDA_RUNTIME_PATH="$BACKEND_DIR/cuda-runtime/$CUDA_RUNTIME_LIBRARY"
+                    if [[ ! -s "$CUDA_RUNTIME_PATH" ]] || ! grep -Fq "$CUDA_RUNTIME_PATH" <<<"$LDD_OUT"; then
+                      echo "STOP: installed CUDA worker did not resolve $CUDA_RUNTIME_LIBRARY from its private package runtime: $CUDA_RUNTIME_PATH" >&2
+                      exit 1
+                    fi
+                  done
+                fi
+
+                if [[ -n "$UNRESOLVED_OUT" ]]; then
+                  echo "STOP: installed package has unresolved non-driver shared-library dependencies: $binary" >&2
+                  printf "%s\n" "$UNRESOLVED_OUT" >&2
                   exit 1
                 fi
               done
@@ -1420,6 +2207,75 @@ jobs:
                 --timeout-seconds 900
             '
 
+      - name: Report Debian installed-backend qualification failure
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/rdt-linux-qualification/clean-container-installed-inference.json"
+          BACKEND_LOG="$RUNNER_TEMP/rdt-linux-qualification/clean-container-installed-inference.backend.log"
+          python3 - "$REPORT" "$BACKEND_LOG" <<'PYREPORT'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          report_path = Path(sys.argv[1])
+          backend_log_path = Path(sys.argv[2])
+          report = {}
+          if report_path.is_file():
+              try:
+                  report = json.loads(report_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError) as exc:
+                  print(f"DEBIAN_REPORT_READ_ERROR={type(exc).__name__}: {exc}")
+          else:
+              print(f"DEBIAN_REPORT_MISSING={report_path}")
+
+          for key in (
+              "schema", "outcome", "platform", "machine", "failure",
+              "server_environment", "backend_pid",
+              "backend_returncode_after_shutdown", "backend_exit_code_before_health",
+              "backend_launch_identity", "backend_log_tail_on_early_exit",
+              "pre_inference_health",
+              "api_status_code", "elapsed_ms_total", "real_time_factor",
+          ):
+              if key in report:
+                  value = json.dumps(report[key], ensure_ascii=False, separators=(",", ":"))
+                  print(f"DEBIAN_REPORT_{key.upper()}={value[:2000]}")
+
+          if report.get("outcome") != "PASS_REAL_PACKAGED_API_INFERENCE":
+              tail = report.get("backend_log_tail_on_early_exit")
+              if not isinstance(tail, str) or not tail:
+                  tail = report.get("backend_log_tail")
+              if not isinstance(tail, str) or not tail:
+                  try:
+                      with backend_log_path.open("rb") as stream:
+                          stream.seek(0, 2)
+                          size = stream.tell()
+                          stream.seek(max(0, size - 32768))
+                          tail = stream.read(32768).decode("utf-8", errors="replace")
+                  except OSError:
+                      tail = ""
+
+              tail = re.sub(
+                  r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+",
+                  "Bearer [REDACTED]",
+                  tail,
+              )
+              tail = re.sub(
+                  r"(?im)^(\s*(?:authorization|access[_-]?token|refresh[_-]?token|password|secret|api[_-]?key)\s*[:=]\s*).+$",
+                  r"\1[REDACTED]",
+                  tail,
+              )
+              lines = tail.splitlines()
+              bounded = "\n".join(lines[-60:])
+              if len(bounded) > 7000:
+                  bounded = bounded[-7000:]
+              print("DEBIAN_BACKEND_LOG_TAIL_BEGIN")
+              print(bounded if bounded else "[backend log unavailable or empty]")
+              print("DEBIAN_BACKEND_LOG_TAIL_END")
+          PYREPORT
       - name: Create Linux release identity manifest
         shell: bash
         run: |
@@ -1443,7 +2299,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          retention-days: 7
+          retention-days: 90
           name: rdt-connect-linux-${{ matrix.arch }}-qualification-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |

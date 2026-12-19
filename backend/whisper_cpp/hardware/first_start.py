@@ -608,20 +608,24 @@ def _persist_last_successful_engine_profile(
 def _best_partial_qualified_candidate(
     candidates: list[Mapping[str, Any]], results: Any
 ) -> Mapping[str, Any] | None:
-    """Choose the fastest individually validated candidate, not an overall winner."""
+    """Choose the first qualified candidate in hardware-priority order."""
     import math
 
-    by_id = {
-        str(item.get("candidate_id")): item
-        for item in candidates
-        if item.get("candidate_id")
-    }
-    qualified = []
     if not isinstance(results, list):
         return None
 
-    for result in results:
-        if not isinstance(result, dict):
+    results_by_id = {
+        str(item.get("candidate_id") or ""): item
+        for item in results
+        if isinstance(item, Mapping) and item.get("candidate_id")
+    }
+
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            continue
+        candidate_id = str(candidate.get("candidate_id") or "")
+        result = results_by_id.get(candidate_id)
+        if not isinstance(result, Mapping):
             continue
         if result.get("status") != "qualified" or result.get("transcript_valid") is not True:
             continue
@@ -636,19 +640,16 @@ def _best_partial_qualified_candidate(
         if not math.isfinite(median) or median <= 0:
             continue
 
-        candidate = by_id.get(str(result.get("candidate_id") or ""))
-        if candidate is None:
-            continue
         digest = str(candidate.get("worker_sha256") or "").lower()
-        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
             continue
         if not str(candidate.get("identity_kind") or "").strip():
             continue
         if not str(candidate.get("identity_value") or "").strip():
             continue
-        qualified.append((median, candidate))
+        return candidate
 
-    return min(qualified, key=lambda item: item[0])[1] if qualified else None
+    return None
 
 
 
@@ -668,6 +669,47 @@ def _identity_verified_first_start_candidates(
         except (TypeError, ValueError):
             continue
     return verified
+
+
+def _gpu_first_start_candidates(
+    candidates: Iterable[Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    """Keep verified GPU providers in the first-start comparative benchmark."""
+    return [
+        candidate
+        for candidate in candidates
+        if isinstance(candidate, Mapping)
+        and str(candidate.get("provider", "")).strip().lower()
+        in {"cuda", "vulkan"}
+    ]
+def _cpu_readiness_fallback_allowed(
+    cpu_readiness: Mapping[str, Any],
+    has_pending_gpu_candidates: bool,
+) -> bool:
+    """Permit CPU fallback only after verified readiness and GPU exhaustion."""
+    return (
+        isinstance(cpu_readiness, Mapping)
+        and cpu_readiness.get("verified") is True
+        and has_pending_gpu_candidates is False
+    )
+
+def _first_qualified_priority_candidate(
+    candidate_by_id: Mapping[str, Mapping[str, Any]],
+    qualified_ids: set[str],
+    candidate_order: Any,
+) -> Mapping[str, Any] | None:
+    """Choose the first qualified candidate in deterministic hardware order."""
+    if not isinstance(candidate_order, list):
+        return None
+    for ordered_item in candidate_order:
+        if not isinstance(ordered_item, Mapping):
+            continue
+        candidate_id = str(ordered_item.get("candidate_id") or "")
+        candidate = candidate_by_id.get(candidate_id)
+        if candidate_id in qualified_ids and candidate is not None:
+            return candidate
+    return None
+
 
 def execute_first_start_benchmark(
     model_path: Path,
@@ -1021,11 +1063,14 @@ def execute_first_start_benchmark(
             benchmarkable_candidates = (
                 _identity_verified_first_start_candidates(candidates)
             )
+            gpu_benchmarkable_candidates = _gpu_first_start_candidates(
+                benchmarkable_candidates
+            )
 
             report_progress({
                 "phase": "hardware-discovered",
                 "eligible_count": sum(1 for item in candidates if item.get("eligible", True)),
-                "benchmarkable_count": len(benchmarkable_candidates),
+                "benchmarkable_count": len(gpu_benchmarkable_candidates),
                 "discovered_count": len(candidates),
             })
 
@@ -1070,7 +1115,7 @@ def execute_first_start_benchmark(
             })
 
             cpu_only_ready_fallback = (
-                len(benchmarkable_candidates) == 1
+                not gpu_benchmarkable_candidates
                 and cpu_candidate is not None
                 and cpu_readiness.get("verified") is True
                 and benchmarkable_candidates[0].get("candidate_id")
@@ -1098,11 +1143,13 @@ def execute_first_start_benchmark(
                     "selected_candidate_id": cpu_id,
                     "pending_candidate_ids": [],
                 }
-            elif benchmarkable_candidates:
+            elif gpu_benchmarkable_candidates:
+                # Only verified GPU providers participate in first-start
+                # comparative ranking. CPU is a readiness-checked fallback.
                 # One qualified candidate is provisional; two or more qualified
                 # candidates can establish a measured median winner.
                 report = run_first_start_benchmark(
-                    candidates,
+                    gpu_benchmarkable_candidates,
                     context,
                     lambda candidate, ctx: run_candidate_benchmark(
                         candidate, ctx, model, fixture,
@@ -1162,8 +1209,10 @@ def execute_first_start_benchmark(
                 selected is None
                 and not selected_id
                 and cpu_candidate is not None
-                and cpu_readiness.get("verified") is True
                 and report.get("status") in {"failed", "incomplete"}
+                and _cpu_readiness_fallback_allowed(
+                    cpu_readiness, has_pending_candidates
+                )
             ):
                 selected = cpu_candidate
                 selected_id = cpu_candidate["candidate_id"]
@@ -1200,20 +1249,7 @@ def execute_first_start_benchmark(
                     for item in report.get("candidate_results", [])
                     if isinstance(item, Mapping) and item.get("status") == "qualified"
                 }
-                priority_ids = [
-                    str(item.get("candidate_id", ""))
-                    for item in report.get("candidate_order", [])
-                    if isinstance(item, Mapping)
-                ]
-                partial = next(
-                    (
-                        candidate_by_id[candidate_id]
-                        for candidate_id in priority_ids
-                        if candidate_id in qualified_ids
-                        and candidate_id in candidate_by_id
-                    ),
-                    None,
-                )
+                partial = _first_qualified_priority_candidate(candidate_by_id, qualified_ids, report.get("candidate_order"))
                 if partial is None:
                     selected_id_hint = str(report.get("selected_candidate_id") or "")
                     if selected_id_hint in qualified_ids:

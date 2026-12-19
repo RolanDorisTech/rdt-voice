@@ -277,7 +277,7 @@ def _load_first_start_engine_profile_from_path(report_value, model_path, model_i
             report.get("completed") is not True
             and isinstance(partial, dict)
             and partial.get("completed") is True
-            and partial.get("selection_kind") in {"partial-provisional", "cpu-readiness-fallback"}
+            and partial.get("selection_kind") in {"partial-provisional", "cpu-readiness-fallback", "priority_fallback"}
         ):
             report = dict(report)
             report["completed"] = True
@@ -447,6 +447,14 @@ def _worker_launch_environment(exe, *, profile_selection=None) -> dict[str, str]
         ).strip()
         if selected_value:
             env["RDT_WHISPER_DEVICE_SELECTOR"] = selected_value
+    if variant in {"cpu", "arm-dotprod"}:
+        for key in (
+            "RDT_WHISPER_DEVICE_SELECTOR",
+            "RDT_WHISPER_DEVICE_INDEX",
+            "CUDA_VISIBLE_DEVICES",
+            "GGML_VK_VISIBLE_DEVICES",
+        ):
+            env.pop(key, None)
     selector = env.get("RDT_WHISPER_DEVICE_SELECTOR", "").strip()
     legacy_index = env.get("RDT_WHISPER_DEVICE_INDEX", "").strip()
 
@@ -509,6 +517,11 @@ def _parse_worker_ready(line: bytes) -> dict[str, str]:
     elif kind == "pci-bdf":
         valid_identity = bool(
             re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", value)
+        )
+    elif provider == "vulkan" and kind == "vulkan-device-uuid":
+        valid_identity = bool(
+            re.fullmatch(r"[0-9a-f]{32}", value)
+            and value != "0" * 32
         )
     else:
         valid_identity = kind == "unavailable" and value == "-"
@@ -1324,6 +1337,14 @@ class PersistentWhisperEngine:
             "worker_runtime_unavailable",
             "worker_cuda_unavailable",
             "worker_vulkan_unavailable",
+            # A saved profile that no longer matches its worker is rejected
+            # for this candidate. Do not restart that worker with the same request.
+            "first_start_profile_worker_exited_after_inference",
+            "first_start_profile_worker_path_changed",
+            "first_start_profile_worker_hash_changed",
+            "first_start_profile_provider_changed",
+            "first_start_profile_variant_changed",
+            "first_start_profile_identity_changed",
         ))
 
     @staticmethod

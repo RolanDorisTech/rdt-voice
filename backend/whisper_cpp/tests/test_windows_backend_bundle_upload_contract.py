@@ -124,4 +124,4 @@ def test_bundle_is_uploaded_before_install_qualification(workflow_path):
     assert artifact_name.startswith("rdt-connect-backend-bundle-windows-")
     assert "github.run_id" in artifact_name
     assert "github.run_attempt" in artifact_name
-    assert str(settings.get("retention-days", "")) == "7"
+    assert str(settings.get("retention-days", "")) == "90"

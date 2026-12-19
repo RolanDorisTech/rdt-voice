@@ -7,7 +7,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
-    def test_native_workflows_are_reusable_and_keep_existing_triggers(self):
+    def test_native_workflows_are_reusable_and_keep_target_specific_push_triggers(self):
         names = (
             "linux-native-qualification.yml",
             "windows-x64-installer.yml",
@@ -18,6 +18,23 @@ class WindowsLinuxWorkflowOrchestrationContract(unittest.TestCase):
             self.assertRegex(text, r"(?m)^  workflow_call\s*:")
             self.assertRegex(text, r"(?m)^  workflow_dispatch\s*:")
             self.assertRegex(text, r"(?m)^  push\s*:")
+
+    def test_combined_orchestrator_never_runs_automatically_on_push(self):
+        text = (WORKFLOWS / "windows-linux-native-qualification.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(text, r"(?m)^  workflow_dispatch\s*:")
+        self.assertNotRegex(text, r"(?m)^  push\s*:")
+
+    def test_port_checks_do_not_repeat_shared_backend_contract_suites(self):
+        linux = (WORKFLOWS / "linux-port-check.yml").read_text(encoding="utf-8")
+        windows = (WORKFLOWS / "windows-port-check.yml").read_text(encoding="utf-8")
+
+        self.assertNotIn('Install isolated Windows regression-test dependencies', linux)
+        self.assertNotIn('Test shared GGML and backend contracts', linux)
+        self.assertIn('Set up Python 3.12 for native build scripts', linux)
+        self.assertNotIn('Run first-start cancellation and session-budget contracts', windows)
+        self.assertIn('Set up Python for Windows source contracts', windows)
 
     def test_orchestrator_calls_all_three_native_workflows(self):
         text = (WORKFLOWS / "windows-linux-native-qualification.yml").read_text(
@@ -150,7 +167,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_native_release_orchestrator_targets_1d54_and_seven_day_retention():
+def test_native_release_orchestrator_targets_1d54_and_90_day_retention():
     import re
     from pathlib import Path
 
@@ -159,10 +176,9 @@ def test_native_release_orchestrator_targets_1d54_and_seven_day_retention():
         encoding="utf-8"
     )
 
-    expected_branch = '      - "validation/windows-job-object-1d54-20261208T192500Z"'
     retired_branch = "windows-linux-1d47-integration-20261122"
 
-    assert expected_branch in combined
+    assert not re.search(r"(?m)^  push\s*:", combined)
     assert retired_branch not in combined
 
     workflows = (
@@ -178,8 +194,8 @@ def test_native_release_orchestrator_targets_1d54_and_seven_day_retention():
             workflow,
         )
         assert retention_values, f"No numeric artifact retention declarations in {filename}"
-        assert all(value == "7" for value in retention_values), (
-            f"Artifact retention must remain seven days in {filename}: {retention_values}"
+        assert all(value == "90" for value in retention_values), (
+            f"Artifact staging retention must remain 90 days in {filename}: {retention_values}"
         )
 
 
@@ -255,3 +271,53 @@ def test_native_cpu_smoke_sets_backend_import_root_on_windows_and_linux():
         assert len(env_positions) == 1
         position = env_positions[0]
         assert block[position:position + 2] == expected_env
+
+def test_windows_architecture_compile_check_timeout_is_180_minutes():
+    lines = (WORKFLOWS / "windows-port-check.yml").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    start = lines.index("  windows-architecture-check:")
+    end = next(
+        (
+            i for i in range(start + 1, len(lines))
+            if lines[i].startswith("  ")
+            and not lines[i].startswith("    ")
+            and lines[i].rstrip().endswith(":")
+        ),
+        len(lines),
+    )
+    timeouts = [
+        line.strip()
+        for line in lines[start:end]
+        if line.startswith("    timeout-minutes:")
+    ]
+    assert timeouts == ["timeout-minutes: 180"]
+
+
+def test_windows_x64_updater_contract_timeout_is_10_minutes():
+    lines = (WORKFLOWS / "windows-x64-installer.yml").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    starts = [
+        i for i, line in enumerate(lines)
+        if line.startswith("  ")
+        and not line.startswith("    ")
+        and line.rstrip().endswith(":")
+    ]
+    found = None
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(lines)
+        block = lines[start:end]
+        if any(
+            line.strip() == "name: Fast Windows updater artifact contract"
+            for line in block
+        ):
+            found = block
+            break
+    assert found is not None, "Windows x64 updater-contract job is missing"
+    timeouts = [
+        line.strip()
+        for line in found
+        if line.startswith("    timeout-minutes:")
+    ]
+    assert timeouts == ["timeout-minutes: 10"]

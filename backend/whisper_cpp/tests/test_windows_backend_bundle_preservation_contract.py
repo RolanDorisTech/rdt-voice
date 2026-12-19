@@ -25,7 +25,7 @@ def test_valid_backend_bundle_upload_survives_prior_step_failure():
         assert "backend-bundle-stage.outcome == 'success'" in condition
         assert "backend-bundle-create.outcome == 'success'" in condition
         assert upload.get("uses") == "actions/upload-artifact@v7.0.2"
-        assert str(upload.get("with", {}).get("retention-days")) == "7"
+        assert str(upload.get("with", {}).get("retention-days")) == "90"
         assert upload.get("with", {}).get("compression-level") == 0
 
         create_index = next(

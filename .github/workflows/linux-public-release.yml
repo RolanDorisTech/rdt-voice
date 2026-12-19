@@ -1,0 +1,683 @@
+name: Promote RDT Connect Linux qualification artifacts (no rebuild)
+
+run-name: Linux promotion from qualification run ${{ inputs.qualification_run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      qualification_run_id:
+        description: Exact successful Linux qualification run
+        required: true
+        default: "49882243925"
+        type: string
+      qualification_run_attempt:
+        description: Exact successful run attempt
+        required: true
+        default: "1"
+        type: string
+      publish_release:
+        description: Publish both verified Linux releases instead of leaving drafts
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: rdt-connect-linux-promotion-${{ inputs.qualification_run_id }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Verify and promote exact Linux artifacts (no rebuild)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+      QUALIFICATION_RUN_ATTEMPT: ${{ inputs.qualification_run_attempt }}
+      QUALIFICATION_WORKFLOW_NAME: RDT Connect Linux Native Qualification (manual)
+      QUALIFICATION_WORKFLOW_PATH: .github/workflows/linux-native-qualification.yml
+      EXPECTED_SOURCE_SHA: 57f8d18b2313bfde0f7b1b498ca80e2f6ab3a7db
+      EXPECTED_SOURCE_BRANCH: codex/linux-legacy-actions-lock-exception-20261215
+      EXPECTED_BASE_VERSION: 0.2.0-dev.12
+      X64_ARTIFACT_ID: "17041737290"
+      X64_ARTIFACT_NAME: rdt-connect-linux-x64-qualification-49882243925-1
+      X64_ARTIFACT_SIZE: "1485018451"
+      X64_ARTIFACT_EXPIRY: "2026-12-23T19:43:12Z"
+      ARM64_ARTIFACT_ID: "17041011285"
+      ARM64_ARTIFACT_NAME: rdt-connect-linux-ARM64-qualification-49882243925-1
+      ARM64_ARTIFACT_SIZE: "1707648756"
+      ARM64_ARTIFACT_EXPIRY: "2026-12-23T19:31:26Z"
+
+    steps:
+      - name: Preflight release mutation credential
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.RDT_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_TOKEN:-}" ]]; then
+            echo "STOP: configure RDT_RELEASE_TOKEN before creating Linux release drafts." >&2
+            exit 1
+          fi
+          echo "PASS: release mutation credential is configured."
+
+      - name: Validate exact qualification run and artifact identities
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "$GITHUB_REPOSITORY" != "RolanDorisTech/rdt-voice" ||
+                "$QUALIFICATION_RUN_ID" != "49882243925" ||
+                "$QUALIFICATION_RUN_ATTEMPT" != "1" ]]; then
+            echo "STOP: this promotion is restricted to qualification run 49882243925 attempt 1 in RolanDorisTech/rdt-voice." >&2
+            exit 1
+          fi
+
+          root="$RUNNER_TEMP/rdt-linux-promotion"
+          mkdir -p "$root"
+
+          run_json="$root/source-run.json"
+          artifacts_json="$root/source-artifacts.json"
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID" > "$run_json"
+
+          jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg name "$QUALIFICATION_WORKFLOW_NAME" \
+            --arg path "$QUALIFICATION_WORKFLOW_PATH" \
+            --arg branch "$EXPECTED_SOURCE_BRANCH" \
+            --arg sha "$EXPECTED_SOURCE_SHA" \
+            '
+              .id == 49882243925 and
+              .workflow_id == 394730210 and
+              .repository.full_name == $repo and
+              .head_repository.full_name == $repo and
+              .name == $name and
+              .path == $path and
+              .event == "workflow_dispatch" and
+              .status == "completed" and
+              .conclusion == "success" and
+              .run_attempt == 1 and
+              .head_branch == $branch and
+              .head_sha == $sha
+            ' "$run_json" >/dev/null
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID/artifacts?per_page=100" > "$artifacts_json"
+
+          require_artifact() {
+            local id="$1"
+            local name="$2"
+            local size="$3"
+            local expiry="$4"
+
+            jq -e \
+              --argjson id "$id" \
+              --arg name "$name" \
+              --argjson size "$size" \
+              --arg expiry "$expiry" \
+              --argjson run_id 49882243925 \
+              --arg sha "$EXPECTED_SOURCE_SHA" \
+              --arg branch "$EXPECTED_SOURCE_BRANCH" \
+              '
+                ([.artifacts[] | select(.id == $id)] | length) == 1 and
+                ([.artifacts[] | select(.name == $name)] | length) == 1 and
+                (
+                  [.artifacts[] | select(.id == $id)][0] as $a |
+                  $a.name == $name and
+                  $a.expired == false and
+                  $a.size_in_bytes == $size and
+                  $a.expires_at == $expiry and
+                  $a.workflow_run.id == $run_id and
+                  $a.workflow_run.head_sha == $sha and
+                  $a.workflow_run.head_branch == $branch
+                )
+              ' "$artifacts_json" >/dev/null || {
+                echo "STOP: artifact ID, name, source, size or expiry mismatch: $name" >&2
+                return 1
+              }
+
+            echo "PASS: artifact $id $name"
+          }
+
+          require_artifact \
+            "$X64_ARTIFACT_ID" "$X64_ARTIFACT_NAME" \
+            "$X64_ARTIFACT_SIZE" "$X64_ARTIFACT_EXPIRY"
+
+          require_artifact \
+            "$ARM64_ARTIFACT_ID" "$ARM64_ARTIFACT_NAME" \
+            "$ARM64_ARTIFACT_SIZE" "$ARM64_ARTIFACT_EXPIRY"
+
+          echo "sha=$EXPECTED_SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "ref=refs/heads/$EXPECTED_SOURCE_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "PASS: exact successful source run and both qualification artifacts validated."
+
+      - name: Check out the exact qualified source
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          fetch-depth: 1
+
+      - name: Install Minisign verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes minisign
+          minisign -v
+
+      - name: Download only the two exact qualification artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          root="$RUNNER_TEMP/rdt-linux-promotion"
+          mkdir -p "$root/linux-x64" "$root/linux-ARM64"
+
+          gh run download "$QUALIFICATION_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$X64_ARTIFACT_NAME" \
+            --dir "$root/linux-x64"
+
+          gh run download "$QUALIFICATION_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$ARM64_ARTIFACT_NAME" \
+            --dir "$root/linux-ARM64"
+
+          normalize_artifact() {
+            local base="$1"
+            local found
+            local -a packages=()
+            local -a manifests=()
+
+            while IFS= read -r -d '' found; do
+              packages+=("$found")
+            done < <(find "$base" -type d -name package -print0)
+
+            if [[ "${#packages[@]}" -ne 1 ]]; then
+              echo "STOP: expected exactly one package directory under $base." >&2
+              return 1
+            fi
+
+            if [[ "${packages[0]}" != "$base/package" ]]; then
+              if [[ -e "$base/package" ]]; then
+                echo "STOP: package destination already exists under $base." >&2
+                return 1
+              fi
+              mv "${packages[0]}" "$base/package"
+            fi
+
+            while IFS= read -r -d '' found; do
+              manifests+=("$found")
+            done < <(find "$base" -type f -name release-manifest.json -print0)
+
+            if [[ "${#manifests[@]}" -ne 1 ]]; then
+              echo "STOP: expected exactly one release manifest under $base." >&2
+              return 1
+            fi
+
+            if [[ "${manifests[0]}" != "$base/release-manifest.json" ]]; then
+              if [[ -e "$base/release-manifest.json" ]]; then
+                echo "STOP: manifest destination already exists under $base." >&2
+                return 1
+              fi
+              mv "${manifests[0]}" "$base/release-manifest.json"
+            fi
+
+            if [[ "$(find "$base/package" -maxdepth 1 -type f | wc -l | tr -d ' ')" != "5" ]]; then
+              echo "STOP: Linux package must contain exactly five qualified assets: $base" >&2
+              return 1
+            fi
+
+            echo "PASS: normalized $base"
+          }
+
+          normalize_artifact "$root/linux-x64"
+          normalize_artifact "$root/linux-ARM64"
+
+      - name: Verify manifests, full evidence inventories, checksums and signatures
+        id: verify
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_REF: ${{ steps.source.outputs.ref }}
+        run: |
+          set -euo pipefail
+
+          root="$RUNNER_TEMP/rdt-linux-promotion"
+
+          verify_one() {
+            local directory="$1"
+            local architecture="$2"
+            local marker="$3"
+            local expected_tag="$4"
+            local artifact_name="$5"
+            local manifest="$root/$directory/release-manifest.json"
+            local package="$root/$directory/package"
+
+            jq -e \
+              --arg architecture "$architecture" \
+              --arg marker "$marker" \
+              --arg version "$EXPECTED_BASE_VERSION.$marker" \
+              --arg base "$EXPECTED_BASE_VERSION" \
+              --arg artifact "$artifact_name" \
+              --arg workflow "$QUALIFICATION_WORKFLOW_NAME" \
+              '
+                .schema_version == 1 and
+                .workflow.name == $workflow and
+                .target.platform == "linux" and
+                .target.architecture == $architecture and
+                .target.build_marker == $marker and
+                .target.base_version == $base and
+                .target.version == $version and
+                .release_artifact_names == [$artifact] and
+                .qualification_artifact_names == [$artifact] and
+                (.assets | length == 5) and
+                ([.assets[].name | select(endswith(".deb"))] | length == 1) and
+                ([.assets[].name | select(endswith(".AppImage"))] | length == 1) and
+                ([.assets[].name | select(endswith(".AppImage.sig"))] | length == 1) and
+                ([.assets[].name | select(endswith(".sha256"))] | length == 2)
+              ' "$manifest" >/dev/null || {
+                echo "STOP: manifest target, version or required asset inventory mismatch: $manifest" >&2
+                return 1
+              }
+
+            python3 rdt_connect/scripts/verify_release_artifact_manifest.py \
+              --manifest "$manifest" \
+              --asset-root "$package" \
+              --evidence-root "$root/$directory" \
+              --platform linux \
+              --architecture "$architecture" \
+              --marker "$marker" \
+              --repository "$GITHUB_REPOSITORY" \
+              --source-sha "$SOURCE_SHA" \
+              --source-ref "$SOURCE_REF" \
+              --run-id "$QUALIFICATION_RUN_ID" \
+              --run-attempt "$QUALIFICATION_RUN_ATTEMPT" \
+              --workflow-name "$QUALIFICATION_WORKFLOW_NAME" \
+              --tauri-config rdt_connect/src-tauri/tauri.conf.json \
+              --minisign minisign
+
+            local actual_tag="rdt-connect-v$EXPECTED_BASE_VERSION-${marker,,}"
+            if [[ "$actual_tag" != "$expected_tag" ]]; then
+              echo "STOP: manifest-derived release tag mismatch: $actual_tag" >&2
+              return 1
+            fi
+
+            echo "PASS: $architecture manifest and exact qualified payload verified."
+          }
+
+          verify_one \
+            linux-x64 x64 5L002 \
+            rdt-connect-v0.2.0-dev.12-5l002 \
+            "$X64_ARTIFACT_NAME"
+
+          verify_one \
+            linux-ARM64 ARM64 4L002 \
+            rdt-connect-v0.2.0-dev.12-4l002 \
+            "$ARM64_ARTIFACT_NAME"
+
+          printf 'linux_x64_tag=%s\n' \
+            "rdt-connect-v0.2.0-dev.12-5l002" >> "$GITHUB_OUTPUT"
+          printf 'linux_arm64_tag=%s\n' \
+            "rdt-connect-v0.2.0-dev.12-4l002" >> "$GITHUB_OUTPUT"
+
+          printf '\n========== VERIFY BOTH TAG NAMES ARE UNUSED ==========\n'
+          for tag in \
+            rdt-connect-v0.2.0-dev.12-5l002 \
+            rdt-connect-v0.2.0-dev.12-4l002; do
+
+            ref_output="$root/tag-ref-check.txt"
+            if /usr/bin/git ls-remote --exit-code origin "refs/tags/$tag" > "$ref_output" 2>&1; then
+              echo "STOP: Git tag already exists: $tag" >&2
+              exit 1
+            else
+              result=$?
+              if [[ "$result" -ne 2 ]]; then
+                cat "$ref_output" >&2
+                echo "STOP: unable to verify remote tag availability: $tag" >&2
+                exit 1
+              fi
+            fi
+
+            release_output="$root/release-check.txt"
+            if gh api --include "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$release_output" 2>&1; then
+              echo "STOP: release record already exists: $tag" >&2
+              exit 1
+            else
+              if ! grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)' "$release_output"; then
+                cat "$release_output" >&2
+                echo "STOP: unable to verify release availability: $tag" >&2
+                exit 1
+              fi
+            fi
+
+            echo "PASS: unused release tag $tag"
+          done
+
+      - name: Create two Linux draft prereleases from the verified artifacts
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.RDT_RELEASE_TOKEN }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          X64_TAG: ${{ steps.verify.outputs.linux_x64_tag }}
+          ARM64_TAG: ${{ steps.verify.outputs.linux_arm64_tag }}
+        run: |
+          set -Eeuo pipefail
+
+          root="$RUNNER_TEMP/rdt-linux-promotion"
+          promotion_marker="RDT-PROMOTION:${QUALIFICATION_RUN_ID}:${QUALIFICATION_RUN_ATTEMPT}:${SOURCE_SHA}"
+          created_tags=()
+
+          tag_commit_sha() {
+            local tag="$1"
+            local ref_json
+            local object_type
+            local object_sha
+            local tag_json
+
+            ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")"
+            object_type="$(jq -r '.object.type' <<<"$ref_json")"
+            object_sha="$(jq -r '.object.sha' <<<"$ref_json")"
+
+            if [[ "$object_type" == "tag" ]]; then
+              tag_json="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha")"
+              object_type="$(jq -r '.object.type' <<<"$tag_json")"
+              object_sha="$(jq -r '.object.sha' <<<"$tag_json")"
+            fi
+
+            [[ "$object_type" == "commit" && "$object_sha" == "$SOURCE_SHA" ]]
+          }
+
+          cleanup_created_drafts() {
+            local status=$?
+            trap - ERR
+            echo "WARNING: draft creation incomplete; checking promotion-owned drafts for safe cleanup." >&2
+
+            for tag in "${created_tags[@]}"; do
+              local release_json
+              release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>/dev/null)" || {
+                echo "WARNING: could not inspect $tag; leaving it untouched." >&2
+                continue
+              }
+
+              jq -e --arg tag "$tag" --arg marker "$promotion_marker" '
+                .tag_name == $tag and
+                .draft == true and
+                .prerelease == true and
+                ((.body // "") | contains($marker))
+              ' <<<"$release_json" >/dev/null || {
+                echo "WARNING: $tag does not match this promotion; refusing cleanup." >&2
+                continue
+              }
+
+              if ! tag_commit_sha "$tag"; then
+                echo "WARNING: $tag does not resolve to the qualified commit; refusing cleanup." >&2
+                continue
+              fi
+
+              GH_TOKEN="$RELEASE_TOKEN" gh release delete "$tag" \
+                --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag ||
+                echo "WARNING: failed to clean up $tag; owner review required." >&2
+            done
+
+            exit "$status"
+          }
+
+          trap cleanup_created_drafts ERR
+
+          for tag in "$X64_TAG" "$ARM64_TAG"; do
+            if /usr/bin/git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "STOP: tag appeared after verification: $tag" >&2
+              exit 1
+            else
+              result=$?
+              if [[ "$result" -ne 2 ]]; then
+                echo "STOP: remote tag check failed: $tag" >&2
+                exit 1
+              fi
+            fi
+          done
+
+          shopt -s nullglob
+
+          x64_package="$root/linux-x64/package"
+          arm_package="$root/linux-ARM64/package"
+          x64_manifest="$root/linux-x64/release-manifest.json"
+          arm_manifest="$root/linux-ARM64/release-manifest.json"
+          x64_assets=("$x64_package/"*)
+          arm_assets=("$arm_package/"*)
+
+          if [[ "${#x64_assets[@]}" -ne 5 || "${#arm_assets[@]}" -ne 5 ]]; then
+            echo "STOP: expected five package assets per Linux architecture." >&2
+            exit 1
+          fi
+          test -s "$x64_manifest"
+          test -s "$arm_manifest"
+
+          created_tags+=("$X64_TAG")
+          GH_TOKEN="$RELEASE_TOKEN" gh release create "$X64_TAG" \
+            "${x64_assets[@]}" "$x64_manifest" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" \
+            --title "RDT Connect 0.2.0-dev.12 — Linux x64 Build 5L002" \
+            --notes "Promotion marker: $promotion_marker. No-rebuild promotion from successful Linux qualification run $QUALIFICATION_RUN_ID attempt $QUALIFICATION_RUN_ATTEMPT at source $SOURCE_SHA. Includes the qualified Debian package, signed AppImage updater payload, SHA-256 sidecars and release manifest. Qualification includes clean Ubuntu 24.04 package installation and installed CPU-worker fixture inference. This run does not establish physical NVIDIA CUDA or Intel/AMD Vulkan inference." \
+            --prerelease --draft
+
+          created_tags+=("$ARM64_TAG")
+          GH_TOKEN="$RELEASE_TOKEN" gh release create "$ARM64_TAG" \
+            "${arm_assets[@]}" "$arm_manifest" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" \
+            --title "RDT Connect 0.2.0-dev.12 — Linux ARM64 Build 4L002" \
+            --notes "Promotion marker: $promotion_marker. No-rebuild promotion from successful Linux qualification run $QUALIFICATION_RUN_ID attempt $QUALIFICATION_RUN_ATTEMPT at source $SOURCE_SHA. Includes the qualified Debian package, signed AppImage updater payload, SHA-256 sidecars and release manifest. Qualification includes clean Ubuntu 24.04 package installation and installed CPU-worker fixture inference. This run does not establish physical GPU inference." \
+            --prerelease --draft
+
+          trap - ERR
+          echo "PASS: both Linux draft prereleases created from the original qualified assets."
+
+      - name: Verify both draft releases and every uploaded asset byte
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.RDT_RELEASE_TOKEN }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          X64_TAG: ${{ steps.verify.outputs.linux_x64_tag }}
+          ARM64_TAG: ${{ steps.verify.outputs.linux_arm64_tag }}
+        run: |
+          set -euo pipefail
+
+          root="$RUNNER_TEMP/rdt-linux-promotion"
+          promotion_marker="RDT-PROMOTION:${QUALIFICATION_RUN_ID}:${QUALIFICATION_RUN_ATTEMPT}:${SOURCE_SHA}"
+
+          tag_commit_sha() {
+            local tag="$1"
+            local ref_json
+            local object_type
+            local object_sha
+            local tag_json
+
+            ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")"
+            object_type="$(jq -r '.object.type' <<<"$ref_json")"
+            object_sha="$(jq -r '.object.sha' <<<"$ref_json")"
+
+            if [[ "$object_type" == "tag" ]]; then
+              tag_json="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha")"
+              object_type="$(jq -r '.object.type' <<<"$tag_json")"
+              object_sha="$(jq -r '.object.sha' <<<"$tag_json")"
+            fi
+
+            [[ "$object_type" == "commit" && "$object_sha" == "$SOURCE_SHA" ]]
+          }
+
+          verify_draft() {
+            local tag="$1"
+            local directory="$2"
+            local package="$root/$directory/package"
+            local manifest="$root/$directory/release-manifest.json"
+            local release_json="$root/$directory/release.json"
+            local expected="$root/$directory/expected-release-assets.txt"
+            local actual="$root/$directory/actual-release-assets.txt"
+            local downloaded="$root/$directory/downloaded-release-assets"
+
+            release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
+
+            jq -e \
+              --arg tag "$tag" \
+              --arg marker "$promotion_marker" '
+                .tag_name == $tag and
+                .draft == true and
+                .prerelease == true and
+                ((.body // "") | contains($marker)) and
+                (.assets | length == 6)
+              ' <<<"$release_json" >/dev/null
+
+            tag_commit_sha "$tag" || {
+              echo "STOP: release tag does not resolve to qualified source SHA: $tag" >&2
+              return 1
+            }
+
+            find "$package" -maxdepth 1 -type f -printf '%f\n' | sort > "$expected"
+            printf '%s\n' release-manifest.json >> "$expected"
+            sort -o "$expected" "$expected"
+
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name' | sort > "$actual"
+            diff -u "$expected" "$actual"
+
+            mkdir -p "$downloaded"
+            GH_TOKEN="$RELEASE_TOKEN" gh release download "$tag" \
+              --repo "$GITHUB_REPOSITORY" --dir "$downloaded"
+
+            find "$downloaded" -maxdepth 1 -type f -printf '%f\n' | sort > "$actual"
+            diff -u "$expected" "$actual"
+
+            while IFS= read -r name; do
+              local source
+              if [[ "$name" == "release-manifest.json" ]]; then
+                source="$manifest"
+              else
+                source="$package/$name"
+              fi
+
+              if ! cmp -s "$source" "$downloaded/$name"; then
+                echo "STOP: downloaded release asset differs from qualified source: $tag/$name" >&2
+                return 1
+              fi
+            done < "$expected"
+
+            echo "PASS: $tag is a verified draft with six exact-byte assets."
+          }
+
+          verify_draft "$X64_TAG" linux-x64
+          verify_draft "$ARM64_TAG" linux-ARM64
+          echo "PASS: both Linux release drafts verified; no updater feed was modified."
+
+      - name: Publish both Linux releases only when explicitly requested
+        if: ${{ inputs.publish_release }}
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.RDT_RELEASE_TOKEN }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          X64_TAG: ${{ steps.verify.outputs.linux_x64_tag }}
+          ARM64_TAG: ${{ steps.verify.outputs.linux_arm64_tag }}
+        run: |
+          set -Eeuo pipefail
+
+          tags=("$X64_TAG" "$ARM64_TAG")
+          promotion_marker="RDT-PROMOTION:${QUALIFICATION_RUN_ID}:${QUALIFICATION_RUN_ATTEMPT}:${SOURCE_SHA}"
+
+          tag_commit_sha() {
+            local tag="$1"
+            local ref_json
+            local object_type
+            local object_sha
+            local tag_json
+
+            ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")"
+            object_type="$(jq -r '.object.type' <<<"$ref_json")"
+            object_sha="$(jq -r '.object.sha' <<<"$ref_json")"
+
+            if [[ "$object_type" == "tag" ]]; then
+              tag_json="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha")"
+              object_type="$(jq -r '.object.type' <<<"$tag_json")"
+              object_sha="$(jq -r '.object.sha' <<<"$tag_json")"
+            fi
+
+            [[ "$object_type" == "commit" && "$object_sha" == "$SOURCE_SHA" ]]
+          }
+
+          verify_identity() {
+            local tag="$1"
+            local release_json
+
+            release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
+            jq -e --arg tag "$tag" --arg marker "$promotion_marker" '
+              .tag_name == $tag and
+              .prerelease == true and
+              ((.body // "") | contains($marker))
+            ' <<<"$release_json" >/dev/null
+            tag_commit_sha "$tag"
+          }
+
+          rollback_to_drafts() {
+            local status=$?
+            trap - ERR
+            echo "WARNING: publication incomplete; restoring promotion-owned releases to drafts." >&2
+
+            for tag in "${tags[@]}"; do
+              if ! verify_identity "$tag"; then
+                echo "WARNING: refusing rollback without ownership and source proof: $tag" >&2
+                continue
+              fi
+
+              local release_json
+              local release_id
+              release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")" || continue
+              if jq -e '.draft == true' <<<"$release_json" >/dev/null; then
+                continue
+              fi
+
+              release_id="$(jq -r '.id' <<<"$release_json")"
+              GH_TOKEN="$RELEASE_TOKEN" gh api --method PATCH \
+                "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+                -F draft=true >/dev/null ||
+                echo "WARNING: could not restore $tag to draft; owner review required." >&2
+            done
+
+            exit "$status"
+          }
+
+          trap rollback_to_drafts ERR
+
+          for tag in "${tags[@]}"; do
+            verify_identity "$tag"
+            release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
+            jq -e '.draft == true and .prerelease == true and (.assets | length == 6)' \
+              <<<"$release_json" >/dev/null
+          done
+
+          for tag in "${tags[@]}"; do
+            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.id')"
+            GH_TOKEN="$RELEASE_TOKEN" gh api --method PATCH \
+              "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+              -F draft=false >/dev/null
+
+            gh api "repos/$GITHUB_REPOSITORY/releases/$tag" \
+              --jq '{tag_name, draft, prerelease}'
+          done
+
+          trap - ERR
+          echo "PASS: both verified Linux prereleases published."
+          echo "Updater feeds remain unchanged and require their separate publisher workflow."
+
+      - name: Leave verified Linux drafts unpublished
+        if: ${{ !inputs.publish_release }}
+        shell: bash
+        run: |
+          echo "Both verified Linux releases remain drafts."
+          echo "No updater feed was modified."
+          echo "Publishing requires a separate dispatch with publish_release=true."

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import struct
 import tempfile
 import unittest
@@ -181,6 +182,71 @@ class LinuxWorkerComponentCacheTests(unittest.TestCase):
         inputs = cache._load_inputs(self.inputs_path)
         with self.assertRaisesRegex(cache.ComponentCacheError, "only for Linux ARM64"):
             cache._context(inputs, "dotprod", [])
+
+    def test_untracked_vulkan_selector_patch_is_hashed_by_explicit_allowlist(self) -> None:
+        repo_root = self.root / "untracked-selector-repo"
+        repo_root.mkdir()
+        subprocess.run(
+            ["git", "init"],
+            cwd=repo_root,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        patch_file = repo_root / cache.VULKAN_SELECTOR_PATCH_PATH
+        patch_file.parent.mkdir(parents=True)
+        payload = b"untracked selector patch fixture"
+        patch_file.write_bytes(payload)
+
+        inventory = cache._git_source_inventory(
+            repo_root, [cache.VULKAN_SELECTOR_PATCH_PATH]
+        )
+        self.assertEqual(
+            inventory,
+            [[
+                cache.VULKAN_SELECTOR_PATCH_PATH,
+                "100644",
+                "file",
+                hashlib.sha256(payload).hexdigest(),
+                len(payload),
+            ]],
+        )
+
+    def test_selector_patch_changes_only_vulkan_component_fingerprint(self) -> None:
+        inputs = cache._load_inputs(self.inputs_path)
+        original_rows = [list(row) for row in inputs["inputs"]["source_inventory"]]
+        matching = [
+            row for row in original_rows
+            if row[0] == cache.VULKAN_SELECTOR_PATCH_PATH
+        ]
+        self.assertEqual(len(matching), 1)
+
+        changed_rows = [list(row) for row in original_rows]
+        for row in changed_rows:
+            if row[0] == cache.VULKAN_SELECTOR_PATCH_PATH:
+                row[3] = "a" * 64
+                row[4] = int(row[4]) + 1
+
+        package_identity = "glslc=1" + chr(10) + "libvulkan-dev=1" + chr(10) + "spirv-headers=1"
+        with mock.patch.object(
+            cache, "_linux_vulkan_package_identity", return_value=package_identity
+        ):
+            cpu_before = cache._context(inputs, "cpu", original_rows)
+            cuda_before = cache._context(inputs, "cuda", original_rows)
+            vulkan_before = cache._context(inputs, "vulkan", original_rows)
+            cpu_after = cache._context(inputs, "cpu", changed_rows)
+            cuda_after = cache._context(inputs, "cuda", changed_rows)
+            vulkan_after = cache._context(inputs, "vulkan", changed_rows)
+
+        def inventory_paths(context):
+            return [str(row[0]) for row in context["identity"]["source_inventory"]]
+
+        self.assertNotIn(cache.VULKAN_SELECTOR_PATCH_PATH, inventory_paths(cpu_before))
+        self.assertNotIn(cache.VULKAN_SELECTOR_PATCH_PATH, inventory_paths(cuda_before))
+        self.assertIn(cache.VULKAN_SELECTOR_PATCH_PATH, inventory_paths(vulkan_before))
+        self.assertEqual(cpu_before["fingerprint"], cpu_after["fingerprint"])
+        self.assertEqual(cuda_before["fingerprint"], cuda_after["fingerprint"])
+        self.assertNotEqual(vulkan_before["fingerprint"], vulkan_after["fingerprint"])
 
     def test_cpu_policy_is_mandatory_and_target_specific(self) -> None:
         inputs = cache._load_inputs(self.inputs_path)

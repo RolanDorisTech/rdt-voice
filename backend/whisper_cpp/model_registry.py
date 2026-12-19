@@ -82,6 +82,37 @@ def model_root() -> pathlib.Path:
     return root.resolve(strict=True)
 
 
+def _model_lock_directory(model_root_path: pathlib.Path) -> pathlib.Path:
+    """Place per-model-root process locks in writable application state."""
+    if os.name == "nt":
+        state_home = os.environ.get("LOCALAPPDATA", "").strip()
+        base = (
+            pathlib.Path(state_home).expanduser()
+            if state_home
+            else pathlib.Path.home() / "AppData" / "Local"
+        )
+        state_root = base / "RDTConnect" / "state"
+    else:
+        state_home = os.environ.get("XDG_STATE_HOME", "").strip()
+        base = (
+            pathlib.Path(state_home).expanduser()
+            if state_home
+            else pathlib.Path.home() / ".local" / "state"
+        )
+        state_root = base / "rdt-connect"
+
+    resolved_model_root = pathlib.Path(model_root_path).resolve(strict=True)
+    model_identity = os.path.normcase(os.fspath(resolved_model_root))
+    model_key = hashlib.sha256(os.fsencode(model_identity)).hexdigest()
+    lock_dir = state_root / "model-locks" / model_key
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    if lock_dir.is_symlink() or not lock_dir.is_dir():
+        raise RuntimeError(
+            "The GGML model lock directory must be a normal directory, not a symbolic link."
+        )
+    return lock_dir.resolve(strict=True)
+
+
 def model_spec(model_id: str) -> dict[str, Any]:
     if not isinstance(model_id, str) or model_id not in MODELS:
         raise ValueError("unsupported_ggml_model_id")
@@ -328,8 +359,7 @@ def model_usage_lock(model_id: str, *, blocking: bool = False) -> Iterator[None]
     """Process-wide per-model lease; downloading/deletion cannot race active inference."""
     model_spec(model_id)
     root = model_root()
-    lock_dir = root / ".locks"
-    lock_dir.mkdir(exist_ok=True)
+    lock_dir = _model_lock_directory(root)
     lock_file = lock_dir / f"{model_id}.lock"
     stream = lock_file.open("a+b")
     acquired = False

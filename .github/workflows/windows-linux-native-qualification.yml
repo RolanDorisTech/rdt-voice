@@ -3,9 +3,17 @@ run-name: Native Windows/Linux qualification — ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "validation/windows-job-object-1d54-20261208T192500Z"
+    inputs:
+      allow_arm64_cuda_worker_build:
+        description: "Allow a fresh ARM64 CUDA cross-build only when explicitly required."
+        required: false
+        default: false
+        type: boolean
+      reuse_only:
+        description: "Require verified reusable backend and worker components; set false only for an explicitly authorized fresh build."
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -23,6 +31,8 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/linux-native-qualification.yml
+    with:
+      reuse_only: ${{ github.event_name != 'workflow_dispatch' || inputs.reuse_only }}
     secrets: inherit
 
   windows-x64:
@@ -32,6 +42,8 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/windows-x64-installer.yml
+    with:
+      reuse_only: ${{ github.event_name != 'workflow_dispatch' || inputs.reuse_only }}
     secrets: inherit
 
   windows-arm64:
@@ -41,8 +53,10 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/windows-arm64-installer.yml
+    with:
+      allow_arm64_cuda_worker_build: ${{ inputs.allow_arm64_cuda_worker_build == true }}
+      reuse_only: ${{ github.event_name != 'workflow_dispatch' || inputs.reuse_only }}
     secrets: inherit
-
   required-targets:
     name: Require every native platform workflow to pass
     if: ${{ always() }}

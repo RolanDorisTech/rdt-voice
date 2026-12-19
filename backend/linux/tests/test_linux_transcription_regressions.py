@@ -84,6 +84,110 @@ class LinuxModelIdCompatibilityTests(unittest.TestCase):
             args = server._parse_args()
         self.assertEqual(server.normalize_linux_model_id(args.download_model), "large-v3-turbo")
 
+    def test_normal_packaged_server_args_do_not_select_benchmark_cli_modes(self):
+        import sys
+        from unittest import mock as unittest_mock
+
+        with unittest_mock.patch.object(
+            sys,
+            "argv",
+            [
+                "rdt_voice_backend",
+                "--host", "127.0.0.1",
+                "--port", "43127",
+            ],
+        ):
+            args = server._parse_args()
+
+        self.assertEqual(args.host, "127.0.0.1")
+        self.assertEqual(args.port, 43127)
+        self.assertFalse(args.benchmark_first_start)
+        self.assertFalse(args.benchmark_manual)
+        self.assertFalse(args.benchmark_manual_discover)
+
+    def test_exit_code_three_is_guarded_by_explicit_manual_cli_flag(self):
+        import ast
+        from pathlib import Path
+
+        server_path = Path(__file__).resolve().parents[1] / "server.py"
+        server_source = server_path.read_text(encoding="utf-8")
+        tree = ast.parse(server_source)
+
+        main_guards = [
+            node for node in tree.body
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Compare)
+            and isinstance(node.test.left, ast.Name)
+            and node.test.left.id == "__name__"
+            and any(
+                isinstance(value, ast.Constant) and value.value == "__main__"
+                for value in node.test.comparators
+            )
+        ]
+        self.assertEqual(len(main_guards), 1)
+        main_guard = main_guards[0]
+
+        manual_branches = [
+            node for node in ast.walk(main_guard)
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Attribute)
+            and isinstance(node.test.value, ast.Name)
+            and node.test.value.id == "_args"
+            and node.test.attr == "benchmark_manual"
+        ]
+        self.assertEqual(len(manual_branches), 1)
+        manual_branch = manual_branches[0]
+
+        manual_calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_run_manual_hardware_benchmark_cli"
+        ]
+        self.assertEqual(len(manual_calls), 1)
+        self.assertIn(manual_calls[0], list(ast.walk(manual_branch)))
+
+        exit_three_raises = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Call)
+            and isinstance(node.exc.func, ast.Name)
+            and node.exc.func.id == "SystemExit"
+            and len(node.exc.args) == 1
+            and isinstance(node.exc.args[0], ast.Constant)
+            and node.exc.args[0].value == 3
+        ]
+        self.assertEqual(len(exit_three_raises), 1)
+
+        benchmark_function = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_run_manual_hardware_benchmark_cli"
+        )
+        self.assertIn(exit_three_raises[0], list(ast.walk(benchmark_function)))
+
+        parser_function = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_parse_args"
+        )
+        manual_parser_flags = [
+            node for node in ast.walk(parser_function)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_argument"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == "--benchmark-manual"
+            and any(
+                keyword.arg == "action"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value == "store_true"
+                for keyword in node.keywords
+            )
+        ]
+        self.assertEqual(len(manual_parser_flags), 1)
+
+
 
 class LinuxAudioProcessingTests(unittest.TestCase):
     def test_frame_rms_matches_reference_for_overlapping_integer_frames(self):

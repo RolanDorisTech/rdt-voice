@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -66,6 +67,46 @@ class SharedModelRegistryContractTests(unittest.TestCase):
         with patch.object(registry, "model_root", return_value=self.root):
             with self.assertRaisesRegex(RuntimeError, "fully verified"):
                 registry.verify_cached_model("tiny", path)
+
+
+    def test_model_usage_lock_uses_writable_state_outside_model_root(self) -> None:
+        state_home = Path(self.tmp.name) / "state"
+        state_env = (
+            {"LOCALAPPDATA": str(state_home)}
+            if os.name == "nt"
+            else {"XDG_STATE_HOME": str(state_home)}
+        )
+
+        self.root.chmod(0o555)
+        try:
+            with patch.object(registry, "model_root", return_value=self.root):
+                with patch.dict(os.environ, state_env, clear=False):
+                    with registry.model_usage_lock("tiny"):
+                        lock_files = list(state_home.rglob("tiny.lock"))
+                        self.assertEqual(len(lock_files), 1)
+                        self.assertTrue(lock_files[0].is_file())
+                        self.assertNotIn(self.root, lock_files[0].parents)
+                        self.assertFalse((self.root / ".locks").exists())
+        finally:
+            self.root.chmod(0o755)
+
+    def test_model_lock_directories_are_separate_for_distinct_model_roots(self) -> None:
+        state_home = Path(self.tmp.name) / "state"
+        state_env = (
+            {"LOCALAPPDATA": str(state_home)}
+            if os.name == "nt"
+            else {"XDG_STATE_HOME": str(state_home)}
+        )
+        other_root = Path(self.tmp.name) / "other-ggml"
+        other_root.mkdir()
+
+        with patch.dict(os.environ, state_env, clear=False):
+            first = registry._model_lock_directory(self.root)
+            second = registry._model_lock_directory(other_root)
+
+        self.assertNotEqual(first, second)
+        self.assertTrue(first.is_dir())
+        self.assertTrue(second.is_dir())
 
 
 if __name__ == "__main__":

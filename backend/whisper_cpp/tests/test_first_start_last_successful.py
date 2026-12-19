@@ -46,23 +46,46 @@ class FirstStartSelectionPersistenceTests(unittest.TestCase):
         self.assertFalse(_persist_last_successful_engine_profile(self.path, failed))
         self.assertEqual(saved.read_bytes(), original)
 
-    def test_partial_run_uses_fastest_individually_qualified_candidate(self):
+    def test_partial_run_uses_first_qualified_candidate_in_priority_order(self):
+        from hardware.first_start import _best_partial_qualified_candidate
+
         candidates = [
-            {"candidate_id": "gpu-a", "worker_sha256": "1" * 64,
-             "identity_kind": "pci", "identity_value": "A"},
-            {"candidate_id": "gpu-b", "worker_sha256": "2" * 64,
-             "identity_kind": "pci", "identity_value": "B"},
+            {
+                "candidate_id": "vulkan-priority-first",
+                "worker_sha256": "a" * 64,
+                "identity_kind": "pci_bdf",
+                "identity_value": "0000:01:00.0",
+            },
+            {
+                "candidate_id": "cuda-faster-median-second",
+                "worker_sha256": "b" * 64,
+                "identity_kind": "pci_bdf",
+                "identity_value": "0000:02:00.0",
+            },
         ]
         results = [
-            {"candidate_id": "gpu-a", "status": "qualified", "transcript_valid": True,
-             "segment_count": 2, "repetitions": 3, "median_inference_ms": 90},
-            {"candidate_id": "gpu-b", "status": "qualified", "transcript_valid": True,
-             "segment_count": 2, "repetitions": 3, "median_inference_ms": 50},
-            {"candidate_id": "gpu-b", "status": "failed", "transcript_valid": False,
-             "segment_count": 0, "repetitions": 1, "median_inference_ms": 1},
+            {
+                "candidate_id": "cuda-faster-median-second",
+                "status": "qualified",
+                "transcript_valid": True,
+                "segment_count": 2,
+                "repetitions": 3,
+                "median_inference_ms": 1.0,
+            },
+            {
+                "candidate_id": "vulkan-priority-first",
+                "status": "qualified",
+                "transcript_valid": True,
+                "segment_count": 2,
+                "repetitions": 3,
+                "median_inference_ms": 900.0,
+            },
         ]
+
         selected = _best_partial_qualified_candidate(candidates, results)
-        self.assertEqual(selected["candidate_id"], "gpu-b")
+
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected["candidate_id"], "vulkan-priority-first")
 
     def test_invalid_partial_measurement_is_not_selected(self):
         candidates = [{"candidate_id": "gpu-a", "worker_sha256": "1" * 64,

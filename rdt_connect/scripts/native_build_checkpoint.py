@@ -173,6 +173,64 @@ def _same_path(left: str, right: Path) -> bool:
         == os.path.normcase(os.path.normpath(str(right_path)))
     )
 
+def _compiler_available(
+    value: str,
+    cache_values: dict[str, str] | None = None,
+    architecture: str | None = None,
+) -> bool:
+    """Resolve compiler commands against the selected Visual Studio toolchain."""
+    candidate = value.strip().strip(chr(34))
+    if not candidate:
+        return False
+    normalized = candidate.replace("\\", "/")
+    compiler_name = normalized.rsplit('/', 1)[-1].casefold()
+    is_bare_compiler = '/' not in normalized
+    is_visual_studio = bool(
+        cache_values
+        and cache_values.get('CMAKE_GENERATOR', '').startswith('Visual Studio')
+    )
+    if is_bare_compiler and compiler_name in {'cl.exe', 'cl'} and is_visual_studio:
+        instance_value = cache_values.get('CMAKE_GENERATOR_INSTANCE', '').strip().strip(chr(34))
+        if not instance_value:
+            return False
+        instance = Path(instance_value.split(',', 1)[0].strip())
+        toolset_version = cache_values.get('CMAKE_VS_PLATFORM_TOOLSET_VERSION', '').strip()
+        if not toolset_version:
+            version_file = instance / 'VC' / 'Auxiliary' / 'Build' / 'Microsoft.VCToolsVersion.default.txt'
+            try:
+                toolset_version = version_file.read_text(encoding='utf-8').strip()
+            except OSError:
+                return False
+        if not toolset_version or not all(part.isdecimal() for part in toolset_version.split('.')):
+            return False
+        target = (architecture or '').upper()
+        if target == 'ARM64':
+            target_arch = 'arm64'
+        elif target in {'X64', 'AMD64'}:
+            target_arch = 'x64'
+        else:
+            return False
+        host = cache_values.get('CMAKE_VS_PLATFORM_TOOLSET_HOST_ARCHITECTURE', '').strip().upper()
+        if host in {'ARM64', 'X64', 'X86'}:
+            host_arch = host
+        else:
+            machine = platform.machine().lower()
+            if machine in {'arm64', 'aarch64'}:
+                host_arch = 'ARM64'
+            elif machine in {'amd64', 'x86_64', 'x64'}:
+                host_arch = 'X64'
+            elif machine in {'x86', 'i386', 'i686'}:
+                host_arch = 'X86'
+            else:
+                return False
+        compiler_path = instance / 'VC' / 'Tools' / 'MSVC' / toolset_version / 'bin' / ('Host' + host_arch) / target_arch / 'cl.exe'
+        return compiler_path.is_file()
+    try:
+        if Path(candidate).expanduser().is_file():
+            return True
+    except OSError:
+        pass
+    return shutil.which(candidate) is not None
 def _validate_cache(
     cache_path: Path, root: Path, source: Path, architecture: str, component: str,
 ) -> list[str]:
@@ -199,11 +257,11 @@ def _validate_cache(
     if platform_value != expected_platform:
         errors.append(f"CMake target platform differs from {expected_platform}")
     compiler = values.get("CMAKE_CXX_COMPILER", "")
-    if not compiler or not Path(compiler).is_file():
+    if not _compiler_available(compiler, values, architecture):
         errors.append("CMake C++ compiler path is missing or unavailable")
     if component == "cuda":
         cuda_compiler = values.get("CMAKE_CUDA_COMPILER", "")
-        if not cuda_compiler or not Path(cuda_compiler).is_file():
+        if not _compiler_available(cuda_compiler, values, architecture):
             errors.append("CMake CUDA compiler path is missing or unavailable")
         requested = os.environ.get("RDT_CUDA_ARCHITECTURES", "")
         cached = values.get("CMAKE_CUDA_ARCHITECTURES", "")
@@ -346,7 +404,7 @@ def command_stamp(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"CHECKPOINT_NOT_SAVED: exact toolchain identity unavailable: {exc}")
         _write_output(args.output, {"saved": "false"})
-        return 0
+        return 2
     records: dict[str, Any] = {}
     for component, directory in dirs.items():
         cache_path = directory / "CMakeCache.txt"
@@ -364,16 +422,24 @@ def command_stamp(args: argparse.Namespace) -> int:
     if not records:
         print("CHECKPOINT_NOT_SAVED: no valid configured CMake component trees.")
         _write_output(args.output, {"saved": "false"})
-        return 0
+        return 2
     manifest = {
         "schema": SCHEMA,
         "identity_sha256": digest,
         "identity": identity,
         "components": records,
     }
-    temporary = manifest_path.with_name(manifest_path.name + ".tmp")
-    temporary.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(manifest_path)
+    try:
+        temporary = manifest_path.with_name(manifest_path.name + '.tmp')
+        temporary.write_text(
+            json.dumps(manifest, sort_keys=True, indent=2) + chr(10),
+            encoding='utf-8',
+        )
+        temporary.replace(manifest_path)
+    except Exception as exc:
+        print(f'CHECKPOINT_NOT_SAVED: manifest persistence failed: {exc}')
+        _write_output(args.output, {'saved': 'false'})
+        return 2
     print("CHECKPOINT_SAVED_COMPONENTS=" + ",".join(records))
     print("CHECKPOINT_MANIFEST_SHA256=" + _sha(manifest_path))
     _write_output(args.output, {"saved": "true"})

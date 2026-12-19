@@ -20,7 +20,19 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
         self.assertIn('report.get("status") == "incomplete"', source)
         self.assertIn('report.get("status") == "failed"', source)
         self.assertIn("and has_pending_candidates", source)
-        self.assertIn("_best_partial_qualified_candidate(", source)
+        self.assertIn("partial = _first_qualified_priority_candidate(", source)
+        self.assertIn(
+            'report["selection_kind"] = "priority_fallback"',
+            source,
+        )
+        engine_source = (
+            ROOT / "backend/whisper_cpp/engine.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            'and partial.get("selection_kind") in '
+            '{"partial-provisional", "cpu-readiness-fallback", "priority_fallback"}',
+            engine_source,
+        )
 
     def test_partial_result_is_available_without_claiming_full_completion(self):
         source = (ROOT / "backend/whisper_cpp/hardware/first_start.py").read_text()
@@ -399,13 +411,9 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
                             str(item.get("candidate_id")): item
                             for item in compared
                         }
-                        self.assertEqual(set(compared_by_id), {cpu_id, gpu_id})
-                        self.assertFalse(compared_by_id[cpu_id]["eligible"])
-                        self.assertFalse(compared_by_id[cpu_id]["fallback_usable"])
-                        self.assertEqual(
-                            compared_by_id[cpu_id]["exclusion_reason"],
-                            "cpu_readiness_not_verified",
-                        )
+                        self.assertEqual(set(compared_by_id), {gpu_id})
+                        self.assertNotIn(cpu_id, compared_by_id)
+                        self.assertFalse(report["cpu_readiness"]["verified"])
                         verified_ids = {
                             str(item.get("candidate_id"))
                             for item in identity_gate_batches[-1]
@@ -421,8 +429,9 @@ class FirstStartFailureFallbackContractTests(unittest.TestCase):
                         compared_ids = {
                             str(item.get("candidate_id")) for item in compared
                         }
-                        self.assertIn(cpu_id, compared_ids)
-                        self.assertIn(gpu_id, compared_ids)
+                        self.assertEqual(compared_ids, {gpu_id})
+                        self.assertNotIn(cpu_id, compared_ids)
+                        self.assertTrue(report["cpu_readiness"]["verified"])
                         self.assertEqual(report["status"], "provisional")
                         self.assertEqual(
                             report["selected_runtime"]["provider"], "vulkan"

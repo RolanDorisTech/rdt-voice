@@ -1,6 +1,7 @@
 from pathlib import Path
 import re
 import unittest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -30,8 +31,42 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("run-id: ${{ steps.find-cuda-worker.outputs.run_id }}", self.workflow)
         self.assertIn("github-token: ${{ github.token }}", self.workflow)
         self.assertIn("id: verify-cuda-worker", self.workflow)
-        self.assertIn("if: steps.stage-cuda-worker.outcome != 'success'", self.workflow)
-        self.assertIn("retention-days: 7", self.workflow)
+        self.assertIn("if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true", self.workflow)
+        self.assertIn("retention-days: 90", self.workflow)
+
+    def test_arm64_cuda_reuse_is_default_and_fresh_build_requires_explicit_opt_in(self):
+        coordinator = (
+            ROOT / ".github/workflows/windows-linux-native-qualification.yml"
+        ).read_text(encoding="utf-8")
+        workflow_doc = yaml.load(self.workflow, Loader=yaml.BaseLoader)
+        for event_name in ("workflow_call", "workflow_dispatch"):
+            with self.subTest(event=event_name):
+                inputs = workflow_doc["on"][event_name]["inputs"]
+                self.assertEqual(
+                    inputs["allow_arm64_cuda_worker_build"]["default"],
+                    "false",
+                )
+                self.assertEqual(
+                    inputs["require_worker_component_cache_hits"]["default"],
+                    "false",
+                )
+        self.assertIn(
+            "Require explicit opt-in before rebuilding the ARM64 CUDA worker",
+            self.workflow,
+        )
+        self.assertIn(
+            "inputs.allow_arm64_cuda_worker_build != true",
+            self.workflow,
+        )
+        self.assertIn(
+            "if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true",
+            self.workflow,
+        )
+        self.assertIn("default: false", coordinator)
+        self.assertIn(
+            "allow_arm64_cuda_worker_build: ${{ inputs.allow_arm64_cuda_worker_build == true }}",
+            coordinator,
+        )
 
     def test_arm64_cuda_cross_build_has_six_hour_job_budget(self):
         lines = self.workflow.splitlines()
@@ -260,7 +295,7 @@ class WindowsArm64CudaCrossRunReuseContractTests(unittest.TestCase):
             "--repository $env:GITHUB_REPOSITORY",
             "if: steps.stage-cuda-worker.outcome != 'success'",
             "build-windows-arm64-cuda-worker.ps1",
-            "retention-days: 7",
+            "retention-days: 90",
         ):
             self.assertIn(marker, build)
         self.assertIn("--expected-commit-sha '${{ steps.find-cuda-worker.outputs.commit_sha }}'", build)

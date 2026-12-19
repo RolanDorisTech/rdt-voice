@@ -164,6 +164,10 @@ def _migrate_legacy_manifest(
     current_core = dict(current_inputs)
     old_sources = old_core.pop("source_files", None)
     current_sources = current_core.pop("source_files", None)
+    old_core.pop("cuda_build_source_files", None)
+    current_core.pop("cuda_build_source_files", None)
+    old_core.pop("cuda_build_fingerprint_sha256", None)
+    current_core.pop("cuda_build_fingerprint_sha256", None)
     if old_core != current_core:
         raise ArtifactError("legacy-v2 CUDA, runner or toolchain inputs differ from current inputs")
     if not isinstance(old_sources, list) or not isinstance(current_sources, list):
@@ -331,6 +335,42 @@ SOURCE_FILES = (
 )
 SOURCE_DIRECTORIES = ("backend/whisper_cpp/worker",)
 
+# Keep the full source inventory for integrity and provenance. CUDA compatibility
+# is based on the material CUDA build inputs, not the Vulkan-only selector patch.
+VULKAN_SELECTOR_PATCH_PATH = (
+    "backend/whisper_cpp/worker/patches/ggml-vulkan-physical-selector-v1.patch"
+)
+CUDA_WORKER_CMAKE_PATH = "backend/whisper_cpp/worker/CMakeLists.txt"
+CUDA_CMAKE_FULL_INDEX_COMMAND = (
+    b"diff --no-ext-diff --no-color --full-index --unified=3"
+)
+CUDA_CMAKE_PORTABLE_INDEX_COMMAND = (
+    b"diff --no-ext-diff --no-color --unified=3"
+)
+
+# The exact Vulkan verifier diagnostic expansion is not a CUDA compilation input:
+# CUDA builds explicitly configure RDT_ENABLE_VULKAN=OFF. Normalize only this
+# approved function-local change; every other CMake byte remains fingerprinted.
+CUDA_CMAKE_VULKAN_VERIFIER_FUNCTION = (
+    b"function(rdt_verify_exact_vulkan_selector_diff)"
+)
+CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK = (
+    b'    if(NOT _RDT_VK_DIFF_RESULT EQUAL 0\n'
+    b'       OR NOT "${_RDT_VK_ACTUAL_DIFF}" STREQUAL "${_RDT_VK_EXPECTED_DIFF}")\n'
+    b'      message(FATAL_ERROR "Pinned GGML diff is not byte-for-byte the repository-owned RDT Vulkan patch: ${_RDT_VK_DIFF_ERROR}")\n'
+    b'    endif()\n'
+)
+CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK = (
+    b'    if(NOT _RDT_VK_DIFF_RESULT EQUAL 0\n'
+    b'       OR NOT "${_RDT_VK_ACTUAL_DIFF}" STREQUAL "${_RDT_VK_EXPECTED_DIFF}")\n'
+    b'      string(LENGTH "${_RDT_VK_EXPECTED_DIFF}" _RDT_VK_EXPECTED_DIFF_LENGTH)\n'
+    b'      string(LENGTH "${_RDT_VK_ACTUAL_DIFF}" _RDT_VK_ACTUAL_DIFF_LENGTH)\n'
+    b'      string(SHA256 _RDT_VK_EXPECTED_DIFF_SHA256 "${_RDT_VK_EXPECTED_DIFF}")\n'
+    b'      string(SHA256 _RDT_VK_ACTUAL_DIFF_SHA256 "${_RDT_VK_ACTUAL_DIFF}")\n'
+    b'      message(FATAL_ERROR "Pinned GGML diff mismatch; strict byte-for-byte comparison retained; git_exit=${_RDT_VK_DIFF_RESULT}; expected_bytes=${_RDT_VK_EXPECTED_DIFF_LENGTH}; expected_sha256=${_RDT_VK_EXPECTED_DIFF_SHA256}; actual_bytes=${_RDT_VK_ACTUAL_DIFF_LENGTH}; actual_sha256=${_RDT_VK_ACTUAL_DIFF_SHA256}; git_error=${_RDT_VK_DIFF_ERROR}")\n'
+    b'    endif()\n'
+)
+
 
 class ArtifactError(ValueError):
     """Raised when a component artifact is incomplete or incompatible."""
@@ -391,6 +431,217 @@ def _source_inventory(root: pathlib.Path) -> list[dict[str, Any]]:
             "sha256": digest,
         })
     return entries
+
+
+def _validate_source_inventory(entries: Any, label: str) -> list[dict[str, Any]]:
+    if not isinstance(entries, list):
+        raise ArtifactError(f"{label} source inventory is missing or malformed")
+    paths: list[str] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or set(entry) != {"path", "size_bytes", "sha256"}:
+            raise ArtifactError(f"{label} source inventory entry {index} is malformed")
+        relative = entry.get("path")
+        if not isinstance(relative, str) or not relative or "\\" in relative:
+            raise ArtifactError(f"{label} source inventory entry {index} has an invalid path")
+        pure = pathlib.PurePosixPath(relative)
+        if (
+            pure.is_absolute()
+            or pure.as_posix() != relative
+            or any(part in ("", ".", "..") for part in pure.parts)
+        ):
+            raise ArtifactError(f"{label} source inventory entry {index} has an unsafe path")
+        size = entry.get("size_bytes")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ArtifactError(f"{label} source inventory entry {index} has an invalid size")
+        digest = entry.get("sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ArtifactError(f"{label} source inventory entry {index} has an invalid SHA-256")
+        paths.append(relative)
+    if paths != sorted(paths) or len(paths) != len(set(paths)):
+        raise ArtifactError(f"{label} source inventory paths are not unique and sorted")
+    return entries
+
+
+def _normalize_cuda_cmake_vulkan_verifier(contents: bytes) -> bytes:
+    """Normalize only the approved Vulkan-only diagnostic expansion."""
+    has_crlf = b"\r\n" in contents
+    if b"\r" in contents.replace(b"\r\n", b""):
+        raise ArtifactError("CUDA worker CMakeLists has mixed or unsupported line endings")
+
+    normalized = contents.replace(b"\r\n", b"\n")
+    marker = CUDA_CMAKE_VULKAN_VERIFIER_FUNCTION
+    if normalized.count(marker) != 1:
+        raise ArtifactError(
+            "CUDA worker CMakeLists must contain exactly one Vulkan verifier function"
+        )
+
+    start = normalized.index(marker)
+    end_marker = b"endfunction()"
+    end = normalized.find(end_marker, start)
+    if end < 0:
+        raise ArtifactError("CUDA worker Vulkan verifier function is unterminated")
+    end += len(end_marker)
+
+    function_block = normalized[start:end]
+    base_count = function_block.count(
+        CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK
+    )
+    expanded_count = function_block.count(
+        CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK
+    )
+
+    if base_count == 1 and expanded_count == 0:
+        pass
+    elif base_count == 0 and expanded_count == 1:
+        function_block = function_block.replace(
+            CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK,
+            CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK,
+            1,
+        )
+    else:
+        raise ArtifactError(
+            "CUDA worker CMakeLists contains an unapproved or ambiguous "
+            "Vulkan verifier diagnostic block"
+        )
+
+    normalized = normalized[:start] + function_block + normalized[end:]
+    if has_crlf:
+        normalized = normalized.replace(b"\n", b"\r\n")
+    return normalized
+
+
+def _cuda_build_source_inventory(
+    root: pathlib.Path,
+    full_inventory: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    full = _validate_source_inventory(
+        full_inventory if full_inventory is not None else _source_inventory(root),
+        "full",
+    )
+    full_by_path = {entry["path"]: entry for entry in full}
+    if VULKAN_SELECTOR_PATCH_PATH not in full_by_path:
+        raise ArtifactError(
+            "full source inventory is missing the repository-owned Vulkan selector patch"
+        )
+    if CUDA_WORKER_CMAKE_PATH not in full_by_path:
+        raise ArtifactError("full source inventory is missing worker CMakeLists.txt")
+
+    entries: list[dict[str, Any]] = []
+    for source_entry in full:
+        relative = source_entry["path"]
+        if relative == VULKAN_SELECTOR_PATCH_PATH:
+            continue
+        if relative != CUDA_WORKER_CMAKE_PATH:
+            entries.append(dict(source_entry))
+            continue
+
+        source_path = _regular_file(root, relative)
+        contents = _normalize_cuda_cmake_vulkan_verifier(source_path.read_bytes())
+        full_count = contents.count(CUDA_CMAKE_FULL_INDEX_COMMAND)
+        portable_count = contents.count(CUDA_CMAKE_PORTABLE_INDEX_COMMAND)
+        if full_count == 1 and portable_count == 0:
+            contents = contents.replace(
+                CUDA_CMAKE_FULL_INDEX_COMMAND,
+                CUDA_CMAKE_PORTABLE_INDEX_COMMAND,
+                1,
+            )
+        elif full_count == 0 and portable_count == 1:
+            pass
+        else:
+            raise ArtifactError(
+                "CUDA worker CMakeLists has an ambiguous Vulkan diff-validation command"
+            )
+        entries.append({
+            "path": relative,
+            "size_bytes": len(contents),
+            "sha256": hashlib.sha256(contents).hexdigest(),
+        })
+    return entries
+
+
+def _candidate_cuda_build_source_inventory(
+    inputs: dict[str, Any],
+) -> list[dict[str, Any]]:
+    full = _validate_source_inventory(inputs.get("source_files"), "candidate full")
+    full_by_path = {entry["path"]: entry for entry in full}
+    if VULKAN_SELECTOR_PATCH_PATH not in full_by_path:
+        raise ArtifactError("candidate full inventory omits the Vulkan selector patch")
+    if CUDA_WORKER_CMAKE_PATH not in full_by_path:
+        raise ArtifactError("candidate full inventory omits worker CMakeLists.txt")
+
+    expected_paths = [
+        entry["path"] for entry in full
+        if entry["path"] != VULKAN_SELECTOR_PATCH_PATH
+    ]
+
+    # Earlier schema-v3 manifests have no component-specific inventory. Derive
+    # their CUDA inventory from the original, self-hashed full source records.
+    if "cuda_build_source_files" not in inputs:
+        return [
+            dict(entry) for entry in full
+            if entry["path"] != VULKAN_SELECTOR_PATCH_PATH
+        ]
+
+    compatibility = _validate_source_inventory(
+        inputs["cuda_build_source_files"], "CUDA build"
+    )
+    if [entry["path"] for entry in compatibility] != expected_paths:
+        raise ArtifactError(
+            "candidate CUDA build inventory does not cover the complete non-Vulkan source set"
+        )
+
+    full_cmake = full_by_path[CUDA_WORKER_CMAKE_PATH]
+    compatibility_cmake = next(
+        entry for entry in compatibility
+        if entry["path"] == CUDA_WORKER_CMAKE_PATH
+    )
+    size_delta = (
+        len(CUDA_CMAKE_FULL_INDEX_COMMAND)
+        - len(CUDA_CMAKE_PORTABLE_INDEX_COMMAND)
+    )
+    verifier_delta_lf = (
+        len(CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK)
+        - len(CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK)
+    )
+    verifier_delta_crlf = (
+        len(CUDA_CMAKE_VULKAN_VERIFIER_EXPANDED_DIAGNOSTIC_BLOCK.replace(b"\n", b"\r\n"))
+        - len(CUDA_CMAKE_VULKAN_VERIFIER_BASE_DIAGNOSTIC_BLOCK.replace(b"\n", b"\r\n"))
+    )
+    allowed_size_deltas = {0, size_delta}
+    for verifier_delta in {verifier_delta_lf, verifier_delta_crlf}:
+        allowed_size_deltas.add(verifier_delta)
+        allowed_size_deltas.add(size_delta + verifier_delta)
+    if compatibility_cmake["size_bytes"] not in {
+        full_cmake["size_bytes"] - delta for delta in allowed_size_deltas
+    }:
+        raise ArtifactError(
+            "candidate CUDA CMake compatibility record has an invalid normalized size"
+        )
+
+    for entry in compatibility:
+        relative = entry["path"]
+        if relative != CUDA_WORKER_CMAKE_PATH and entry != full_by_path[relative]:
+            raise ArtifactError(
+                f"candidate CUDA build inventory disagrees with full source record: {relative}"
+            )
+    return compatibility
+
+
+def _cuda_compatibility_core(inputs: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value for key, value in inputs.items()
+        if key not in {
+            "source_files",
+            "cuda_build_source_files",
+            "cuda_build_fingerprint_sha256",
+        }
+    }
+
+
+def _cuda_build_fingerprint(inputs: dict[str, Any]) -> str:
+    identity = _cuda_compatibility_core(inputs)
+    identity["source_files"] = _candidate_cuda_build_source_inventory(inputs)
+    return _sha256_bytes(_canonical_json(identity))
 
 
 def _parse_cuda_architectures(value: str) -> list[str]:
@@ -470,7 +721,12 @@ def prepare_inputs(repo_root: pathlib.Path, environment: Any) -> dict[str, Any]:
         raise ArtifactError("engine-pins.json has no valid pinned whisper.cpp repository")
     inputs["whisper_cpp_commit"] = commit
     inputs["whisper_cpp_repository"] = repository
-    inputs["source_files"] = _source_inventory(root)
+    full_inventory = _source_inventory(root)
+    inputs["source_files"] = full_inventory
+    inputs["cuda_build_source_files"] = _cuda_build_source_inventory(
+        root, full_inventory
+    )
+    inputs["cuda_build_fingerprint_sha256"] = _cuda_build_fingerprint(inputs)
     fingerprint = _sha256_bytes(_canonical_json(inputs))
     return {
         "schema": SCHEMA,
@@ -528,6 +784,15 @@ def _validate_inputs_manifest(manifest: Any) -> dict[str, Any]:
     actual = _sha256_bytes(_canonical_json(inputs))
     if actual != fingerprint:
         raise ArtifactError("ARM64 CUDA worker input manifest fingerprint is invalid")
+    _candidate_cuda_build_source_inventory(inputs)
+    compatibility_fingerprint = inputs.get("cuda_build_fingerprint_sha256")
+    if compatibility_fingerprint is not None:
+        if (
+            not isinstance(compatibility_fingerprint, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", compatibility_fingerprint)
+            or compatibility_fingerprint != _cuda_build_fingerprint(inputs)
+        ):
+            raise ArtifactError("ARM64 CUDA worker compatibility fingerprint is invalid")
     return manifest
 
 
@@ -651,10 +916,19 @@ def verify_artifact(
         raise ArtifactError("candidate ARM64 CUDA worker input inventory is malformed")
     if _sha256_bytes(_canonical_json(candidate_inputs)) != fingerprint:
         raise ArtifactError("candidate ARM64 CUDA worker manifest fingerprint is invalid")
-    if fingerprint != expected_doc["input_fingerprint_sha256"]:
-        raise ArtifactError("candidate ARM64 CUDA worker input fingerprint mismatch")
-    if candidate_inputs != expected_doc["inputs"]:
-        raise ArtifactError("candidate ARM64 CUDA worker input inventory mismatch")
+    candidate_cuda_fingerprint = _cuda_build_fingerprint(candidate_inputs)
+    declared_cuda_fingerprint = candidate_inputs.get("cuda_build_fingerprint_sha256")
+    if (
+        declared_cuda_fingerprint is not None
+        and declared_cuda_fingerprint != candidate_cuda_fingerprint
+    ):
+        raise ArtifactError("candidate ARM64 CUDA worker compatibility fingerprint is invalid")
+    expected_cuda_fingerprint = _cuda_build_fingerprint(expected_doc["inputs"])
+    if candidate_cuda_fingerprint != expected_cuda_fingerprint:
+        raise ArtifactError(
+            "candidate ARM64 CUDA worker input fingerprint mismatch "
+            "(CUDA build inputs or material source files differ)"
+        )
 
     produced_doc = manifest.get("artifact_produced_in")
     produced = _validate_run_identity(
@@ -711,8 +985,17 @@ def verify_package(
     expected_architectures = _parse_cuda_architectures(cuda_architectures)
     if inputs.get("cuda_architectures") != expected_architectures:
         raise ArtifactError("packaged CUDA worker architectures do not match the current configuration")
-    current_entries = _source_inventory(repo_root.resolve(strict=True))
-    if inputs.get("source_files") != current_entries:
+    package_root = repo_root.resolve(strict=True)
+    current_entries = _source_inventory(package_root)
+    current_cuda_entries = _cuda_build_source_inventory(
+        package_root, current_entries
+    )
+    current_package_inputs = dict(inputs)
+    current_package_inputs["source_files"] = current_entries
+    current_package_inputs["cuda_build_source_files"] = current_cuda_entries
+    if _cuda_build_fingerprint(inputs) != _cuda_build_fingerprint(
+        current_package_inputs
+    ):
         raise ArtifactError("packaged CUDA worker was built from different source files")
     pins = _read_json(_regular_file(
         repo_root.resolve(strict=True), "backend/whisper_cpp/engine-pins.json"

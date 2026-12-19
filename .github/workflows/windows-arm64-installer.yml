@@ -2,6 +2,22 @@ name: RDT Connect Windows ARM64 Installer
 
 on:
   workflow_call:
+    inputs:
+      reuse_only:
+        description: "Require a verified reusable Windows ARM64 backend bundle; set false only for an explicitly authorized fresh native build."
+        required: false
+        type: boolean
+        default: true
+      allow_arm64_cuda_worker_build:
+        description: "Explicitly permit a fresh, long ARM64 CUDA cross-build when no verified artifact can be reused."
+        required: false
+        type: boolean
+        default: false
+      require_worker_component_cache_hits:
+        description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - "windows-port-*"
@@ -12,7 +28,23 @@ on:
       - "site/**"
       - "assets/**"
   workflow_dispatch:
+    inputs:
+      reuse_only:
+        description: "Require a verified reusable Windows ARM64 backend bundle; set false only for an explicitly authorized fresh native build."
+        required: false
+        type: boolean
+        default: true
+      allow_arm64_cuda_worker_build:
+        description: "Explicitly permit a fresh, long ARM64 CUDA cross-build when no verified artifact can be reused."
+        required: false
+        default: false
+        type: boolean
 
+      require_worker_component_cache_hits:
+        description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
+        required: false
+        type: boolean
+        default: false
 permissions:
   actions: read
   contents: read
@@ -168,9 +200,15 @@ jobs:
             --current-workflow-ref $env:GITHUB_WORKFLOW_REF
           if ($LASTEXITCODE -ne 0) { throw 'Could not stage verified cached ARM64 CUDA worker; a fresh build will run.' }
 
+      - name: Require explicit opt-in before rebuilding the ARM64 CUDA worker
+        if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build != true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          throw 'No compatible verified ARM64 CUDA worker is reusable. Stopping before the expensive CUDA cross-build. Re-run with allow_arm64_cuda_worker_build=true only after reviewing the cache verification failure.'
       - name: Derive exact ARM64 CUDA Ninja checkpoint identity
         id: cuda-checkpoint-key
-        if: steps.stage-cuda-worker.outcome != 'success'
+        if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -182,7 +220,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 CUDA checkpoint identity generation failed.' }
 
       - name: Restore exact ARM64 CUDA Ninja build-tree checkpoint
-        if: steps.stage-cuda-worker.outcome != 'success' && steps.cuda-checkpoint-key.outputs.enabled == 'true'
+        if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true && steps.cuda-checkpoint-key.outputs.enabled == 'true'
         uses: actions/cache/restore@v6.1.0
         with:
           path: |
@@ -193,6 +231,7 @@ jobs:
             ${{ steps.cuda-checkpoint-key.outputs.cache_key_prefix }}-
 
       - name: Validate ARM64 CUDA builder PowerShell syntax
+        if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -210,7 +249,7 @@ jobs:
           }
           Write-Host 'ARM64_CUDA_BUILDER_POWERSHELL_PARSE=passed'
       - name: Build ARM64 CUDA worker on x64 host when no compatible artifact is reusable
-        if: steps.stage-cuda-worker.outcome != 'success'
+        if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true
         shell: pwsh
         env:
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
@@ -232,11 +271,11 @@ jobs:
             ${{ runner.temp }}/rdt-windows-arm64-cuda/rdt_whisper_worker_cuda.exe
             ${{ runner.temp }}/rdt-windows-arm64-cuda/rdt_whisper_worker_cuda.manifest.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Stamp failure-safe ARM64 CUDA Ninja checkpoint
         id: stamp-cuda-checkpoint
-        if: ${{ always() && steps.cuda-checkpoint-key.outputs.enabled == 'true' && steps.stage-cuda-worker.outcome != 'success' && steps.upload-cuda-worker.outcome != 'success' }}
+        if: ${{ always() && inputs.allow_arm64_cuda_worker_build == true && steps.cuda-checkpoint-key.outputs.enabled == 'true' && steps.stage-cuda-worker.outcome != 'success' && steps.upload-cuda-worker.outcome != 'success' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -248,7 +287,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 CUDA checkpoint stamping failed.' }
 
       - name: Save failure-only ARM64 CUDA Ninja build-tree checkpoint
-        if: ${{ always() && steps.cuda-checkpoint-key.outputs.enabled == 'true' && steps.stage-cuda-worker.outcome != 'success' && steps.upload-cuda-worker.outcome != 'success' && steps.stamp-cuda-checkpoint.outputs.saved == 'true' }}
+        if: ${{ always() && inputs.allow_arm64_cuda_worker_build == true && steps.cuda-checkpoint-key.outputs.enabled == 'true' && steps.stage-cuda-worker.outcome != 'success' && steps.upload-cuda-worker.outcome != 'success' && steps.stamp-cuda-checkpoint.outputs.saved == 'true' }}
         uses: actions/cache/save@v6.1.0
         with:
           path: |
@@ -516,7 +555,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Verified Windows ARM64 backend bundle staging failed; rebuilding this target.' }
 
       - name: Install pinned Windows ARM64 Vulkan SDK
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -585,7 +624,8 @@ jobs:
           python rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { throw 'Embedded RDT Voice resource generation failed.' }
       - name: Fetch exact pinned whisper.cpp for Windows ARM64 backend bundle (cache miss only)
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: pwsh
         run: |
           & .github/scripts/fetch-pinned-whisper-source.ps1 `
@@ -596,7 +636,8 @@ jobs:
       - name: Derive exact Windows ARM64 native CMake checkpoint identity
         id: native_build_checkpoint_key
         continue-on-error: true
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: >-
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: pwsh
         run: 'python rdt_connect/scripts/native_build_checkpoint.py key --repo-root $env:GITHUB_WORKSPACE --architecture
           ARM64 --source (Join-Path $env:RUNNER_TEMP ''whisper.cpp'') --components ''cpu,arm-dotprod,vulkan'' --output
@@ -661,7 +702,7 @@ jobs:
       - name: Verify cached Windows ARM64 cpu worker
         id: worker_arm64_cpu_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_cpu_inputs.outcome
-          == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' && steps.worker_arm64_cpu_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -675,9 +716,8 @@ jobs:
           \ failed exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=ARM64/cpu'\n"
       - name: Build Windows ARM64 cpu worker only when cache is unavailable
         id: worker_arm64_cpu_build
-        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_cpu_inputs.outcome
-          == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' && steps.worker_arm64_cpu_cache_verify.outcome
-          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        if: >-
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_cpu_inputs.outcome == 'success' && steps.worker_arm64_cpu_inputs.outputs.enabled == 'true' && steps.worker_arm64_cpu_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id001
         shell: pwsh
@@ -804,7 +844,7 @@ jobs:
           name: rdt-windows-worker-component-arm64-cpu-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-prebuilt-worker-components/cpu/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
       - name: Prepare exact Windows ARM64 dotprod worker cache identity
         id: worker_arm64_dotprod_inputs
@@ -838,7 +878,7 @@ jobs:
       - name: Verify cached Windows ARM64 dotprod worker
         id: worker_arm64_dotprod_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_dotprod_inputs.outcome
-          == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' && steps.worker_arm64_dotprod_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -852,9 +892,8 @@ jobs:
           \ ARM64 dotprod worker failed exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=ARM64/dotprod'\n"
       - name: Build Windows ARM64 dotprod worker only when cache is unavailable
         id: worker_arm64_dotprod_build
-        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_dotprod_inputs.outcome
-          == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' && steps.worker_arm64_dotprod_cache_verify.outcome
-          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        if: >-
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_dotprod_inputs.outcome == 'success' && steps.worker_arm64_dotprod_inputs.outputs.enabled == 'true' && steps.worker_arm64_dotprod_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id002
         shell: pwsh
@@ -982,7 +1021,7 @@ jobs:
           name: rdt-windows-worker-component-arm64-dotprod-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-prebuilt-worker-components/dotprod/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
       - name: Prepare exact Windows ARM64 vulkan worker cache identity
         id: worker_arm64_vulkan_inputs
@@ -1016,7 +1055,7 @@ jobs:
       - name: Verify cached Windows ARM64 vulkan worker
         id: worker_arm64_vulkan_cache_verify
         if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_vulkan_inputs.outcome
-          == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' }}
+          == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_arm64_vulkan_cache_restore.outputs.cache-hit == 'true' }}
         continue-on-error: true
         env: *id003
         shell: pwsh
@@ -1030,9 +1069,8 @@ jobs:
           \ ARM64 vulkan worker failed exact-input, provenance, manifest, or PE validation.'\n}\nWrite-Host 'WINDOWS_WORKER_CACHE_VERIFIED=ARM64/vulkan'\n"
       - name: Build Windows ARM64 vulkan worker only when cache is unavailable
         id: worker_arm64_vulkan_build
-        if: ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_vulkan_inputs.outcome
-          == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_arm64_vulkan_cache_verify.outcome
-          != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success'}}
+        if: >-
+          ${{ !cancelled() && steps.backend-bundle-stage.outcome != 'success' && steps.worker_arm64_vulkan_inputs.outcome == 'success' && steps.worker_arm64_vulkan_inputs.outputs.enabled == 'true' && steps.worker_arm64_vulkan_cache_verify.outcome != 'success'  && steps.native_build_checkpoint_key.outcome == 'success' && steps.native_build_checkpoint_key.outputs.enabled == 'true' && steps.native_build_checkpoint_verify.outcome == 'success' && inputs.reuse_only != true && inputs.require_worker_component_cache_hits != true }}
         continue-on-error: true
         env: *id003
         shell: pwsh
@@ -1160,7 +1198,7 @@ jobs:
           name: rdt-windows-worker-component-arm64-vulkan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-prebuilt-worker-components/vulkan/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
       - name: Preserve Windows ARM64 CMake build progress after independent component attempts
         id: native_build_checkpoint_stamp
@@ -1203,11 +1241,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components'
           $checks = @(
-          [pscustomobject]@{ Component='cpu'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_arm64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_cpu_build.outcome }}' }
-          [pscustomobject]@{ Component='dotprod'; Worker='rdt_whisper_worker_dotprod.exe'; StageVerify='${{ steps.worker_arm64_dotprod_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_dotprod_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_dotprod_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_dotprod_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_dotprod_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_dotprod_build.outcome }}' }
-          [pscustomobject]@{ Component='vulkan'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_arm64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_vulkan_build.outcome }}' }
+          [pscustomobject]@{ Component='cpu'; CacheRestore='${{ steps.worker_arm64_cpu_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_cpu_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_arm64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_cpu_build.outcome }}' }
+          [pscustomobject]@{ Component='dotprod'; CacheRestore='${{ steps.worker_arm64_dotprod_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_dotprod_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker_dotprod.exe'; StageVerify='${{ steps.worker_arm64_dotprod_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_dotprod_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_dotprod_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_dotprod_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_dotprod_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_dotprod_build.outcome }}' }
+          [pscustomobject]@{ Component='vulkan'; CacheRestore='${{ steps.worker_arm64_vulkan_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_vulkan_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_arm64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_vulkan_build.outcome }}' }
           )
+          Write-Host 'WINDOWS_ARM64_COMPONENT_OUTCOMES_BEGIN'
+          $checks | Format-Table Component, CacheRestore, CacheHit, StageVerify, CacheVerify, CacheSave, CacheSaveRecovery, ArtifactFallback, Build -AutoSize | Out-String | Write-Host
+          Write-Host 'WINDOWS_ARM64_COMPONENT_OUTCOMES_END'
+          $requireComponentCacheHits = '${{ inputs.require_worker_component_cache_hits }}' -eq 'true'
           foreach ($check in $checks) {
+            if ($requireComponentCacheHits -and $check.CacheHit -ne 'true') {
+              throw "Required exact reusable Windows ARM64 worker cache hit missing: $($check.Component) (restore=$($check.CacheRestore), cache-hit=$($check.CacheHit))."
+            }
             $componentDirectory = Join-Path $root $check.Component
             if (-not (Test-Path -LiteralPath $componentDirectory -PathType Container)) {
               throw "Required worker component was not staged: $($check.Component)"
@@ -1232,10 +1277,16 @@ jobs:
             $stampOutcome = '${{ steps.native_build_checkpoint_stamp.outcome }}'
             $saveOutcome = '${{ steps.native_build_checkpoint_save.outcome }}'
             $recoveryOutcome = '${{ steps.native_build_checkpoint_save_recovery.outcome }}'
-            if ($stampOutcome -ne 'success' -or
-                ($saveOutcome -ne 'success' -and $recoveryOutcome -ne 'success')) {
-              throw 'A native component build was attempted but its resumable CMake checkpoint was not stamped and durably saved.'
+            $checkpointSaved = ($stampOutcome -eq 'success' -and
+                ($saveOutcome -eq 'success' -or $recoveryOutcome -eq 'success'))
+            if (-not $checkpointSaved) {
+              Write-Warning 'CMake resume checkpoint was not saved; all required workers have passed independent verification and durable cache or run-artifact checks.'
+              Write-Host 'WINDOWS_ARM64_CMAKE_CHECKPOINT=BEST_EFFORT_SAVE_UNAVAILABLE'
+            } else {
+              Write-Host 'WINDOWS_ARM64_CMAKE_CHECKPOINT=RESUMABLE_STATE_SAVED'
             }
+          } else {
+            Write-Host 'WINDOWS_ARM64_CMAKE_CHECKPOINT=NOT_REQUIRED_NO_COMPONENT_BUILDS'
           }
           Write-Host 'WINDOWS_ARM64_WORKER_SET_READY=' ($checks.Component -join ',')
           Write-Host "WINDOWS_WORKER_STAGING_ROOT=$root"
@@ -1295,7 +1346,7 @@ jobs:
           name: rdt-connect-backend-bundle-windows-ARM64-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-backend-bundle/upload/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           compression-level: 0
 
       - name: Upload Windows ARM64 native worker diagnostics
@@ -1307,7 +1358,7 @@ jobs:
             ${{ runner.temp }}/rdt-ARM64-worker-*.log
             ${{ runner.temp }}/rdt-ARM64-worker-*-cmake-diagnostics/**
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90
 
       - name: Install frontend dependencies
         working-directory: rdt_connect
@@ -1315,11 +1366,11 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { throw 'Windows frontend dependency installation failed.' }
-      - name: Stamp isolated Windows build version (2A07 namespace)
+      - name: Stamp isolated Windows build version (2A08 namespace)
         working-directory: rdt_connect
         shell: pwsh
         run: |
-          node scripts/stamp-platform-build.cjs windows 2A07
+          node scripts/stamp-platform-build.cjs windows 2A08
           if ($LASTEXITCODE -ne 0) { throw 'Windows build marker/version stamping failed.' }
           node scripts/test-platform-build-stamping.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
@@ -1453,7 +1504,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          retention-days: 7
+          retention-days: 90
           name: rdt-windows-arm64-installed-qualification-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-windows-arm64-installed/
           if-no-files-found: warn
@@ -1597,7 +1648,7 @@ jobs:
           foreach ($item in $installers) { $assets += @($item.FullName, ($item.FullName + '.sha256'), ($item.FullName + '.sig'), ($item.FullName + '.sig.sha256')) }
           $arguments = @(
             'rdt_connect/scripts/release_artifact_manifest.py',
-            '--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A07',
+            '--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A08',
             '--tauri-config', 'rdt_connect/src-tauri/tauri.conf.json',
             '--repository', $env:GITHUB_REPOSITORY, '--source-sha', $env:GITHUB_SHA,
             '--source-ref', $env:GITHUB_REF, '--run-id', $env:GITHUB_RUN_ID,
@@ -1621,7 +1672,7 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-ARM64-DISTRIBUTION.zip
             ${{ runner.temp }}/RDT-Connect-Windows-ARM64-DISTRIBUTION.zip.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Upload Windows pre-install guide artifact
         uses: actions/upload-artifact@v7.0.2
@@ -1631,7 +1682,7 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Upload test installer artifact
         uses: actions/upload-artifact@v7.0.2
@@ -1643,7 +1694,7 @@ jobs:
             rdt_connect/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
             rdt_connect/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Upload Windows ARM64 release identity manifest
         uses: actions/upload-artifact@v7.0.2
@@ -1651,7 +1702,7 @@ jobs:
           name: rdt-connect-windows-arm64-release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rdt-release-manifest/release-manifest.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
       - name: Upload Windows ARM64 failure diagnostics and partial packages
         if: failure()
         uses: actions/upload-artifact@v7.0.2
@@ -1666,4 +1717,4 @@ jobs:
             ${{ runner.temp }}/RDT-Connect-Windows-ARM64-DISTRIBUTION.zip*
             ${{ runner.temp }}/RDT-Connect-Windows-Installation-Guide.zip*
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90

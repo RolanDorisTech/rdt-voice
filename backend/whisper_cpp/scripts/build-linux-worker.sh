@@ -8,7 +8,7 @@ usage() {
   cat >&2 <<'USAGE'
 Usage: build-linux-worker.sh [cpu|cuda|vulkan|dotprod] [WHISPER_CPP_SOURCE]
 
-The source tree must be a clean Git checkout at the pinned whisper.cpp v1.9.5 commit.
+The source tree must be the pinned whisper.cpp v1.9.5 checkout; only the exact repository-owned RDT Vulkan patch may be present.
 Defaults: variant=cpu; source=$WHISPER_CPP_SOURCE.
 Optional environment: RDT_WORKER_BUILD_ROOT, RDT_BUILD_JOBS.
 Builds into backend/whisper_cpp/bin with a deterministic engine candidate name.
@@ -47,13 +47,89 @@ if [[ "$source_commit" != "$PINNED_WHISPER_CPP_COMMIT" ]]; then
   echo "Required pinned commit: $PINNED_WHISPER_CPP_COMMIT (v1.9.5)." >&2
   exit 2
 fi
-if [[ -n "$(git -C "$source_root" status --porcelain --untracked-files=all)" ]]; then
-  echo "WHISPER_CPP_SOURCE must be clean; modified or untracked source files invalidate the pin." >&2
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+whisper_cpp_dir="$(cd -- "$script_dir/.." && pwd)"
+patch_file="$whisper_cpp_dir/worker/patches/ggml-vulkan-physical-selector-v1.patch"
+ggml_source_file="$source_root/ggml/src/ggml-vulkan/ggml-vulkan.cpp"
+
+if [[ ! -f "$patch_file" ]]; then
+  echo "Repository-owned RDT Vulkan selector patch is missing: $patch_file" >&2
   exit 2
 fi
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-whisper_cpp_dir="$(cd -- "$script_dir/.." && pwd)"
+ggml_object_type="$(git -C "$source_root" cat-file -t HEAD:ggml 2>/dev/null || true)"
+case "$ggml_object_type" in
+  tree)
+    patch_root="$source_root"
+    patch_prefix=()
+    diff_path="ggml/src/ggml-vulkan/ggml-vulkan.cpp"
+    diff_src_prefix="a/"
+    diff_dst_prefix="b/"
+    source_status="$(git -C "$source_root" status --porcelain --untracked-files=all)"
+    if [[ -z "$source_status" ]]; then
+      patch_already_applied=false
+    elif [[ "$source_status" == " M ggml/src/ggml-vulkan/ggml-vulkan.cpp" ]]; then
+      patch_already_applied=true
+    else
+      echo "WHISPER_CPP_SOURCE has changes other than the exact approved RDT Vulkan selector patch." >&2
+      exit 2
+    fi
+    ;;
+  commit)
+    gitlink_commit="$(git -C "$source_root" rev-parse HEAD:ggml)"
+    ggml_head="$(git -C "$source_root/ggml" rev-parse HEAD 2>/dev/null || true)"
+    if [[ "$ggml_head" != "$gitlink_commit" ]]; then
+      echo "GGML checkout does not match the pinned whisper.cpp gitlink." >&2
+      exit 2
+    fi
+    patch_root="$source_root/ggml"
+    patch_prefix=(-p2)
+    diff_path="src/ggml-vulkan/ggml-vulkan.cpp"
+    diff_src_prefix="a/ggml/"
+    diff_dst_prefix="b/ggml/"
+    source_status="$(git -C "$source_root" status --porcelain --untracked-files=all)"
+    ggml_status="$(git -C "$patch_root" status --porcelain --untracked-files=all)"
+    if [[ -z "$source_status" && -z "$ggml_status" ]]; then
+      patch_already_applied=false
+    elif [[ "$source_status" == " m ggml" \
+         && "$ggml_status" == " M src/ggml-vulkan/ggml-vulkan.cpp" ]]; then
+      patch_already_applied=true
+    else
+      echo "WHISPER_CPP_SOURCE or GGML gitlink has changes other than the exact approved RDT Vulkan selector patch." >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "Unsupported pinned GGML object type: ${ggml_object_type:-unknown}" >&2
+    exit 2
+    ;;
+esac
+
+if [[ "$patch_already_applied" == true ]]; then
+  for marker in \
+    RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_V1 \
+    RDT_WHISPER_VULKAN_PHYSICAL_SELECTOR_PROC_V1 \
+    rdt_whisper_vk_physical_device_index \
+    ggml_backend_vk_reg_get_proc_address
+  do
+    if ! grep -Fq "$marker" "$ggml_source_file"; then
+      echo "Existing RDT Vulkan source patch is incomplete; missing $marker." >&2
+      exit 2
+    fi
+  done
+
+  actual_diff="$(git -C "$patch_root" -c color.ui=false -c core.quotePath=false \
+    diff --no-ext-diff --no-color --full-index --unified=3 \
+    "--src-prefix=$diff_src_prefix" "--dst-prefix=$diff_dst_prefix" \
+    -- "$diff_path")"
+  patch_text="$(cat "$patch_file")"
+  if [[ "$actual_diff" != "$patch_text" ]]; then
+    echo "Existing GGML diff is not byte-for-byte the repository-owned RDT Vulkan patch." >&2
+    exit 2
+  fi
+  git -C "$patch_root" apply "${patch_prefix[@]}" --reverse --check --whitespace=error "$patch_file"
+fi
+
 worker_source="$whisper_cpp_dir/worker"
 bin_dir="$whisper_cpp_dir/bin"
 cuda=OFF

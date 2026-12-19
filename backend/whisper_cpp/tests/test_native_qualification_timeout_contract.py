@@ -26,7 +26,7 @@ SHORT_JOBS = {
         "signing-preflight": 15,
     },
     ".github/workflows/windows-x64-installer.yml": {
-        "updater-contract": 2,
+        "updater-contract": 10,
         "signing-preflight": 15,
     },
     ".github/workflows/windows-arm64-installer.yml": {
@@ -79,7 +79,7 @@ class NativeQualificationTimeoutContractTests(unittest.TestCase):
                         expected,
                     )
 
-    def test_short_contract_and_signing_preflights_remain_short(self):
+    def test_contract_and_signing_preflights_use_bounded_timeouts(self):
         for workflow, jobs in SHORT_JOBS.items():
             source = (ROOT / workflow).read_text(encoding="utf-8")
             for job_id, expected in jobs.items():

@@ -51,6 +51,21 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
         self.assertIn("CUDA_NVCC_PATH", step)
         self.assertIn("CUDA_PATH=$cudaRoot", step)
 
+    def test_x64_toolchains_remain_available_for_prebuilt_component_packaging(self):
+        workflow = (ROOT / ".github/workflows/windows-x64-installer.yml").read_text(encoding="utf-8")
+        for name in (
+            "Install pinned Windows x64 Vulkan SDK",
+            "Install CUDA 13.5 toolkit (no NVIDIA driver)",
+        ):
+            step = workflow.split(f"- name: {name}", 1)[1].split("\n      - name:", 1)[0]
+            self.assertIn("steps.backend-bundle-stage.outcome != 'success'", step, name)
+            self.assertIn("inputs.reuse_only != true", step, name)
+            self.assertNotIn("inputs.require_worker_component_cache_hits != true", step, name)
+        for component in ("cpu", "cuda", "vulkan"):
+            name = f"Build Windows x64 {component} worker only when cache is unavailable"
+            step = workflow.split(f"- name: {name}", 1)[1].split("\n      - name:", 1)[0]
+            self.assertIn("inputs.require_worker_component_cache_hits != true", step, name)
+
     def test_arm64_package_requires_runtime_not_compiler(self):
         workflow = (
             ROOT / ".github/workflows/windows-arm64-installer.yml"

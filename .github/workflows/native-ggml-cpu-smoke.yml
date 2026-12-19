@@ -27,6 +27,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: rdt-pr-prerequisite-validation-${{ github.ref }}
+  queue: max
+  cancel-in-progress: false
+
 jobs:
   native-cpu-inference:
     name: ${{ matrix.label }} — native CPU transcription

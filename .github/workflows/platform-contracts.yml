@@ -29,8 +29,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-contracts-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: rdt-pr-prerequisite-validation-${{ github.ref }}
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   contracts:

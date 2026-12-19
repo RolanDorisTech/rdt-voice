@@ -59,6 +59,14 @@ class NativeReuseOnlyCachePreflightContractTests(unittest.TestCase):
         for filename in ("platform-contracts.yml", "verify-actions-lock.yml"):
             self.assertEqual(read_yaml(filename)["on"]["push"]["branches"], ["main"])
 
+    def test_prerequisite_workflows_share_fifo_non_cancelling_group(self):
+        expected_group = "rdt-pr-prerequisite-validation-${{ github.ref }}"
+        for filename in ("platform-contracts.yml", "native-ggml-cpu-smoke.yml"):
+            concurrency = read_yaml(filename)["concurrency"]
+            self.assertEqual(concurrency["group"], expected_group)
+            self.assertEqual(concurrency["queue"], "max")
+            self.assertEqual(concurrency["cancel-in-progress"], "false")
+
     def test_windows_cache_verification_precedes_readiness_without_component_builds(self):
         for filename, build_ids in (
             ("windows-x64-installer.yml", ("worker_x64_cpu_build", "worker_x64_cuda_build", "worker_x64_vulkan_build")),

@@ -279,7 +279,7 @@ jobs:
           node-version: "22"
 
       - name: Set up stable Rust
-        uses: dtolnay/rust-toolchain@1.100.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       - name: Install native Linux build and audio dependencies
         run: |

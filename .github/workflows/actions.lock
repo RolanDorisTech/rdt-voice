@@ -10,14 +10,14 @@ workflows:
         - 'actions/setup-node@v7.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'dtolnay/rust-toolchain@1.100.0'
+        - 'dtolnay/rust-toolchain@1.120.0'
     '.github/workflows/linux-port-check.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v7.0.0'
         - 'actions/setup-node@v7.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'dtolnay/rust-toolchain@1.100.0'
+        - 'dtolnay/rust-toolchain@1.120.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/linux-public-release.yml':
         - 'actions/checkout@v7.0.1'
@@ -47,7 +47,7 @@ workflows:
         - 'actions/setup-node@v7.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'dtolnay/rust-toolchain@1.100.0'
+        - 'dtolnay/rust-toolchain@1.120.0'
     '.github/workflows/windows-artifact-zip-security.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/windows-existing-installer-qualification.yml':
@@ -61,7 +61,7 @@ workflows:
         - 'actions/setup-node@v7.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'dtolnay/rust-toolchain@1.100.0'
+        - 'dtolnay/rust-toolchain@1.120.0'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/windows-public-release.yml':
         - 'actions/checkout@v7.0.1'
@@ -76,7 +76,7 @@ workflows:
         - 'actions/setup-node@v7.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'dtolnay/rust-toolchain@1.100.0'
+        - 'dtolnay/rust-toolchain@1.120.0'
 dependencies:
     'actions/cache@v6.1.0':
         ref: 'v6.1.0'
@@ -150,9 +150,9 @@ dependencies:
         repo_id: 496012378
         uses:
             - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-    'dtolnay/rust-toolchain@1.100.0':
-        ref: '1.100.0'
-        commit: 'sha1-fb72c7dba8678c49f2203198a77b99871dcab9f6'
+    'dtolnay/rust-toolchain@1.120.0':
+        ref: '1.120.0'
+        commit: 'sha1-5b3b10d2ad529f79b70ddb35a2a3bb3bd2d52967'
         owner_id: 1940490
         repo_id: 260749683
     'peter-evans/create-pull-request@v8.1.3':

@@ -54,7 +54,7 @@ jobs:
           cache-dependency-path: rdt_connect/package-lock.json
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@1.100.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       - name: Install Windows Rust target
         run: rustup target add ${{ matrix.rust-target }}

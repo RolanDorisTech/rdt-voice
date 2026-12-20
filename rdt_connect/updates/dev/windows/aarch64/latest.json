@@ -1,11 +1,11 @@
 {
-  "version": "0.2.0-dev.11.2A07",
-  "notes": "RDT Connect Dev 11 Windows ARM64 updater feed",
-  "pub_date": "2026-10-29T19:24:14Z",
+  "version": "0.2.0-dev.12.2A08",
+  "notes": "# RDT Connect 0.2.0-dev.12.2A08 — Windows ARM64\n\n**Release channel:** Development prerelease  \n**Platform:** Windows ARM64  \n**Build marker:** `2A08`  \n**Application version:** `0.2.0-dev.12.2A08`\n\n## Installer and qualification\n\nThis Windows ARM64 build was produced by the native Windows ARM64 installer\nqualification workflow.\n\nThe successful qualification run was `50379297203`, from source commit\n`7c3d26466d6ae9fe08eacc5dab9ba2bf73f57376`. The run produced the Windows\nARM64 distribution, installation guide, test installer, release manifest,\nand installed-application qualification evidence.\n\nThe installed CPU inference check returned HTTP 200 with a transcript and\ntimed segments.\n\n## Qualification scope\n\nThe recorded installed-app inference result verifies the CPU inference path.\nIt does not claim that every GPU, driver, or provider combination has been\ntested on every Windows ARM64 device. Hardware-specific GPU qualification\nmust be interpreted from the matching platform evidence.\n\nThe in-app updater lifecycle is a separate verification requirement. This\ninstaller qualification result alone is not evidence that an installed app\nhas discovered and applied an update.",
+  "pub_date": "2026-12-20T19:11:26Z",
   "platforms": {
     "windows-aarch64": {
-      "url": "https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-2a07/RDT.Connect_0.2.0-dev.11.2A07_arm64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbWdvQWVmT3FzdytSa2Jic3lxMDFWK3hCS0RpdU5CYXNqM1A2c0RkNWdMRVJWMkZLM2F0bEVaUXRZQW5ZUG54WWcrbkRmMUlNZGRkalE2VzdYaXR6QzVlZU1UdTFpQ2c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzMjk4MjE5CWZpbGU6UkRUIENvbm5lY3RfMC4yLjAtZGV2LjExLjJBMDdfYXJtNjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjAtZGV2LjExLjJBMDcKbG92RHpsSkNNczFoRCt0aFBPZEdsc0ZkVi8ybDR5NU9FZHF3OXZnbnBOcTUzeW9LOVJ5YWoyMlZna2xkK3Nsd0dVbXdCZUhYSXJORGZqWnRKcVFnQ0E9PQo="
+      "url": "https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-2a08/RDT.Connect_0.2.0-dev.12.2A08_arm64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbWdvQWVmT3FzdzVLbzJXYkhLc1pTL1JDMmNyUTJydU4rZUt1VG92b2pPQThpanhRNEJGVnQyM1FkM3Q4QjRDRFo2aTQzb3RkWTVJMzZnVmVSNU9ES1VDd0ZyYXY3eGcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjI2MzAzCWZpbGU6UkRUIENvbm5lY3RfMC4yLjAtZGV2LjEyLjJBMDhfYXJtNjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjAtZGV2LjEyLjJBMDgKQkN2aFNIb2VTdXNNTUxRT3ptVy9xL0ZIdkorSzJ3NUIrMVVvY2NpK3NFTTJ2MDd2YUJrZ3dGZFlTeGpCR1VlT2NFWGk3UEh0T294VGRwZlcxbTIvQmc9PQo="
     }
   }
 }

@@ -8,7 +8,7 @@ on:
       qualification_run_id:
         description: Exact successful Linux qualification run
         required: true
-        default: "49882243925"
+        default: "50294460847"
         type: string
       qualification_run_attempt:
         description: Exact successful run attempt
@@ -38,19 +38,21 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
       QUALIFICATION_RUN_ATTEMPT: ${{ inputs.qualification_run_attempt }}
-      QUALIFICATION_WORKFLOW_NAME: RDT Connect Linux Native Qualification (manual)
-      QUALIFICATION_WORKFLOW_PATH: .github/workflows/linux-native-qualification.yml
-      EXPECTED_SOURCE_SHA: 57f8d18b2313bfde0f7b1b498ca80e2f6ab3a7db
+      QUALIFICATION_WORKFLOW_ID: "429808041"
+      QUALIFICATION_WORKFLOW_NAME: Windows and Linux four-target native qualification
+      QUALIFICATION_WORKFLOW_PATH: .github/workflows/windows-linux-native-qualification.yml
+      QUALIFICATION_RUN_DISPLAY_NAME: Native Windows/Linux qualification — codex/linux-legacy-actions-lock-exception-20261215
+      EXPECTED_SOURCE_SHA: 189c72c0cf225197db3538935df041017607d031
       EXPECTED_SOURCE_BRANCH: codex/linux-legacy-actions-lock-exception-20261215
       EXPECTED_BASE_VERSION: 0.2.0-dev.12
-      X64_ARTIFACT_ID: "17041737290"
-      X64_ARTIFACT_NAME: rdt-connect-linux-x64-qualification-49882243925-1
-      X64_ARTIFACT_SIZE: "1485018451"
-      X64_ARTIFACT_EXPIRY: "2026-12-23T19:43:12Z"
-      ARM64_ARTIFACT_ID: "17041011285"
-      ARM64_ARTIFACT_NAME: rdt-connect-linux-ARM64-qualification-49882243925-1
-      ARM64_ARTIFACT_SIZE: "1707648756"
-      ARM64_ARTIFACT_EXPIRY: "2026-12-23T19:31:26Z"
+      X64_ARTIFACT_ID: "17236974124"
+      X64_ARTIFACT_NAME: rdt-connect-linux-x64-qualification-50294460847-1
+      X64_ARTIFACT_SIZE: "1484971895"
+      X64_ARTIFACT_EXPIRY: "2027-03-18T12:23:04Z"
+      ARM64_ARTIFACT_ID: "17237424556"
+      ARM64_ARTIFACT_NAME: rdt-connect-linux-ARM64-qualification-50294460847-1
+      ARM64_ARTIFACT_SIZE: "1707590621"
+      ARM64_ARTIFACT_EXPIRY: "2027-03-18T12:23:04Z"
 
     steps:
       - name: Preflight release mutation credential
@@ -70,44 +72,134 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2016
 
           if [[ "$GITHUB_REPOSITORY" != "RolanDorisTech/rdt-voice" ||
-                "$QUALIFICATION_RUN_ID" != "49882243925" ||
+                "$QUALIFICATION_RUN_ID" != "50294460847" ||
                 "$QUALIFICATION_RUN_ATTEMPT" != "1" ]]; then
-            echo "STOP: this promotion is restricted to qualification run 49882243925 attempt 1 in RolanDorisTech/rdt-voice." >&2
+            echo "STOP: promotion is pinned to run 50294460847 attempt 1 in RolanDorisTech/rdt-voice." >&2
             exit 1
           fi
 
           root="$RUNNER_TEMP/rdt-linux-promotion"
           mkdir -p "$root"
-
+          workflow_json="$root/source-workflow.json"
           run_json="$root/source-run.json"
+          jobs_json="$root/source-jobs.json"
           artifacts_json="$root/source-artifacts.json"
 
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID" > "$run_json"
-
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$QUALIFICATION_WORKFLOW_ID" > "$workflow_json"
           jq -e \
-            --arg repo "$GITHUB_REPOSITORY" \
             --arg name "$QUALIFICATION_WORKFLOW_NAME" \
             --arg path "$QUALIFICATION_WORKFLOW_PATH" \
+            --argjson id "$QUALIFICATION_WORKFLOW_ID" \
+            '
+              .id == $id and
+              .name == $name and
+              .path == $path and
+              .state == "active"
+            ' "$workflow_json" >/dev/null || {
+              echo "STOP: parent workflow ID, name, path or active state mismatch." >&2
+              exit 1
+            }
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID" > "$run_json"
+          jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg name "$QUALIFICATION_RUN_DISPLAY_NAME" \
             --arg branch "$EXPECTED_SOURCE_BRANCH" \
             --arg sha "$EXPECTED_SOURCE_SHA" \
+            --argjson workflow_id "$QUALIFICATION_WORKFLOW_ID" \
+            --argjson run_id "$QUALIFICATION_RUN_ID" \
+            --argjson attempt "$QUALIFICATION_RUN_ATTEMPT" \
             '
-              .id == 49882243925 and
-              .workflow_id == 394730210 and
+              .id == $run_id and
+              .workflow_id == $workflow_id and
               .repository.full_name == $repo and
               .head_repository.full_name == $repo and
               .name == $name and
-              .path == $path and
               .event == "workflow_dispatch" and
               .status == "completed" and
-              .conclusion == "success" and
-              .run_attempt == 1 and
+              .conclusion == "failure" and
+              .run_attempt == $attempt and
               .head_branch == $branch and
               .head_sha == $sha
-            ' "$run_json" >/dev/null
+            ' "$run_json" >/dev/null || {
+              echo "STOP: qualified parent run identity, source or completion state mismatch." >&2
+              exit 1
+            }
 
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID/artifacts?per_page=100" > "$artifacts_json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID/jobs?per_page=100" > "$jobs_json"
+
+          jq -e \
+            --argjson expected_failed '[155133981306,155134351185,155232240808]' \
+            '
+              ([.jobs[] | select(.conclusion == "failure") | .id] | sort) == ($expected_failed | sort) and
+              ([.jobs[] | select(.conclusion != "success" and .conclusion != "failure" and .conclusion != "skipped")] | length) == 0
+            ' "$jobs_json" >/dev/null || {
+              echo "STOP: unexpected failure, skipped, cancelled or unfinished job in the parent run." >&2
+              exit 1
+            }
+
+          exact_success() {
+            local id="$1"
+            local name="$2"
+            jq -e \
+              --argjson id "$id" \
+              --arg name "$name" \
+              '
+                ([.jobs[] | select(.id == $id and .name == $name and .conclusion == "success")] | length) == 1
+              ' "$jobs_json" >/dev/null || {
+                echo "STOP: required successful Linux job identity mismatch: $name" >&2
+                return 1
+              }
+          }
+
+          exact_failure() {
+            local id="$1"
+            local name="$2"
+            local step="$3"
+            local number="$4"
+            jq -e \
+              --argjson id "$id" \
+              --arg name "$name" \
+              --arg step "$step" \
+              --argjson number "$number" \
+              '
+                ([.jobs[] | select(
+                  .id == $id and
+                  .name == $name and
+                  .conclusion == "failure" and
+                  ([.steps[]? | select(
+                    .name == $step and .number == $number and .conclusion == "failure"
+                  )] | length) == 1 and
+                  ([.steps[]? | select(.conclusion == "failure")] | length) == 1
+                )] | length) == 1
+              ' "$jobs_json" >/dev/null || {
+                echo "STOP: failed job or exact failed step differs from the pinned exception: $name" >&2
+                return 1
+              }
+          }
+
+          exact_success \
+            "155133619885" \
+            "Linux x64 and ARM64 native qualification / Build and qualify Linux x64 (no publish)"
+          exact_success \
+            "155133620696" \
+            "Linux x64 and ARM64 native qualification / Build and qualify Linux ARM64 (no publish)"
+
+          exact_failure \
+            "155133981306" \
+            "Windows x64 native installer qualification / package" \
+            "Run W/L hardware benchmark and OOM regression tests" 70
+          exact_failure \
+            "155134351185" \
+            "Windows ARM64 native installer qualification / package" \
+            "Require complete, independently verified Windows ARM64 worker set" 64
+          exact_failure \
+            "155232240808" \
+            "Require every native platform workflow to pass" \
+            "Report native platform results and fail closed" 2
 
           require_artifact() {
             local id="$1"
@@ -120,7 +212,7 @@ jobs:
               --arg name "$name" \
               --argjson size "$size" \
               --arg expiry "$expiry" \
-              --argjson run_id 49882243925 \
+              --argjson run_id "$QUALIFICATION_RUN_ID" \
               --arg sha "$EXPECTED_SOURCE_SHA" \
               --arg branch "$EXPECTED_SOURCE_BRANCH" \
               '
@@ -144,18 +236,23 @@ jobs:
             echo "PASS: artifact $id $name"
           }
 
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID/artifacts?per_page=100" > "$artifacts_json"
+          jq -e '.total_count == (.artifacts | length) and (.artifacts | length) >= 2' "$artifacts_json" >/dev/null || {
+            echo "STOP: artifact API pagination is incomplete or empty." >&2
+            exit 1
+          }
+
           require_artifact \
             "$X64_ARTIFACT_ID" "$X64_ARTIFACT_NAME" \
             "$X64_ARTIFACT_SIZE" "$X64_ARTIFACT_EXPIRY"
-
           require_artifact \
             "$ARM64_ARTIFACT_ID" "$ARM64_ARTIFACT_NAME" \
             "$ARM64_ARTIFACT_SIZE" "$ARM64_ARTIFACT_EXPIRY"
 
           echo "sha=$EXPECTED_SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "ref=refs/heads/$EXPECTED_SOURCE_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "PASS: exact successful source run and both qualification artifacts validated."
-
+          echo "PASS: both Linux jobs succeeded; only the three pinned Windows/aggregate jobs failed."
+          echo "PASS: parent workflow, source run and both exact qualification artifacts validated."
       - name: Check out the exact qualified source
         uses: actions/checkout@v7.0.1
         with:

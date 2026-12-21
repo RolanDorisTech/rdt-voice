@@ -3,13 +3,13 @@
   <h1>Meet RDT Connect</h1>
   <h3>Your desktop companion for RDT Voice and local Whisper</h3>
   <p>Choose a Whisper model, start or stop your local server, and open RDT Voice in your browser—all from one app.</p>
-  <p><strong>RDT Connect 1D54 is available for macOS Apple Silicon. Windows and Linux packages remain platform-specific development prereleases.</strong></p>
+  <p><strong>RDT Connect 1D54 is available for macOS Apple Silicon. Windows ARM64/x64 and Linux ARM64 SBSA/x64 Dev.12 packages are published as development prereleases; native qualification is pending.</strong></p>
   <p>
   <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-1d54/RDT_Connect_0.2.0-dev.12.1D54_aarch64.dmg"><img src="https://img.shields.io/badge/RDT%20Connect-macOS-238636?style=for-the-badge&amp;logo=apple&amp;logoColor=white&amp;labelColor=24292f" alt="RDT Connect macOS"></a>
-  <a href="#rdt-connect-downloads"><img src="assets/badges/windows.svg" alt="Windows" height="28"></a><a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-2a07/RDT.Connect_0.2.0-dev.11.2A07_arm64-setup.exe"><img src="https://img.shields.io/badge/Windows%20ARM64-0078D4?style=for-the-badge&amp;logo=windows&amp;logoColor=white&amp;labelColor=24292f" alt="Windows ARM64"></a>
-  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-3a03/RDT.Connect_0.2.0-dev.11.3A03_x64-setup.exe"><img src="https://img.shields.io/badge/Windows%20x64-0078D4?style=for-the-badge&amp;logo=windows&amp;logoColor=white&amp;labelColor=24292f" alt="Windows x64"></a>
-  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-4u01/RDT.Connect_0.2.0-dev.11.4U.1_arm64.deb"><img src="https://img.shields.io/badge/Ubuntu%20ARM64-E95420?style=for-the-badge&amp;logo=ubuntu&amp;logoColor=white&amp;labelColor=24292f" alt="Ubuntu ARM64"></a>
-  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-5d01/RDT.Connect_0.2.0-dev.11.5D.1_amd64.deb"><img src="https://img.shields.io/badge/Debian%20x64-A81D33?style=for-the-badge&amp;logo=debian&amp;logoColor=white&amp;labelColor=24292f" alt="Debian x64"></a>
+  <a href="#rdt-connect-downloads"><img src="assets/badges/windows.svg" alt="Windows" height="28"></a><a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-2a08/RDT.Connect_0.2.0-dev.12.2A08_arm64-setup.exe"><img src="https://img.shields.io/badge/Windows%20ARM64-0078D4?style=for-the-badge&amp;logo=windows&amp;logoColor=white&amp;labelColor=24292f" alt="Windows ARM64"></a>
+  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-3a04/RDT.Connect_0.2.0-dev.12.3A04_x64-setup.exe"><img src="https://img.shields.io/badge/Windows%20x64-0078D4?style=for-the-badge&amp;logo=windows&amp;logoColor=white&amp;labelColor=24292f" alt="Windows x64"></a>
+  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-4l002/RDT.Connect_0.2.0-dev.12.4L002_aarch64.AppImage"><img src="https://img.shields.io/badge/Linux%20ARM64-FCC624?style=for-the-badge&logo=linux&logoColor=black&labelColor=24292f" alt="Linux ARM64"></a>
+  <a href="https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-5l002/RDT.Connect_0.2.0-dev.12.5L002_amd64.AppImage"><img src="https://img.shields.io/badge/Linux%20x64-FCC624?style=for-the-badge&logo=linux&logoColor=black&labelColor=24292f" alt="Linux x64"></a>
   </p>
   <p><a href="#rdt-connect-downloads">Screenshots and installation guide ↓</a> · <a href="https://github.com/RolanDorisTech/rdt-voice/releases">All releases</a></p>
   <a href="#rdt-connect-downloads"><img src="assets/rdt-connect-server-running.png" alt="RDT Connect running with the Open RDT Voice button available" width="100%"></a>
@@ -109,15 +109,15 @@ RDT Connect is optional. You can also use RDT Voice directly in a supported brow
 
 ## RDT Connect Downloads
 
-RDT Connect **Build 1D54** is the macOS Apple Silicon development prerelease. It is ad-hoc code signed, not Developer ID signed, and not notarized by Apple. Install manually from the DMG and follow the included macOS installation guide; macOS may require first-launch approval under **System Settings → Privacy & Security → Open Anyway**. The Tauri updater archive has a separate detached signature that passed local verification. The listed Windows and Linux packages remain platform-specific development prereleases; platform qualification is not interchangeable.
+RDT Connect **Build 1D54** is the macOS Apple Silicon development prerelease. It is ad-hoc code signed, not Developer ID signed, and not notarized by Apple. Install manually from the DMG and follow the included macOS installation guide; macOS may require first-launch approval under **System Settings → Privacy & Security → Open Anyway**. The Tauri updater archive has a separate detached signature that passed local verification. The published Windows and Linux Dev.12 artifacts are development prereleases. Native qualification results are tracked separately and must be verified on each platform.
 
 | Platform | Download | Version | Build | Size |
 |:---|:---:|:---:|:---:|---:|
 | macOS (Apple Silicon) | [DMG](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-1d54/RDT_Connect_0.2.0-dev.12.1D54_aarch64.dmg) · [Release notes](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-connect-v0.2.0-dev.12-1d54) | `0.2.0-dev.12.1D54` | `1D54` | 228.2 MB |
-| Windows&nbsp;ARM64 | [EXE installer](https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-2a07/RDT.Connect_0.2.0-dev.11.2A07_arm64-setup.exe) · [Guide](docs/installation-guides/Windows/RDT_Connect_Windows_Installation_Guide.html) | `0.2.0-dev.11` | `2A07` | 102.0&nbsp;MB |
-| Windows&nbsp;x64 | [EXE installer](https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-3a03/RDT.Connect_0.2.0-dev.11.3A03_x64-setup.exe) · [Guide](docs/installation-guides/Windows/RDT_Connect_Windows_Installation_Guide.html) | `0.2.0-dev.11` | `3A03` | 137.4&nbsp;MB |
-| Linux&nbsp;ARM64 | Not&nbsp;yet&nbsp;published | `0.2.0-dev.11` | `4L001` | 78.39&nbsp;MiB |
-| Linux&nbsp;x64 | Not&nbsp;yet&nbsp;published | `0.2.0-dev.11` | `5L001` | 79.16&nbsp;MiB |
+| Windows&nbsp;ARM64 | [EXE installer](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-2a08/RDT.Connect_0.2.0-dev.12.2A08_arm64-setup.exe) · [Guide](docs/installation-guides/Windows/RDT_Connect_Windows_Installation_Guide.html) | `0.2.0-dev.12.2A08` | `2A08` | 556.1 MB |
+| Windows&nbsp;x64 | [EXE installer](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-3a04/RDT.Connect_0.2.0-dev.12.3A04_x64-setup.exe) · [Guide](docs/installation-guides/Windows/RDT_Connect_Windows_Installation_Guide.html) | `0.2.0-dev.12.3A04` | `3A04` | 722.5 MB |
+| Linux&nbsp;ARM64 SBSA | [AppImage](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-4l002/RDT.Connect_0.2.0-dev.12.4L002_aarch64.AppImage) · [Release](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-connect-v0.2.0-dev.12-4l002) | `0.2.0-dev.12.4L002` | `4L002` | 902.4 MB |
+| Linux&nbsp;x64 | [AppImage](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-5l002/RDT.Connect_0.2.0-dev.12.5L002_amd64.AppImage) · [Release](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-connect-v0.2.0-dev.12-5l002) | `0.2.0-dev.12.5L002` | `5L002` | 791.7 MB |
 
 ## Installation guides
 
@@ -145,9 +145,9 @@ RDT Connect **Build 1D54** is the macOS Apple Silicon development prerelease. It
 
 For screenshots and other languages, use the **Guide** link beside your Windows download.
 
-**Windows download note:** Wait until Chrome's Downloads panel reports that the installer has finished downloading. A completed download should normally have an `.exe` filename. If Chrome reports the download as complete but leaves it named `Unconfirmed <number>.crdownload`, rename it to the full installer filename for your architecture: `RDT.Connect_0.2.0-dev.11.2A07_arm64-setup.exe` for Windows ARM64 or `RDT.Connect_0.2.0-dev.11.3A03_x64-setup.exe` for Windows x64. Do not rename or run a file if Chrome reports the download failed or was interrupted; download it again instead.
+**Windows download note:** Wait until Chrome's Downloads panel reports that the installer has finished downloading. A completed download should normally have an `.exe` filename. If Chrome reports the download as complete but leaves it named `Unconfirmed <number>.crdownload`, rename it to the full installer filename for your architecture: `RDT.Connect_0.2.0-dev.12.2A08_arm64-setup.exe` for Windows ARM64 or `RDT.Connect_0.2.0-dev.12.3A04_x64-setup.exe` for Windows x64. Do not rename or run a file if Chrome reports the download failed or was interrupted; download it again instead.
 
-**Development and testing environment:** Development is performed on a MacBook Pro with Apple M1 Max; no native Windows or Linux development machines are available. Windows and Linux evaluation is limited to VMware or UTM virtual machines. The Linux `.deb` packages have not yet been tested.
+**Development and testing environment:** Development is performed on a MacBook Pro with Apple M1 Max; no native Windows or Linux development machines are available. Windows and Linux evaluation is limited to VMware or UTM virtual machines. The published Linux Dev.12 updater targets are AppImages. The older public Dev.11 Linux releases contain only Debian packages and are not AppImage updater baselines. Native Linux AppImage runtime qualification is pending.
 
 Advanced users can find the SHA-256 checksum files on the corresponding GitHub release page.
 
@@ -479,3 +479,16 @@ Contact: **woknewsbusiness@gmail.com**
 <p align="center">
   <img src="assets/logo.png" alt="RDT Voice Logo" width="140">
 </p>
+
+<!-- BEGIN PUBLISHED UPDATER QUALIFICATION STATUS -->
+
+## Published updater qualification
+
+The Windows ARM64/x64 and Linux x64/ARM64 SBSA qualification work is tracked
+in [the published updater qualification status](docs/PUBLISHED_UPDATER_QUALIFICATION.md).
+
+**Current status:** local contract tests pass, but native runner qualification
+has not yet been executed. See the status document for the platform matrix and
+the Linux older-AppImage baseline limitation.
+
+<!-- END PUBLISHED UPDATER QUALIFICATION STATUS -->

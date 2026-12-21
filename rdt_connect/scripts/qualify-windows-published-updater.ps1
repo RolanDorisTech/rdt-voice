@@ -117,6 +117,8 @@ $report = [ordered]@{
         app_process_id = $null
         debug_argument_evidence = @()
         registry_policy_applied = $false
+        registry_policy_hive = $null
+        registry_policy_app_id = $null
     }
     cleanup_completed = $false
     failure = $null
@@ -519,7 +521,8 @@ function Get-OptionalObjectProperty {
     if ($null -eq $property) {
         return $null
     }
-    return $property.Value
+    $value = $property.Value
+    return ,$value
 }
 
 function Invoke-CdpCommand {
@@ -581,24 +584,61 @@ function Invoke-CdpCommand {
             if ($null -eq $result) {
                 throw "WEBVIEW2_CDP_RESULT_MISSING"
             }
-            return $result
+            return ,$result
         }
     }
 }
 
 function Invoke-AppJavaScript {
     param([Parameter(Mandatory = $true)][string]$Expression)
+
     $reply = Invoke-CdpCommand -Method "Runtime.evaluate" -Parameters @{
         expression = $Expression
         returnByValue = $true
         awaitPromise = $true
     }
+
+    if ($reply -is [System.Array]) {
+        if ($reply -is [byte[]]) {
+            throw "WEBVIEW2_CDP_BYTE_ARRAY_UNEXPECTED: count=$($reply.Length)"
+        }
+        if ($reply.Length -ne 1) {
+            $elementTypes = @(
+                foreach ($item in $reply) {
+                    if ($null -eq $item) { "null" }
+                    else { $item.GetType().FullName }
+                }
+            ) -join ","
+            throw (
+                "WEBVIEW2_CDP_EVALUATE_RESPONSE_ARRAY: " +
+                "count=$($reply.Length); element_types=$elementTypes"
+            )
+        }
+        $reply = $reply[0]
+    }
+
+    if ($null -eq $reply) {
+        throw "WEBVIEW2_CDP_EVALUATE_RESULT_MISSING: null response"
+    }
+
     $exceptionDetails = Get-OptionalObjectProperty -InputObject $reply -Name "exceptionDetails"
     if ($null -ne $exceptionDetails) {
         $exceptionText = Get-OptionalObjectProperty -InputObject $exceptionDetails -Name "text"
         throw "APP_JAVASCRIPT_EXCEPTION: $exceptionText"
     }
+
     $remoteObject = Get-OptionalObjectProperty -InputObject $reply -Name "result"
+
+    if ($remoteObject -is [System.Array]) {
+        if ($remoteObject -is [byte[]] -or $remoteObject.Length -ne 1) {
+            throw (
+                "WEBVIEW2_CDP_REMOTE_OBJECT_ARRAY_UNEXPECTED: " +
+                "count=$($remoteObject.Length)"
+            )
+        }
+        $remoteObject = $remoteObject[0]
+    }
+
     if ($null -eq $remoteObject) {
         $remoteType = Get-OptionalObjectProperty -InputObject $reply -Name "type"
         if ([string]::IsNullOrWhiteSpace([string]$remoteType)) {
@@ -607,7 +647,7 @@ function Invoke-AppJavaScript {
             ) -join ","
             throw "WEBVIEW2_CDP_EVALUATE_RESULT_MISSING: fields=$replyFields"
         }
-        # Some WebView2/CDP builds expose the RemoteObject directly.
+        # Support a direct Runtime.RemoteObject response.
         $remoteObject = $reply
     }
 
@@ -619,9 +659,10 @@ function Invoke-AppJavaScript {
         }
         throw "WEBVIEW2_CDP_REMOTE_OBJECT_VALUE_MISSING: type=$remoteType"
     }
-    return $remoteValueProperty.Value
-}
 
+    $remoteValue = $remoteValueProperty.Value
+    return ,$remoteValue
+}
 function Get-AppUiState {
     $expression = @'
 (() => {
@@ -724,12 +765,15 @@ function Find-AppProcesses {
 function Set-WebViewDebugRegistryPolicy {
     param([Parameter(Mandatory = $true)][string]$Arguments)
 
-    $script:WebViewPolicyValueName = [System.IO.Path]::GetFileName($script:AppExe)
+    $script:WebViewPolicyValueName = "*"
     if ([string]::IsNullOrWhiteSpace($script:WebViewPolicyValueName)) {
         throw "WEBVIEW2_DEBUG_POLICY_APP_NAME_MISSING"
     }
 
-    $registryRoot = [Microsoft.Win32.Registry]::CurrentUser
+    # Elevated WebView2 hosts ignore environment and HKCU overrides.
+    # The ephemeral CI runner uses the documented HKLM wildcard fallback
+    # for AdditionalBrowserArguments and restores it in finally.
+    $registryRoot = [Microsoft.Win32.Registry]::LocalMachine
     $key = $registryRoot.OpenSubKey($script:WebViewPolicySubKey, $true)
     if ($null -eq $key) {
         $key = $registryRoot.CreateSubKey($script:WebViewPolicySubKey)
@@ -773,7 +817,7 @@ function Restore-WebViewDebugRegistryPolicy {
         return
     }
 
-    $registryRoot = [Microsoft.Win32.Registry]::CurrentUser
+    $registryRoot = [Microsoft.Win32.Registry]::LocalMachine
     $key = $registryRoot.OpenSubKey($script:WebViewPolicySubKey, $true)
     if ($null -eq $key) {
         $script:WebViewPolicyValueChanged = $false
@@ -1177,6 +1221,8 @@ try {
     )
     Set-WebViewDebugRegistryPolicy -Arguments $debugArguments
     $report.webview2.registry_policy_applied = $true
+    $report.webview2.registry_policy_hive = "HKLM"
+    $report.webview2.registry_policy_app_id = "*"
 
     $report.webview2.debug_port = [int]$script:DebugPort
     $report.webview2.isolated_user_data_folder = $true

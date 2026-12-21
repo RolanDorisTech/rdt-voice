@@ -153,31 +153,52 @@ class WindowsPublishedUpdaterHarnessContractTests(unittest.TestCase):
         self.assertIn("WEBVIEW2_CDP_EVALUATE_RESULT_MISSING", function)
         self.assertIn("WEBVIEW2_CDP_REMOTE_OBJECT_VALUE_MISSING", function)
 
-    def test_webview2_debug_policy_is_per_app_and_restored(self):
+    def test_webview2_debug_policy_is_machine_scoped_and_restored(self):
         set_start = SOURCE.index("function Set-WebViewDebugRegistryPolicy")
         set_end = SOURCE.index("function Restore-WebViewDebugRegistryPolicy", set_start)
         setter = SOURCE[set_start:set_end]
-        self.assertIn(
-            "Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
-            SOURCE,
-        )
-        self.assertIn("[Microsoft.Win32.Registry]::CurrentUser", setter)
-        self.assertIn("[System.IO.Path]::GetFileName($script:AppExe)", setter)
+
+        self.assertIn("[Microsoft.Win32.Registry]::LocalMachine", setter)
+        self.assertIn('$script:WebViewPolicyValueName = "*"', setter)
         self.assertIn("$script:WebViewPolicyOriginalValue", setter)
         self.assertIn("$script:WebViewPolicyOriginalKind", setter)
         self.assertIn("$script:WebViewPolicyValueChanged = $true", setter)
+        self.assertNotIn("[Microsoft.Win32.Registry]::CurrentUser", setter)
 
         restore_start = SOURCE.index("function Restore-WebViewDebugRegistryPolicy")
         restore_end = SOURCE.index("function Get-WebView2DebugArgumentEvidence", restore_start)
         restore = SOURCE[restore_start:restore_end]
+
+        self.assertIn("[Microsoft.Win32.Registry]::LocalMachine", restore)
+        self.assertNotIn("[Microsoft.Win32.Registry]::CurrentUser", restore)
         self.assertIn("$key.SetValue(", restore)
         self.assertIn("$key.DeleteValue(", restore)
         self.assertIn("$registryRoot.DeleteSubKey(", restore)
-        self.assertIn("Restore-WebViewDebugRegistryPolicy", SOURCE)
-        self.assertIn("registry_policy_applied = $false", SOURCE)
+
+        self.assertIn('$report.webview2.registry_policy_hive = "HKLM"', SOURCE)
+        self.assertIn('$report.webview2.registry_policy_app_id = "*"', SOURCE)
         self.assertIn("Set-WebViewDebugRegistryPolicy -Arguments $debugArguments", SOURCE)
+        self.assertIn("Restore-WebViewDebugRegistryPolicy", SOURCE)
         self.assertIn("--remote-allow-origins=http://localhost", SOURCE)
         self.assertNotIn("--remote-allow-origins=*", SOURCE)
+
+    def test_cdp_array_values_are_preserved_and_normalized_explicitly(self):
+        helper_start = SOURCE.index("function Get-OptionalObjectProperty")
+        cdp_start = SOURCE.index("function Invoke-CdpCommand", helper_start)
+        helper = SOURCE[helper_start:cdp_start]
+        self.assertIn("return ,$value", helper)
+
+        js_start = SOURCE.index("function Invoke-AppJavaScript")
+        cdp = SOURCE[cdp_start:js_start]
+        self.assertIn("return ,$result", cdp)
+
+        ui_start = SOURCE.index("function Get-AppUiState", js_start)
+        js = SOURCE[js_start:ui_start]
+        self.assertIn("if ($reply -is [System.Array])", js)
+        self.assertIn("WEBVIEW2_CDP_BYTE_ARRAY_UNEXPECTED", js)
+        self.assertIn("WEBVIEW2_CDP_EVALUATE_RESPONSE_ARRAY", js)
+        self.assertIn("WEBVIEW2_CDP_REMOTE_OBJECT_ARRAY_UNEXPECTED", js)
+        self.assertIn("return ,$remoteValue", js)
 
     def test_updater_acceptance_gates_remain_mandatory(self):
         required = (

@@ -3997,11 +3997,13 @@ fn save_local_tls_config(state: &BackendState, config: &LocalTlsConfig) -> Resul
     Ok(())
 }
 
+fn lower_hex_bytes<'a>(bytes: impl Iterator<Item = &'a u8>) -> String {
+    bytes.map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let digest = Sha256::digest(bytes);
+    lower_hex_bytes(digest.iter())
 }
 
 #[cfg(test)]
@@ -8306,7 +8308,8 @@ fn model_cache_fully_verified(root: &Path, model: &str) -> bool {
             Err(_) => return false,
         }
     }
-    let digest = format!("{:x}", hasher.finalize());
+    let digest_bytes = hasher.finalize();
+    let digest = lower_hex_bytes(digest_bytes.iter());
     digest == expected_sha
 }
 
@@ -20688,5 +20691,27 @@ mod windows_linux_first_start_profile_tests {
             "large-v3-turbo"
         ));
         let _ = fs::remove_dir_all(directory);
+    }
+}
+
+#[cfg(test)]
+mod incremental_sha256_hex_compatibility_tests {
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn incremental_sha256_emits_lowercase_fixed_width_hex() {
+        let mut hasher = Sha256::new();
+        hasher.update(b"a");
+        hasher.update(b"bc");
+
+        let digest_bytes = hasher.finalize();
+        let actual = super::lower_hex_bytes(digest_bytes.iter());
+
+        assert_eq!(
+            actual,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(actual.len(), 64);
+        assert_eq!(actual, actual.to_ascii_lowercase());
     }
 }

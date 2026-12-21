@@ -12,9 +12,25 @@ class WindowsPythonLockQualificationWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_is_manual_only_and_read_only(self):
-        self.assertRegex(self.text, r"(?m)^on:\s*\n\s+workflow_dispatch:")
-        self.assertNotRegex(self.text, r"(?m)^\s+(push|pull_request|schedule|workflow_call):")
+    def test_automatic_qualification_is_narrow_and_manual_dispatch_remains_available(self):
+        self.assertRegex(self.text, r"(?m)^on:\s*\n\s+pull_request:")
+        self.assertRegex(self.text, r"(?m)^  push:\s*\n")
+        self.assertRegex(self.text, r"(?m)^  workflow_dispatch:\s*$")
+        self.assertNotRegex(self.text, r"(?m)^  (schedule|workflow_call):")
+
+        for path in (
+            "backend/windows/requirements-windows.txt",
+            "backend/windows/requirements-windows-x64.txt",
+            "backend/windows/requirements-windows-arm64.txt",
+        ):
+            self.assertEqual(self.text.count(f'      - "{path}"'), 2, path)
+
+        self.assertNotIn('"backend/**"', self.text)
+        self.assertNotIn('"backend/whisper_cpp/**"', self.text)
+        self.assertNotIn('"rdt_connect/**"', self.text)
+        self.assertIn("GITHUB_EVENT_NAME", self.text)
+        self.assertIn("$env:GITHUB_SHA", self.text)
+
         self.assertRegex(self.text, r"(?m)^permissions:\s*\n\s+contents:\s+read\s*$")
         self.assertIn("persist-credentials: false", self.text)
         self.assertNotIn("tauri build", self.text.lower())
@@ -70,6 +86,19 @@ class WindowsPythonLockQualificationWorkflowTests(unittest.TestCase):
         self.assertIn("INSTALLED_GRAPH_MATCHES_LOCK=PASS", self.text)
         self.assertIn("wheel-inventory.sha256", self.text)
         self.assertIn(r")\.whl$", self.text)
+
+    def test_runs_windows_application_contracts_after_runtime_graph_check(self):
+        self.assertIn("WINDOWS_BACKEND_TESTS=PASS", self.text)
+        self.assertIn("WINDOWS_DESKTOP_CONTRACT_TESTS=PASS", self.text)
+        self.assertIn("unittest discover", self.text)
+        self.assertIn("test_windows_desktop_contract.py", self.text)
+        self.assertIn("backend/linux/requirements-test.txt", self.text)
+        self.assertIn("contract-tests", self.text)
+        graph_check = self.text.index("$missing = @(")
+        backend_tests = self.text.index("WINDOWS_BACKEND_TESTS=PASS")
+        desktop_tests = self.text.index("WINDOWS_DESKTOP_CONTRACT_TESTS=PASS")
+        self.assertLess(graph_check, backend_tests)
+        self.assertLess(backend_tests, desktop_tests)
 
     def test_no_installer_or_release_artifact_is_generated(self):
         self.assertIn("RDT-Windows-Python-Lock-Candidate-", self.text)

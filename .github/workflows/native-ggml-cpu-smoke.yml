@@ -11,18 +11,12 @@ on:
   push:
     branches: ["windows-port-*", "main"]
     paths:
-      - "backend/whisper_cpp/**"
-      - "backend/windows/**"
-      - "backend/linux/requirements-test.txt"
-      - "rdt_connect/**"
-      - ".github/workflows/native-ggml-cpu-smoke.yml"
+      - "backend/whisper_cpp/engine-pins.json"
+      - "backend/whisper_cpp/worker/**"
   pull_request:
     paths:
-      - "backend/whisper_cpp/**"
-      - "backend/windows/**"
-      - "backend/linux/requirements-test.txt"
-      - "rdt_connect/**"
-      - ".github/workflows/native-ggml-cpu-smoke.yml"
+      - "backend/whisper_cpp/engine-pins.json"
+      - "backend/whisper_cpp/worker/**"
 
 permissions:
   contents: read

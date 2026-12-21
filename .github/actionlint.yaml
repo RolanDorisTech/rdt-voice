@@ -1,0 +1,14 @@
+# GitHub added concurrency.queue in May 2026. actionlint v1.7.12
+# still reports this documented GitHub syntax as an unknown key.
+# Suppress only that exact schema diagnostic in the two workflows that use it.
+# Invalid queue values and every other actionlint diagnostic remain checked.
+paths:
+  .github/workflows/native-ggml-cpu-smoke.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/platform-contracts.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/publish-windows-updater-feed.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

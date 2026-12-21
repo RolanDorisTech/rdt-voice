@@ -33,14 +33,16 @@ def single_step(workflow: str, name: str) -> str:
 
 
 class CISharedContractTestDependencyTests(unittest.TestCase):
-    def test_linux_port_preflight_tracks_test_dependency_changes_without_duplicating_contract_suite(self):
+    def test_linux_port_compile_does_not_trigger_for_test_dependency_changes(self):
         workflow = (
             ROOT / ".github/workflows/linux-port-check.yml"
         ).read_text(encoding="utf-8")
-        self.assertEqual(
-            workflow.count('      - "backend/linux/requirements-test.txt"'),
-            2,
+        self.assertNotIn(
+            '      - "backend/linux/requirements-test.txt"',
+            workflow,
+            "Test dependency changes must not start Linux desktop compilation.",
         )
+        self.assertNotIn('"backend/**"', workflow)
         self.assertIn("Set up Python 3.12 for native build scripts", workflow)
         self.assertNotIn("backend/whisper_cpp/tests", workflow)
         self.assertNotIn(
@@ -53,9 +55,10 @@ class CISharedContractTestDependencyTests(unittest.TestCase):
             ROOT / ".github/workflows/native-ggml-cpu-smoke.yml"
         ).read_text(encoding="utf-8")
 
-        self.assertEqual(
-            workflow.count('      - "backend/linux/requirements-test.txt"'),
-            2,
+        self.assertNotIn(
+            '      - "backend/linux/requirements-test.txt"',
+            workflow,
+            "Test dependency changes must not start native GGML compilation.",
         )
 
         setup = single_step(

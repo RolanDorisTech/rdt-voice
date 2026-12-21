@@ -1,10 +1,21 @@
 name: RDT Connect Windows Python Lock Qualification
 
-# Deliberately manual-only. This workflow resolves/tests dependency locks and never
-# builds an installer, creates a release, commits, or pushes generated lock files.
-# GitHub requires workflow_dispatch workflows to exist on the default branch; select
-# the candidate ref in the UI, then pass its exact commit SHA and direct-input hash.
+# Qualify Windows Python dependency changes on PRs and main pushes using native
+# x64 and ARM64 runners. Manual dispatch remains available with exact source SHA
+# and direct-requirements hash confirmation. This workflow never builds an
+# installer, creates a release, commits, or pushes generated lock candidates.
 on:
+  pull_request:
+    paths:
+      - "backend/windows/requirements-windows.txt"
+      - "backend/windows/requirements-windows-x64.txt"
+      - "backend/windows/requirements-windows-arm64.txt"
+  push:
+    branches: [main]
+    paths:
+      - "backend/windows/requirements-windows.txt"
+      - "backend/windows/requirements-windows-x64.txt"
+      - "backend/windows/requirements-windows-arm64.txt"
   workflow_dispatch:
     inputs:
       expected_source_sha:
@@ -60,18 +71,31 @@ jobs:
           EXPECTED_REQUIREMENTS_SHA256: ${{ inputs.expected_direct_requirements_sha256 }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:EXPECTED_SOURCE_SHA -notmatch '^[0-9a-fA-F]{40}$') {
-            throw 'expected_source_sha must be an exact 40-character Git commit SHA.'
+          $eventName = $env:GITHUB_EVENT_NAME
+          if ($eventName -notin @('push', 'pull_request', 'workflow_dispatch')) {
+            throw "Unsupported Windows dependency qualification event: $eventName"
           }
-          if ($env:EXPECTED_REQUIREMENTS_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
-            throw 'expected_direct_requirements_sha256 must be an exact 64-character SHA-256.'
-          }
+
           $actualSha = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Could not determine checked-out source SHA.' }
-          $expectedSha = $env:EXPECTED_SOURCE_SHA.ToLowerInvariant()
-          if ($actualSha -ne $expectedSha) {
-            throw "Source SHA mismatch: expected $($env:EXPECTED_SOURCE_SHA), checked out $actualSha."
+
+          if ($eventName -eq 'workflow_dispatch') {
+            if ($env:EXPECTED_SOURCE_SHA -notmatch '^[0-9a-fA-F]{40}$') {
+              throw 'Manual dispatch requires an exact 40-character expected_source_sha.'
+            }
+            if ($env:EXPECTED_REQUIREMENTS_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+              throw 'Manual dispatch requires an exact 64-character expected_direct_requirements_sha256.'
+            }
+            if ($actualSha -ne $env:EXPECTED_SOURCE_SHA.ToLowerInvariant()) {
+              throw "Manual source SHA mismatch: expected $($env:EXPECTED_SOURCE_SHA), checked out $actualSha."
+            }
+          } else {
+            $eventSha = $env:GITHUB_SHA.ToLowerInvariant()
+            if ($actualSha -ne $eventSha) {
+              throw "Event source SHA mismatch: event has $eventSha, checked out $actualSha."
+            }
           }
+
           $direct = Join-Path $env:GITHUB_WORKSPACE 'backend/windows/requirements-windows.txt'
           if (-not (Test-Path -LiteralPath $direct -PathType Leaf)) {
             throw "Direct dependency input missing: $direct"
@@ -87,9 +111,10 @@ jobs:
           } finally {
             $sha256.Dispose()
           }
-          $expectedRequirementsHash = $env:EXPECTED_REQUIREMENTS_SHA256.ToLowerInvariant()
-          if ($directHash -ne $expectedRequirementsHash) {
-            throw "Direct-requirements SHA-256 mismatch: expected $($env:EXPECTED_REQUIREMENTS_SHA256), actual $directHash."
+
+          if ($eventName -eq 'workflow_dispatch' -and
+              $directHash -ne $env:EXPECTED_REQUIREMENTS_SHA256.ToLowerInvariant()) {
+            throw "Manual direct-requirements SHA-256 mismatch: expected $($env:EXPECTED_REQUIREMENTS_SHA256), actual $directHash."
           }
           $validator = Join-Path $env:GITHUB_WORKSPACE 'backend/windows/scripts/validate_windows_requirements_lock.py'
           if (-not (Test-Path -LiteralPath $validator -PathType Leaf)) {
@@ -310,6 +335,46 @@ jobs:
           if ($missing.Count -or $wrong.Count -or $extra.Count) {
             throw "Installed graph differs from lock. Missing=$($missing -join ','); WrongVersions=$($wrong -join ','); UnlockedExtras=$($extra -join ',')"
           }
+
+          # Test-only dependencies go into a separate environment so they do
+          # not contaminate the exact runtime-lock package graph above.
+          $testVenv = Join-Path $work 'contract-tests'
+          & $basePython -m venv $testVenv
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create isolated Windows contract-test environment.' }
+          $testPython = Join-Path (Join-Path $testVenv 'Scripts') 'python.exe'
+          $testRequirements = Join-Path $repo 'backend/linux/requirements-test.txt'
+          & $testPython -m pip install --disable-pip-version-check --no-cache-dir --retries 3 --timeout 30 --requirement $testRequirements
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install Windows contract-test dependencies.' }
+          & $testPython -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'pip check failed in the isolated Windows contract-test environment.' }
+
+          $hadPythonPath = Test-Path Env:PYTHONPATH
+          $oldPythonPath = $env:PYTHONPATH
+          $env:PYTHONPATH = "$repo/backend/whisper_cpp;$repo"
+          Push-Location $repo
+          try {
+            & $testPython -m unittest discover -s backend/windows/tests -p 'test_*.py' -v
+            if ($LASTEXITCODE -ne 0) { throw 'Windows backend application tests failed.' }
+            Write-Host 'WINDOWS_BACKEND_TESTS=PASS'
+
+            & $testPython rdt_connect/scripts/test_windows_desktop_contract.py
+            if ($LASTEXITCODE -ne 0) { throw 'Windows desktop application contract tests failed.' }
+            Write-Host 'WINDOWS_DESKTOP_CONTRACT_TESTS=PASS'
+          } finally {
+            Pop-Location
+            if ($hadPythonPath) {
+              $env:PYTHONPATH = $oldPythonPath
+            } else {
+              Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+            }
+          }
+
+          $report = Join-Path $candidateDir 'qualification-report.txt'
+          Add-Content -LiteralPath $report -Encoding utf8 -Value @(
+            'WINDOWS_BACKEND_TESTS=PASS'
+            'WINDOWS_DESKTOP_CONTRACT_TESTS=PASS'
+          )
+
           $pipVersion = (& $qualPython -m pip --version).Trim()
           $lockHash = (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant()
           $report = Join-Path $candidateDir 'qualification-report.txt'

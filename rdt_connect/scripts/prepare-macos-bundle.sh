@@ -22,7 +22,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="${1:-}"
 if [[ -z "$REPO_ROOT" ]]; then echo "Usage: bash scripts/prepare-macos-bundle.sh /path/to/rdt-voice-repository" >&2; exit 2; fi
 REPO_ROOT="$(cd "$REPO_ROOT" && pwd)"
-VOICE_WEB_SOURCE="${RDT_VOICE_WEB_SOURCE:-$HOME/dev/rdt-voice/alpha_testing}"
+VOICE_WEB_SOURCE="${RDT_VOICE_WEB_SOURCE:-$SCRIPT_DIR/../vendor/rdt-voice-embedded-source}"
 VOICE_WEB_SOURCE="$(cd "$VOICE_WEB_SOURCE" && pwd)"
 OFFLINE_RUNTIME_TOOL="$SCRIPT_DIR/prepare-offline-runtime.py"
 if [[ ! -s "$OFFLINE_RUNTIME_TOOL" ]]; then
@@ -93,7 +93,7 @@ if [[ "${RDT_PROMOTE_STAGED_ONLY:-0}" == "1" ]]; then
     exit 4
   }
 
-  python3 "$SCRIPT_DIR/verify-alpha-staging.py" \
+  python3 "$SCRIPT_DIR/verify-alpha-r99-staging.py" \
     "$VOICE_WEB_SOURCE" "$WEB" "$WEB/assets" \
     "${RDT_VOICE_BUNDLE_VERSION:-alpha-testing-current}" \
     "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
@@ -166,9 +166,7 @@ cp -R "$VOICE_WEB_SOURCE/locales" "$WEB/locales"
 # Exclude Alpha editor backups from the packaged locale tree.
 find "$WEB/locales" -type f \( -name "*.bak" -o -name "*.bak.*" \) -delete
 cp -p "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
-"$PY" "$SCRIPT_DIR/refresh-alpha-source-manifest.py" \
-  --source "$VOICE_WEB_SOURCE" --web-root "$WEB" \
-  --manifest "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
+
 # Retain Connect-specific offline help and UI images from the existing resource set.
 for app_asset in RDT_Connect_Installation_Guide.png rdt-connect-server-running.png rdt-connect-server-stopped.png rdt-connect-windows-installation.png rdt-voice-EasySetup.png rdt-voice-ui.png rdt_logo_BIG_yellow_halo_trans_bg.png; do
   if [[ -f "$RESOURCES/rdt_voice_web/assets/$app_asset" ]]; then
@@ -292,8 +290,8 @@ done
 echo "PASS: staged RDT Voice worker uses locally bundled inference runtime."
 
 # Fail closed against the exact current Alpha Testing runtime and Connect support assets.
-python3 "$SCRIPT_DIR/verify-alpha-staging.py" \
-  "$VOICE_WEB_SOURCE" "$WEB" "$RESOURCES/rdt_voice_web/assets" \
+python3 "$SCRIPT_DIR/verify-alpha-r99-staging.py" \
+  "$VOICE_WEB_SOURCE" "$WEB" "$WEB/assets" \
   "${RDT_VOICE_BUNDLE_VERSION:-alpha-testing-current}" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
 
 python3 "$SCRIPT_DIR/verify-macos-backend-provenance.py" create \

@@ -33,3 +33,24 @@ RDT Connect is an optional desktop companion for [RDT Voice](https://rolandorist
 Builds require macOS build tools, Node.js/npm, Rust/Cargo, and a compatible Python environment for the bundled backend. Signed release builds require the existing updater signing key through the protected local release setup.
 
 Custom installer assets are local-only inputs at `~/rdt_connect/DMG_Build_Assets/`. Verify their checksums before packaging. Never commit or upload that asset folder, signing keys, tokens, or private configuration.
+
+## Embedded RDT Voice web client and update cadence
+
+RDT Connect includes a reviewed, offline-capable snapshot of the RDT Voice web
+client under `vendor/rdt-voice-embedded-source/`. Its source commit, build
+identity, file inventory, and provenance are recorded in
+`vendor/rdt-voice-embedded-source.provenance.json`; the embedded-resource
+manifest independently verifies every source-file SHA-256.
+
+This embedded snapshot is intentionally versioned independently from the
+standalone RDT Voice website. Publishing a newer RDT Voice Pages build does
+not automatically replace the web client bundled inside RDT Connect. The
+embedded copy is updated when a change is relevant to RDT Connect's embedded
+experience and has been reviewed for compatibility.
+
+Consequently, the embedded web-client build identity can be older than the
+latest standalone RDT Voice build. That is an intentional dependency boundary,
+not a claim that the standalone site or the RDT Connect application package is
+out of date. When the embedded source is deliberately upgraded, update the
+snapshot, provenance record, manifest fingerprints, transformation metadata,
+and related validation tests together.

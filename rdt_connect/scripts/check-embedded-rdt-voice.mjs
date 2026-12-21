@@ -20,14 +20,49 @@ if (!fs.existsSync(root) || !fs.existsSync(manifestPath)) {
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 if (
   manifest.manifest_schema !== "rdt-connect-alpha-offline-v3" ||
-  manifest.product_version !== "0.2.0-dev.13" ||
-  manifest.source_build_label !== "dev13-alpha-r99-v63-settings-privacy-i18n-20261207-041340-0b9940a492" ||
-  Object.keys(manifest.alpha_source_files || {}).length !== 65 ||
-  manifest.alpha_locale_file_count !== 52 ||
-  manifest.connect_support_file_count !== 7 ||
-  manifest.file_count !== 82
+  manifest.bundle_version !== "alpha-testing-current"
 ) {
-  throw new Error("Embedded manifest is not the verified Dev13/R99 source baseline.");
+  throw new Error("Embedded manifest schema or Connect bundle version is unsupported.");
+}
+if (
+  typeof manifest.product_version !== "string" ||
+  !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(manifest.product_version)
+) {
+  throw new Error("Embedded source product version is missing or invalid.");
+}
+if (
+  typeof manifest.source_build_label !== "string" ||
+  !manifest.source_build_label.trim()
+) {
+  throw new Error("Embedded source build identity is missing.");
+}
+
+const alphaSourceFiles = manifest.alpha_source_files || {};
+const connectSupportManifest = manifest.connect_support_files || {};
+const finalFilesManifest = manifest.files || {};
+if (
+  !alphaSourceFiles || typeof alphaSourceFiles !== "object" ||
+  Array.isArray(alphaSourceFiles) || Object.keys(alphaSourceFiles).length === 0 ||
+  !connectSupportManifest || typeof connectSupportManifest !== "object" ||
+  Array.isArray(connectSupportManifest) || Object.keys(connectSupportManifest).length === 0 ||
+  !finalFilesManifest || typeof finalFilesManifest !== "object" ||
+  Array.isArray(finalFilesManifest) || Object.keys(finalFilesManifest).length === 0
+) {
+  throw new Error("Embedded source, support or final-file inventory is missing.");
+}
+
+function countLocaleFiles(records) {
+  return Object.keys(records).filter(
+    name => name.startsWith("locales/") && name.toLowerCase().endsWith(".json")
+  ).length;
+}
+const manifestLocaleCount = countLocaleFiles(alphaSourceFiles);
+if (
+  manifest.alpha_locale_file_count !== manifestLocaleCount ||
+  manifest.connect_support_file_count !== Object.keys(connectSupportManifest).length ||
+  manifest.file_count !== Object.keys(finalFilesManifest).length
+) {
+  throw new Error("Embedded manifest counts do not match their recorded inventories.");
 }
 
 const embeddedIndex = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -61,6 +96,56 @@ function hash(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
+function sameKeys(left, right) {
+  return JSON.stringify(Object.keys(left).sort()) ===
+    JSON.stringify(Object.keys(right).sort());
+}
+
+function sourceInventoryFingerprint(records) {
+  const payload = Object.keys(records).sort().map(
+    name => `${name}\0${records[name]}\n`
+  ).join("");
+  return crypto.createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+function validateSourceProvenance(records) {
+  const provenancePath = path.join(
+    base,
+    "vendor/rdt-voice-embedded-source.provenance.json"
+  );
+  if (
+    !fs.existsSync(provenancePath) ||
+    fs.lstatSync(provenancePath).isSymbolicLink()
+  ) {
+    throw new Error("Embedded RDT Voice source provenance is missing or unsafe.");
+  }
+
+  const provenance = JSON.parse(fs.readFileSync(provenancePath, "utf8"));
+  if (
+    provenance.schema !== "rdt-voice-embedded-source-provenance-v1" ||
+    provenance.source_repository !== "RolanDorisTech/rdt-voice" ||
+    !/^[0-9a-f]{40,64}$/.test(provenance.source_commit || "") ||
+    !/^[0-9a-f]{40,64}$/.test(provenance.source_site_tree || "") ||
+    provenance.snapshot_path !==
+      "rdt_connect/vendor/rdt-voice-embedded-source"
+  ) {
+    throw new Error("Embedded RDT Voice source provenance identity is invalid.");
+  }
+
+  const expected = {
+    source_build_label: manifest.source_build_label,
+    product_version: manifest.product_version,
+    file_count: Object.keys(records).length,
+    locale_file_count: countLocaleFiles(records),
+    source_inventory_sha256: sourceInventoryFingerprint(records)
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    if (provenance[key] !== value) {
+      throw new Error(`Embedded RDT Voice source provenance ${key} mismatch.`);
+    }
+  }
+}
+
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -80,7 +165,7 @@ for (const required of ["index.html", "worker.js", "rdt-easywhisper-benchmark-co
 }
 
 walk(root);
-const expected = manifest.files || {};
+const expected = finalFilesManifest;
 const missing = Object.keys(expected).filter(name => {
   const record = expected[name];
   const digest = typeof record === "string" ? record : record?.sha256;
@@ -89,8 +174,15 @@ const missing = Object.keys(expected).filter(name => {
 const extra = Object.keys(actual).filter(name => expected[name] === undefined);
 
 const alphaSourceRoot = path.resolve(
-  process.env.RDT_VOICE_WEB_SOURCE || path.join(base, "..", "site")
+  process.env.RDT_VOICE_WEB_SOURCE ||
+    path.join(base, "vendor/rdt-voice-embedded-source")
 );
+if (
+  fs.existsSync(alphaSourceRoot) &&
+  fs.lstatSync(alphaSourceRoot).isSymbolicLink()
+) {
+  throw new Error("Vendored RDT Voice source root must not be a symlink.");
+}
 if (!fs.existsSync(alphaSourceRoot)) {
   throw new Error(`Required tracked Dev13/R99 source directory is missing: ${alphaSourceRoot}`);
 }
@@ -169,31 +261,32 @@ if (fs.existsSync(alphaSourceRoot)) {
   const alpha = {};
   function walkAlpha(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (
-        entry.name === ".DS_Store" ||
-        entry.name.endsWith(".bak") ||
-        entry.name.includes(".bak.") ||
-        (dir === alphaSourceRoot && entry.isDirectory() && entry.name === "build") ||
-        (entry.isDirectory() && /^\.private-browsing-i18n-backup-\d{8}-\d{6}$/.test(entry.name))
-      ) continue;
-
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walkAlpha(full);
-      else if (entry.isFile()) {
-        const rel = path.relative(alphaSourceRoot, full).split(path.sep).join("/");
-        alpha[rel] = hash(full);
+      if (entry.isSymbolicLink()) {
+        throw new Error(`Vendored RDT Voice source contains a symlink: ${full}`);
+      }
+      if (entry.isDirectory()) {
+        walkAlpha(full);
+      } else if (entry.isFile()) {
+        if (entry.name !== ".DS_Store") {
+          const rel = path.relative(alphaSourceRoot, full).split(path.sep).join("/");
+          alpha[rel] = hash(full);
+        }
+      } else {
+        throw new Error(`Vendored RDT Voice source has an unsupported entry: ${full}`);
       }
     }
   }
   walkAlpha(alphaSourceRoot);
-  const alphaLocaleCount = Object.keys(alpha).filter(
-    name => name.startsWith("locales/") && name.toLowerCase().endsWith(".json")
-  ).length;
-  if (Object.keys(alpha).length !== 65 || alphaLocaleCount !== 52) {
-    throw new Error("Tracked Dev13/R99 source must contain exactly 65 files and 52 locale JSON files.");
+  const alphaLocaleCount = countLocaleFiles(alpha);
+  if (
+    !sameKeys(alpha, alphaSourceFiles) ||
+    alphaLocaleCount !== manifest.alpha_locale_file_count
+  ) {
+    throw new Error("Vendored RDT Voice source inventory differs from its manifest.");
   }
+  validateSourceProvenance(alphaSourceFiles);
 
-  const alphaSourceFiles = manifest.alpha_source_files || {};
   const transformed = manifest.transformed_files || {};
   if (Object.keys(transformed).sort().join(",") !== "index.html,worker.js") {
     throw new Error("Embedded transform inventory must contain index.html and worker.js only.");
@@ -257,7 +350,7 @@ if (fs.existsSync(alphaSourceRoot)) {
   throw new Error(`Required tracked Dev13/R99 source directory is missing: ${alphaSourceRoot}`);
 }
 
-const connectSupport = manifest.connect_support_files || {};
+const connectSupport = connectSupportManifest;
 const supportMismatch = Object.entries(connectSupport).filter(
   ([name, digest]) => actual[name] !== digest || expected[name] !== digest
 );

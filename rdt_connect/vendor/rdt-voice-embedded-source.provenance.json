@@ -1,0 +1,13 @@
+{
+  "schema": "rdt-voice-embedded-source-provenance-v1",
+  "source_repository": "RolanDorisTech/rdt-voice",
+  "source_commit": "05bf58ef329f4dbdd43e77d38c0459724a327778",
+  "source_site_tree": "226a0e11b1cf70cc1daa5c74f131387f262476aa",
+  "source_subdirectory": "site",
+  "snapshot_path": "rdt_connect/vendor/rdt-voice-embedded-source",
+  "source_build_label": "dev13-alpha-r99-v63-settings-privacy-i18n-20261207-041340-0b9940a492",
+  "product_version": "0.2.0-dev.13",
+  "file_count": 65,
+  "locale_file_count": 52,
+  "source_inventory_sha256": "2394ea2fdcf135df7277534f8088731b2a68f23b73ab2a56bce8a2fdb1069d8b"
+}

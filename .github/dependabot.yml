@@ -1,5 +1,7 @@
 version: 2
 updates:
+  # Routine version updates are intentionally disabled.
+  # Dependabot vulnerability alerts and security updates remain enabled.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -7,7 +9,7 @@ updates:
       day: monday
       time: "09:00"
       timezone: America/Chicago
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 3
     labels:
@@ -21,7 +23,7 @@ updates:
       day: monday
       time: "09:00"
       timezone: America/Chicago
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 3
 
@@ -32,7 +34,7 @@ updates:
       day: monday
       time: "09:00"
       timezone: America/Chicago
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 3
 
@@ -43,7 +45,7 @@ updates:
       day: monday
       time: "09:00"
       timezone: America/Chicago
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 3
 
@@ -54,6 +56,6 @@ updates:
       day: monday
       time: "09:00"
       timezone: America/Chicago
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 3

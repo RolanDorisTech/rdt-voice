@@ -57,7 +57,7 @@ for required in \
   fi
 done
 echo "PASS: normalized repository root and all pinned runtime inputs verified."
-VOICE_WEB_SOURCE="${RDT_VOICE_WEB_SOURCE:-$HOME/dev/rdt-voice/alpha_testing}"
+VOICE_WEB_SOURCE="${RDT_VOICE_WEB_SOURCE:-$SCRIPT_DIR/../vendor/rdt-voice-embedded-source}"
 if [[ ! -d "$VOICE_WEB_SOURCE" ]]; then echo "ERROR: canonical RDT Voice Alpha Testing source missing: $VOICE_WEB_SOURCE" >&2; exit 2; fi
 VOICE_WEB_SOURCE="$(cd "$VOICE_WEB_SOURCE" && pwd)"
 EXPECTED_CONNECT_BACKEND_SOURCE="$REPO_ROOT/backend/apple/server.py"
@@ -147,9 +147,7 @@ cp -R "$VOICE_WEB_SOURCE/locales" "$WEB/locales"
 find "$WEB/locales" -type f \( -name "*.bak" -o -name "*.bak.*" \) -delete
 mkdir -p "$WEB/assets"
 cp -R "$REPO_ROOT/assets/." "$WEB/assets/"
-"$PY" "$SCRIPT_DIR/refresh-alpha-source-manifest.py" \
-  --source "$VOICE_WEB_SOURCE" --web-root "$WEB" \
-  --manifest "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
+
 "$PY" "$SCRIPT_DIR/prepare-offline-runtime.py" --repo-root "$REPO_ROOT" --web-root "$WEB" --notices "$NOTICES"
 LOGO_SOURCE="$REPO_ROOT/assets/rdt_logo_BIG_yellow_halo_trans_bg.png"
 if [[ ! -s "$PROJECT_DIR/public/rdt-brand-icon.png" ]] || ! cmp -s "$LOGO_SOURCE" "$PROJECT_DIR/public/rdt-brand-icon.png"; then
@@ -276,8 +274,8 @@ print(f"PASS: all {len(required)} required runtime paths exist")
 print(f"PASS: no CDN references in {len(scan)} staged worker/runtime JS files")
 RDT_RUNTIME_FINAL_CHECK
 
-python3 "$SCRIPT_DIR/verify-alpha-staging.py" \
-  "$VOICE_WEB_SOURCE" "$WEB" "$RESOURCES/rdt_voice_web/assets" \
+python3 "$SCRIPT_DIR/verify-alpha-r99-staging.py" \
+  "$VOICE_WEB_SOURCE" "$WEB" "$WEB/assets" \
   "${RDT_VOICE_BUNDLE_VERSION:-alpha-testing-current}" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
 
 python3 "$SCRIPT_DIR/verify-macos-backend-provenance.py" create \

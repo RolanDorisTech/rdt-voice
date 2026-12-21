@@ -771,7 +771,7 @@ jobs:
           } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
 
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -793,7 +793,7 @@ jobs:
           /usr/local/cuda-13.5/bin/nvcc --version
 
       - name: Install Linux Vulkan build dependencies
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         run: |
           set -euo pipefail
           sudo bash .github/scripts/ubuntu-apt.sh update

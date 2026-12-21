@@ -107,3 +107,46 @@ def test_windows_checksum_sidecar_accepts_only_known_pre_normalization_name():
     assert "$originalTauriName = [string]$Asset.name -replace '^RDT\\.Connect_', 'RDT Connect_'" in SCRIPT
     assert "$allowedDeclaredNames -ccontains $declaredName" in SCRIPT
     assert "RELEASE_SHA256_FILENAME_MISMATCH" in SCRIPT
+
+# R99 WebView2 qualification hardening assertions
+assert '$script:OldWebViewUserDataFolder' in SCRIPT
+assert '"WEBVIEW2_USER_DATA_FOLDER"' in SCRIPT
+assert 'Stop-AppProcessesForFreshWebView2Session' in SCRIPT
+assert 'MULTIPLE_RDT_CONNECT_PAGE_TARGETS' in SCRIPT
+assert 'NO_NONBLANK_PAGE_TARGET' in SCRIPT
+assert 'WEBVIEW2_REMOTE_DEBUGGING_TARGET_NOT_FOUND:' in SCRIPT
+assert 'last_error=$errorText' in SCRIPT
+assert 'hasBuildId' in SCRIPT
+assert 'https://learn.microsoft.com/en-us/microsoft-edge/webview2/' not in SCRIPT
+
+# R99 WebView2 launch-order regression assertions
+_launch = SCRIPT.index('Write-Host "Launching fresh installed Dev.11 process')
+_steps = [
+    SCRIPT.index("Stop-AppProcessesForFreshWebView2Session\n\n    $listener"),
+    SCRIPT.index('$webViewUserData = Join-Path $installRoot', _launch - 2500),
+    SCRIPT.index('"WEBVIEW2_USER_DATA_FOLDER",\n        $webViewUserData', _launch - 2500),
+    SCRIPT.index('"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",', _launch - 2500),
+    _launch,
+    SCRIPT.index("    Start-AppIfNotRunning\n    Connect-Cdp", _launch),
+    SCRIPT.index("Wait-AppUiState -ExpectedMarker $config.BaselineMarker", _launch),
+]
+assert _steps == sorted(_steps), "WebView2 debugging must be configured before the fresh baseline launch"
+assert 'WEBVIEW2_USER_DATA_FOLDER' in SCRIPT
+assert '$script:OldWebViewUserDataFolder' in SCRIPT
+assert 'last_error=$errorText' in SCRIPT
+assert 'targets=$lastTargetSummary' in SCRIPT
+assert 'tauri\\.localhost' in SCRIPT
+assert 'MULTIPLE_RDT_CONNECT_PAGE_TARGETS' in SCRIPT
+
+# Preserve real qualification gates; diagnostics must not turn a failed
+# baseline into an accepted update.
+for required in (
+    'Wait-AppUiState -ExpectedMarker $config.BaselineMarker',
+    'Wait-AppUiState -ExpectedMarker $config.TargetMarker',
+    'UPDATE_CHECK_CLICKED',
+    'UPDATE_INSTALL_CLICKED',
+    'INSTALLED_EXECUTABLE_WAS_NOT_REPLACED_BY_UPDATER',
+    'BASELINE_APP_DID_NOT_EXIT_AFTER_WINDOWS_UPDATER_INSTALL_REQUEST',
+    'FINAL_INSTALLED_VERSION_OR_MARKER_MISMATCH',
+):
+    assert required in SCRIPT, f"mandatory updater gate was removed: {required}"

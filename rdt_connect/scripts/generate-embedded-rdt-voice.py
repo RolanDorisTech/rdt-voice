@@ -14,8 +14,6 @@ import tempfile
 
 
 MANIFEST_SCHEMA = "rdt-connect-alpha-offline-v3"
-PRODUCT_VERSION = "0.2.0-dev.13"
-SOURCE_BUILD_LABEL = "dev13-alpha-r99-v63-settings-privacy-i18n-20261207-041340-0b9940a492"
 BUNDLE_VERSION = "alpha-testing-current"
 
 OOM_TRANSFORM = "rdt-connect-offline-easywhisper-v3-native-oom-bridge-v1"
@@ -89,27 +87,96 @@ def copy_file_verified(source, destination, expected, label):
         fail(f"{label} copy SHA-256 mismatch: {destination}")
 
 
+def source_inventory_fingerprint(alpha):
+    payload = "".join(
+        f"{name}\0{alpha[name]}\n" for name in sorted(alpha)
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def validate_source_provenance(manifest, source, connect):
+    provenance_path = connect / "vendor/rdt-voice-embedded-source.provenance.json"
+    if provenance_path.is_symlink() or not provenance_path.is_file():
+        fail("embedded RDT Voice source provenance is missing or unsafe")
+
+    try:
+        provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        fail("embedded RDT Voice source provenance is unreadable: " + str(exc))
+
+    if provenance.get("schema") != "rdt-voice-embedded-source-provenance-v1":
+        fail("unsupported embedded RDT Voice source provenance schema")
+    if provenance.get("source_repository") != "RolanDorisTech/rdt-voice":
+        fail("embedded RDT Voice source repository mismatch")
+
+    for key in ("source_commit", "source_site_tree"):
+        value = provenance.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40,64}", value):
+            fail("invalid embedded RDT Voice provenance " + key)
+
+    expected_snapshot = "rdt_connect/vendor/rdt-voice-embedded-source"
+    if provenance.get("snapshot_path") != expected_snapshot:
+        fail("embedded RDT Voice snapshot path mismatch")
+
+    alpha = manifest.get("alpha_source_files")
+    if not isinstance(alpha, dict):
+        fail("R99 manifest source inventory is missing")
+
+    locale_count = sum(
+        name.startswith("locales/") and name.lower().endswith(".json")
+        for name in alpha
+    )
+    expected = {
+        "source_build_label": manifest.get("source_build_label"),
+        "product_version": manifest.get("product_version"),
+        "file_count": len(alpha),
+        "locale_file_count": locale_count,
+        "source_inventory_sha256": source_inventory_fingerprint(alpha),
+    }
+    for key, value in expected.items():
+        if provenance.get(key) != value:
+            fail(f"embedded RDT Voice source provenance {key} mismatch")
+
+    if source.is_symlink() or not source.is_dir():
+        fail("embedded RDT Voice source snapshot is missing or unsafe")
+
+
 def validate_source_manifest(manifest, source):
     expected_identity = {
         "manifest_schema": MANIFEST_SCHEMA,
-        "product_version": PRODUCT_VERSION,
-        "source_build_label": SOURCE_BUILD_LABEL,
         "bundle_version": BUNDLE_VERSION,
-        "alpha_locale_file_count": 52,
-        "connect_support_file_count": 7,
     }
     for key, expected in expected_identity.items():
         if manifest.get(key) != expected:
             fail(f"R99 manifest {key} mismatch: {manifest.get(key)!r}")
 
+    product_version = manifest.get("product_version")
+    if not isinstance(product_version, str) or not re.fullmatch(
+        r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?",
+        product_version,
+    ):
+        fail("R99 manifest product_version is missing or invalid")
+
+    source_build_label = manifest.get("source_build_label")
+    if not isinstance(source_build_label, str) or not source_build_label.strip():
+        fail("R99 manifest source_build_label must be a non-empty string")
+
     alpha = manifest.get("alpha_source_files")
     support = manifest.get("connect_support_files")
-    if not isinstance(alpha, dict) or len(alpha) != 65:
-        fail("expected exactly 65 pinned R99 Alpha source fingerprints")
-    if not isinstance(support, dict) or len(support) != 7:
-        fail("expected exactly seven pinned Connect support fingerprints")
-    if manifest.get("file_count") != 82:
-        fail("checked-in R99 manifest must declare exactly 82 final files")
+    if not isinstance(alpha, dict) or not alpha:
+        fail("R99 manifest Alpha source fingerprints are missing")
+    if not isinstance(support, dict) or not support:
+        fail("R99 manifest Connect support fingerprints are missing")
+
+    recorded_files = manifest.get("files")
+    if (
+        not isinstance(recorded_files, dict)
+        or not recorded_files
+        or manifest.get("file_count") != len(recorded_files)
+    ):
+        fail("R99 manifest final file count does not match its recorded inventory")
+    if manifest.get("connect_support_file_count") != len(support):
+        fail("R99 manifest Connect support count does not match its records")
 
     reject_symlinks(source, "R99 source")
 
@@ -136,8 +203,11 @@ def validate_source_manifest(manifest, source):
             "R99 source inventory mismatch; "
             f"missing={missing[:5]}, extra={extra[:5]}"
         )
-    if locale_count != 52:
-        fail(f"R99 source must contain exactly 52 locale JSON files; found {locale_count}")
+    if manifest.get("alpha_locale_file_count") != locale_count:
+        fail(
+            "R99 manifest locale count does not match its source inventory: "
+            f"manifest={manifest.get('alpha_locale_file_count')!r}, actual={locale_count}"
+        )
 
     for name, digest in support.items():
         relative = safe_relative(name)
@@ -164,8 +234,17 @@ def validate_generated_manifest(expected, generated, web):
     if generated_immutable != expected_immutable:
         fail("generated manifest immutable fields differ from the pinned R99 manifest")
 
-    if generated.get("file_count") != 82:
-        fail("generated R99 manifest must record exactly 82 embedded files")
+    expected_files = expected.get("files")
+    if not isinstance(expected_files, dict) or not expected_files:
+        fail("pinned R99 manifest final file inventory is missing")
+    expected_file_count = len(expected_files)
+    if expected.get("file_count") != expected_file_count:
+        fail("pinned R99 manifest file count does not match its inventory")
+    if generated.get("file_count") != expected_file_count:
+        fail(
+            "generated R99 manifest file count does not match the pinned inventory: "
+            f"expected={expected_file_count}, actual={generated.get('file_count')!r}"
+        )
 
     transformed = generated.get("transformed_files")
     if not isinstance(transformed, dict) or set(transformed) != {"index.html", "worker.js"}:
@@ -189,10 +268,15 @@ def validate_generated_manifest(expected, generated, web):
 
     actual_files = inventory(web)
     recorded_files = generated.get("files")
-    if not isinstance(recorded_files, dict) or len(recorded_files) != 82:
-        fail("generated files map must contain exactly 82 paths")
-    if len(actual_files) != 82:
-        fail(f"generated web tree contains {len(actual_files)} files, expected 82")
+    if not isinstance(recorded_files, dict) or len(recorded_files) != expected_file_count:
+        fail("generated files map count does not match the pinned inventory")
+    if set(recorded_files) != set(expected_files):
+        fail("generated files map paths differ from the pinned inventory")
+    if len(actual_files) != expected_file_count:
+        fail(
+            "generated web tree file count does not match the pinned inventory: "
+            f"expected={expected_file_count}, actual={len(actual_files)}"
+        )
     if actual_files != recorded_files:
         missing = sorted(set(recorded_files) - set(actual_files))
         extra = sorted(set(actual_files) - set(recorded_files))
@@ -222,7 +306,11 @@ def main():
     connect = repo / "rdt_connect"
     resources = connect / "src-tauri/resources"
 
-    source_candidate = args.source_root if args.source_root is not None else repo / "site"
+    source_candidate = (
+        args.source_root
+        if args.source_root is not None
+        else connect / "vendor/rdt-voice-embedded-source"
+    )
     if source_candidate.is_symlink():
         fail("RDT Voice source root must not be a symlink: " + str(source_candidate))
     source = source_candidate.resolve()
@@ -235,6 +323,7 @@ def main():
 
     for required in (
         expected_manifest_path,
+        connect / "vendor/rdt-voice-embedded-source.provenance.json",
         preparer,
         verifier,
         checker,
@@ -249,6 +338,7 @@ def main():
         fail("required Dev13/R99 source directory is missing: " + str(source))
 
     expected_manifest = json.loads(expected_manifest_path.read_text(encoding="utf-8"))
+    validate_source_provenance(expected_manifest, source, connect)
     alpha, support, locale_count = validate_source_manifest(expected_manifest, source)
 
     root_assets = repo / "assets"
@@ -340,7 +430,7 @@ def main():
 
         build_notices = """# RDT Connect shared build notices
 
-The embedded RDT Voice frontend is generated from the pinned canonical Dev13/R99 repository site/ snapshot.
+The embedded RDT Voice frontend is generated from the provenance-verified vendored rdt-voice-embedded-source/ snapshot.
 Repository-root Connect assets and hash-pinned support assets are included.
 OpenCC-JS license materials are included in opencc-js/.
 Offline runtime notices are included in rdt-offline-runtime/.
@@ -416,7 +506,7 @@ Platform-specific backend and worker notices are collected separately by each na
                     os.replace(backup, target)
             raise
 
-        print("PASS: generated and installed 82 embedded Dev13/R99 files")
+        print(f"PASS: generated and installed {len(expected_manifest.get('files', {}))} embedded Dev13/R99 files")
         print("PASS: generated manifest promoted with the web tree in the same transaction")
         print("PASS: OpenCC-JS, offline runtime and shared build notices installed")
         print("PASS: checker and preflight passed after transactional promotion")

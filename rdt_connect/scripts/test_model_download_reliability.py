@@ -731,7 +731,7 @@ class ModelCacheValidationTests(unittest.TestCase):
             Path(__file__).resolve().parents[1]
             / "scripts" / "prepare-macos-bundle-preserve.sh"
         ).read_text(encoding="utf-8")
-        self.assertIn("RDT_VOICE_WEB_SOURCE:-$HOME/dev/rdt-voice/alpha_testing", script)
+        self.assertIn('VOICE_WEB_SOURCE="${RDT_VOICE_WEB_SOURCE:-$SCRIPT_DIR/../vendor/rdt-voice-embedded-source}"', script)
         self.assertIn("backend/apple/server.py", script)
         self.assertIn('find "$VOICE_WEB_SOURCE" -maxdepth 1', script)
         self.assertIn('cp -R "$VOICE_WEB_SOURCE/locales"', script)
@@ -747,11 +747,11 @@ class ModelCacheValidationTests(unittest.TestCase):
         self.assertIn('if [[ ! -s "$RESOURCES/rdt_voice_web_manifest.json" ]]; then', script)
         self.assertIn('if [[ ! -d "$RESOURCES/rdt_voice_web/assets" ]]; then', script)
         self.assertIn('cp -p "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"', script)
-        self.assertIn("verify-alpha-staging.py", script)
+        self.assertIn("verify-alpha-r99-staging.py", script)
         self.assertIn('"$RESOURCES/rdt_voice_web/assets"', script)
         self.assertIn('"$NEXT_RESOURCES/rdt_voice_web_manifest.json"', script)
         self.assertLess(script.index("cp -p \"$RESOURCES/rdt_voice_web_manifest.json\""), script.index("prepare-offline-runtime.py"))
-        self.assertLess(script.rindex("\nRDT_RUNTIME_FINAL_CHECK\n"), script.index("verify-alpha-staging.py"))
+        self.assertLess(script.rindex("\nRDT_RUNTIME_FINAL_CHECK\n"), script.index("verify-alpha-r99-staging.py"))
 
 
 

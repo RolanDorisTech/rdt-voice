@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 CONNECT = ROOT / "rdt_connect"
 GENERATOR = CONNECT / "scripts/generate-embedded-rdt-voice.py"
-VENDOR = CONNECT / "vendor/rdt-voice-r82-alpha"
+VENDOR = CONNECT / "vendor/rdt-voice-embedded-source"
 MANIFEST = CONNECT / "src-tauri/resources/rdt_voice_web_manifest.json"
 
 
@@ -20,7 +20,7 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
     def test_pinned_r99_site_matches_all_65_manifest_hashes(self):
         expected = self.manifest["alpha_source_files"]
         self.assertEqual(len(expected), 65)
-        source = ROOT / "site"
+        source = VENDOR
         actual = {
             path.relative_to(source).as_posix()
             for path in source.rglob("*")
@@ -43,8 +43,11 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
         )
         self.assertEqual(len(text_sources), 64)
 
-        paths = [f"site/{name}" for name in text_sources]
-        paths.append("site/assets/logo.png")
+        vendor_root = VENDOR.relative_to(ROOT).as_posix()
+        paths = [
+            f"{vendor_root}/{name}"
+            for name in self.manifest["alpha_source_files"]
+        ]
         result = subprocess.run(
             ["git", "check-attr", "-z", "text", "eol", "--", *paths],
             cwd=ROOT,
@@ -58,12 +61,9 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
             path, attribute, value = (part.decode("utf-8") for part in fields[index:index + 3])
             attributes[(path, attribute)] = value
 
-        for path in paths[:-1]:
-            self.assertEqual(attributes[(path, "text")], "set", path)
-            self.assertEqual(attributes[(path, "eol")], "lf", path)
-
-        self.assertEqual(attributes[("site/assets/logo.png", "text")], "unspecified")
-        self.assertEqual(attributes[("site/assets/logo.png", "eol")], "unspecified")
+        for path in paths:
+            self.assertEqual(attributes[(path, "text")], "unset", path)
+            self.assertEqual(attributes[(path, "eol")], "unspecified", path)
 
     def test_generator_uses_root_assets_and_pinned_support_map(self):
         self.assertIn('root_assets = repo / "assets"', self.source)

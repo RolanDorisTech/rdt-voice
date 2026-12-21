@@ -416,7 +416,7 @@ jobs:
           "RDT_FFMPEG_DIR=$destination" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Set up native Rust ARM64 target
-        uses: dtolnay/rust-toolchain@1.100.0
+        uses: dtolnay/rust-toolchain@1.120.0
         with:
           targets: aarch64-pc-windows-msvc
 

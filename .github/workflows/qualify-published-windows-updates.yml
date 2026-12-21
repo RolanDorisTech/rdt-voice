@@ -1,7 +1,8 @@
 name: RDT Connect — qualify published Windows and Linux updater paths
 
 on:
-  pull_request:
+  # RDT Connect published-feed qualification only. Run manually when
+  # qualifying a published Connect updater; never run on RDT Voice PRs.
   workflow_dispatch:
 
 permissions:

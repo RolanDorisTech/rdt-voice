@@ -53,6 +53,15 @@ if "gh extension install github/gh-actions-lock --pin v0.5.1" not in text:
 if "gh actions-lock --verify --fail-on-warning" not in text:
     fail("CI must perform strict direct and transitive dependency verification")
 
+UPDATER = WORKFLOWS / "qualify-published-windows-updates.yml"
+updater_text = UPDATER.read_text(encoding="utf-8")
+if "  workflow_dispatch:" not in updater_text:
+    fail("RDT Connect published updater qualification must remain manually runnable")
+if re.search(r"(?m)^  pull_request\\s*:", updater_text):
+    fail("RDT Connect published updater qualification must not run on every pull request")
+if "RDT Connect" not in updater_text.splitlines()[0]:
+    fail("published updater qualification must remain explicitly identified as RDT Connect")
+
 if not LOCK.is_file():
     fail("machine-generated Actions lockfile is missing")
 
@@ -66,4 +75,5 @@ print("PASS: this regression test is included in both path filters")
 print("PASS: CI installs the pinned official lock verifier")
 print("PASS: CI runs strict direct/transitive lock verification")
 print("PASS: published updater workflow has a lockfile section")
+print("PASS: RDT Connect updater qualification is manual-only")
 print("ACTIONS_LOCK_WORKFLOW_CONTRACT=PASS")

@@ -1748,21 +1748,49 @@ class PermanentInstallerBundleReuseWorkflowTests(unittest.TestCase):
             self.assertIn("steps.backend-bundle-stage.outcome != 'success'", workflow)
             self.assertIn("steps.backend-bundle-build.outcome == 'success'", workflow)
 
-    def test_windows_build_toolchains_are_skipped_in_reuse_only_mode(self):
-        cases = (
-            (self.windows_x64, "Install pinned Windows x64 Vulkan SDK"),
-            (self.windows_x64, "Install CUDA 13.5 toolkit (no NVIDIA driver)"),
-            (self.windows_arm64, "Install pinned Windows ARM64 Vulkan SDK"),
-        )
-        for workflow, install_name in cases:
-            with self.subTest(install_name=install_name):
-                step = workflow.split(
-                    f"      - name: {install_name}\n", 1
-                )[1].split("      - name:", 1)[0]
-                self.assertIn("steps.backend-bundle-stage.outcome != 'success'", step)
-                self.assertIn("inputs.reuse_only != true", step)
-                self.assertIn("&&", step)
+    def test_windows_package_toolchains_keep_only_required_cache_gates(self):
+        import yaml
+        from pathlib import Path
 
+        repository_root = Path(__file__).resolve().parents[3]
+        cases = (
+            ("windows-x64-installer.yml", "Install pinned Windows x64 Vulkan SDK", True),
+            ("windows-x64-installer.yml", "Install CUDA 13.5 toolkit (no NVIDIA driver)", False),
+            ("windows-arm64-installer.yml", "Install pinned Windows ARM64 Vulkan SDK", True),
+        )
+
+        workflow_cache = {}
+        for filename, install_name, reuse_only_guard in cases:
+            with self.subTest(install_name=install_name):
+                if filename not in workflow_cache:
+                    workflow_path = (
+                        repository_root / ".github" / "workflows" / filename
+                    )
+                    workflow_cache[filename] = yaml.safe_load(
+                        workflow_path.read_text(encoding="utf-8")
+                    )
+
+                workflow = workflow_cache[filename]
+                package = workflow["jobs"]["package"]
+                found = [
+                    step for step in package["steps"]
+                    if step.get("name") == install_name
+                ]
+                self.assertEqual(len(found), 1, install_name)
+
+                condition = found[0].get("if", "")
+                self.assertTrue(condition, install_name)
+                self.assertIn(
+                    "steps.backend-bundle-stage.outcome != 'success'",
+                    condition,
+                    install_name,
+                )
+                if reuse_only_guard:
+                    self.assertIn("inputs.reuse_only != true", condition, install_name)
+                    self.assertIn("&&", condition, install_name)
+                else:
+                    self.assertNotIn("inputs.reuse_only != true", condition, install_name)
+                    self.assertNotIn("&&", condition, install_name)
     def test_windows_arm64_cuda_runtime_redist_still_stages_when_bundle_is_not_reused(self):
         step = self.windows_arm64.split(
             "      - name: Stage pinned native ARM64 CUDA runtime (no compiler or driver)\n",

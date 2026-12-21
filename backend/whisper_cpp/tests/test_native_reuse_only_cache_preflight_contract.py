@@ -83,25 +83,31 @@ class NativeReuseOnlyCachePreflightContractTests(unittest.TestCase):
             self.assertGreater(readiness, max(verify_indices))
             self.assertGreater(backend_build, readiness)
 
-    def test_windows_build_toolchains_are_skipped_in_reuse_only_mode(self):
+    def test_windows_package_toolchains_and_source_fetch_keep_cache_only_gates(self):
         cases = (
             ("windows-x64-installer.yml", (
-                "Install pinned Windows x64 Vulkan SDK",
-                "Install CUDA 13.5 toolkit (no NVIDIA driver)",
-                "Fetch exact pinned whisper.cpp for Windows x64 backend bundle (cache miss only)",
+                ("Install pinned Windows x64 Vulkan SDK", True),
+                ("Install CUDA 13.5 toolkit (no NVIDIA driver)", False),
+                ("Fetch exact pinned whisper.cpp for Windows x64 backend bundle (cache miss only)", True),
             )),
             ("windows-arm64-installer.yml", (
-                "Install pinned Windows ARM64 Vulkan SDK",
-                "Fetch exact pinned whisper.cpp for Windows ARM64 backend bundle (cache miss only)",
+                ("Install pinned Windows ARM64 Vulkan SDK", True),
+                ("Fetch exact pinned whisper.cpp for Windows ARM64 backend bundle (cache miss only)", True),
             )),
         )
-        for filename, names in cases:
+        for filename, named_steps in cases:
             items = steps(read_yaml(filename), "package")
-            for name in names:
+            for name, reuse_only_guard in named_steps:
                 found = [item for item in items if item.get("name") == name]
                 self.assertEqual(len(found), 1, name)
-                self.assertIn("inputs.reuse_only != true", found[0]["if"], name)
-
+                condition = found[0].get("if", "")
+                self.assertTrue(condition, name)
+                if name == "Install CUDA 13.5 toolkit (no NVIDIA driver)":
+                    self.assertIn("steps.backend-bundle-stage.outcome != 'success'", condition, name)
+                if reuse_only_guard:
+                    self.assertIn("inputs.reuse_only != true", condition, name)
+                else:
+                    self.assertNotIn("inputs.reuse_only != true", condition, name)
     def test_linux_checks_all_components_before_aggregate_failure(self):
         items = steps(read_yaml("linux-native-qualification.yml"), "linux-native-qualification")
         ready_ids = ("cache-linux-cpu-ready", "cache-linux-cuda-ready", "cache-linux-vulkan-ready", "cache-linux-dotprod-ready")

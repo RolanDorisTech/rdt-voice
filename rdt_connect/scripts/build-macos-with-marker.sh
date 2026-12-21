@@ -143,6 +143,34 @@ else
 fi
 
 echo "Canonical SemVer: $VERSION"
+
+# One repository-owned source is authoritative for every Connect macOS build.
+SOURCE_REPO_ROOT="$(cd "$ROOT/.." && pwd)"
+CONNECT_BACKEND_SOURCE="$SOURCE_REPO_ROOT/backend/apple/server.py"
+if [[ ! -s "$CONNECT_BACKEND_SOURCE" ]]; then
+  echo "ERROR: required Connect Apple backend source is missing: $CONNECT_BACKEND_SOURCE" >&2
+  exit 4
+fi
+CONNECT_BACKEND_SOURCE="$(cd "$(dirname "$CONNECT_BACKEND_SOURCE")" && pwd)/server.py"
+if [[ -n "${RDT_VOICE_BACKEND_SOURCE:-}" ]]; then
+  REQUESTED_BACKEND_SOURCE="$(cd "$(dirname "$RDT_VOICE_BACKEND_SOURCE")" 2>/dev/null && pwd)/$(basename "$RDT_VOICE_BACKEND_SOURCE")" || {
+    echo "ERROR: RDT_VOICE_BACKEND_SOURCE override does not resolve." >&2
+    exit 4
+  }
+  if [[ "$REQUESTED_BACKEND_SOURCE" != "$CONNECT_BACKEND_SOURCE" ]]; then
+    echo "ERROR: refusing stale or external backend override: $REQUESTED_BACKEND_SOURCE" >&2
+    echo "Required Connect source: $CONNECT_BACKEND_SOURCE" >&2
+    exit 4
+  fi
+fi
+export RDT_VOICE_BACKEND_SOURCE="$CONNECT_BACKEND_SOURCE"
+PROVENANCE_TOOL="$ROOT/scripts/verify-macos-backend-provenance.py"
+if [[ ! -s "$PROVENANCE_TOOL" ]]; then
+  echo "ERROR: backend provenance verifier is missing: $PROVENANCE_TOOL" >&2
+  exit 4
+fi
+echo "Authoritative Connect backend source: $CONNECT_BACKEND_SOURCE"
+
 if [[ "${RDT_SKIP_RESOURCE_PREPARATION:-0}" == "1" ]]; then
   echo "Build mode: reusing verified, promoted resources; preparation is skipped."
   REQUIRED=(
@@ -165,7 +193,7 @@ if [[ "${RDT_SKIP_RESOURCE_PREPARATION:-0}" == "1" ]]; then
 
   # Rust include_str!/include_image! inputs must exist before Cargo starts.
   for item in \
-    "$ROOT/backend/rdt_model_lock.json" \
+    "$ROOT/../backend/rdt_model_lock.json" \
     "$ROOT/src-tauri/icons/rdt-menu-bar-update-light-down-arrow.png" \
     "$ROOT/src-tauri/icons/rdt-menu-bar-update-dark-down-arrow.png" \
     "$ROOT/src-tauri/icons/rdt-menu-bar-update-light-arrow-upward.png" \
@@ -213,7 +241,7 @@ if [[ "${RDT_SKIP_RESOURCE_PREPARATION:-0}" == "1" ]]; then
     "$ROOT/src-tauri/resources/rdt_voice_backend/_internal"
   python3 "$ROOT/scripts/dedupe-macos-mlx-metallib.py" --internal-dir \
     "$ROOT/src-tauri/resources/rdt_voice_backend/_internal" --verify-only
-  echo "PASS: promoted RDT Voice R82 and Connect benchmark resources verified."
+  echo "PASS: promoted RDT Voice Alpha and Connect benchmark resources verified."
 else
   npm run prepare:desktop-resources
   STAGED_INTERNAL="$ROOT/src-tauri/resources/rdt_voice_backend/_internal"
@@ -222,6 +250,22 @@ else
   python3 "$ROOT/scripts/dedupe-macos-mlx-metallib.py" --internal-dir "$STAGED_INTERNAL" || exit 4
   python3 "$ROOT/scripts/dedupe-macos-mlx-metallib.py" --internal-dir "$STAGED_INTERNAL" --verify-only || exit 4
 fi
+
+# Reused promoted resources retain their original manifest identity. Rebind only
+# after the provenance tool verifies every source, executable and resource hash.
+if [[ "${RDT_SKIP_RESOURCE_PREPARATION:-0}" == "1" ]]; then
+  echo "Verifying and rebinding preserved backend provenance to $RDT_BUILD_ID."
+  python3 "$PROVENANCE_TOOL" rebind \
+    --resource-dir "$ROOT/src-tauri/resources/rdt_voice_backend" \
+    --source "$CONNECT_BACKEND_SOURCE" \
+    --patcher "$ROOT/scripts/patch_desktop_backend.py"
+fi
+
+# Never compile Tauri with stale, manually copied, or untraceable backend resources.
+python3 "$PROVENANCE_TOOL" verify \
+  --resource-dir "$ROOT/src-tauri/resources/rdt_voice_backend" \
+  --source "$CONNECT_BACKEND_SOURCE" \
+  --patcher "$ROOT/scripts/patch_desktop_backend.py"
 
 CONF="$ROOT/src-tauri/tauri.conf.json"
 CONF_BACKUP=""
@@ -357,12 +401,55 @@ fi
 
 # Always build the .app first. MLX shader aliases are normalized and verified
 # before either a custom or standard DMG is assembled.
+if ! python3 "$ROOT/scripts/preflight-macos-compile-assets.py"; then
+  echo "ERROR: Rust compile-time image preflight failed; Tauri compilation was not started." >&2
+  exit 3
+fi
+
+
+BUILD_TIMESTAMP="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+if [[ ! "$BUILD_TIMESTAMP" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+  echo "ERROR: could not generate a valid UTC build timestamp: $BUILD_TIMESTAMP" >&2
+  exit 3
+fi
+export RDT_BUILD_TIMESTAMP="$BUILD_TIMESTAMP"
+printf 'RDT Connect build timestamp (UTC): %s\n' "$RDT_BUILD_TIMESTAMP"
+
+if ! python3 - "$CREDITS_SOURCE" "$BUILD_TIMESTAMP" <<'PY_CREDITS_TIMESTAMP'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+timestamp = sys.argv[2]
+source = path.read_text(encoding="utf-8")
+if " · Built " in source:
+    raise SystemExit("STOP: Credits.html already contains a build timestamp.")
+pattern = re.compile(
+    r'(<p\s+class=["\']build["\']>\s*Build\s+1[A-KM-Z][0-9]{2})(\s*</p>)'
+)
+updated, count = pattern.subn(
+    lambda match: f"{match.group(1)} · Built {timestamp} (UTC){match.group(2)}",
+    source,
+)
+if count != 1:
+    raise SystemExit(
+        f"STOP: expected exactly one native Credits build paragraph, found {count}."
+    )
+path.write_text(updated, encoding="utf-8")
+PY_CREDITS_TIMESTAMP
+then
+  echo "ERROR: could not stamp native Credits.html with the UTC build timestamp." >&2
+  exit 3
+fi
+
 if npm run tauri -- build --bundles app; then
   BUILD_STATUS=0
 else
   BUILD_STATUS=$?
 fi
 restore_config
+restore_credits
 trap - EXIT INT TERM
 
 if [[ "$BUILD_STATUS" -ne 0 ]]; then
@@ -394,13 +481,20 @@ if ! python3 "$ROOT/scripts/dedupe-macos-mlx-metallib.py" "$APP_BUNDLE"; then
 fi
 if ! python3 "$ROOT/scripts/dedupe-macos-mlx-metallib.py" \
   "$APP_BUNDLE" --verify-only \
-  --max-app-mib "590" \
-  --target-app-mib "560"; then
-  echo "ERROR: completed app bundle has duplicate MLX shaders or exceeds the configured macOS app-size limit." >&2
+  --max-app-mib "590"; then
+  echo "ERROR: completed app bundle violates the MLX layout invariant or the 590 MiB physical-payload ceiling (620 MB Finder ceiling)." >&2
   exit 4
 fi
 
-    APP_RESOURCES="$APP_BUNDLE/Contents/Resources"
+APP_RESOURCES="$APP_BUNDLE/Contents/Resources"
+
+# Verify Tauri copies and approved MLX/Python transformations against the immutable source manifest.
+python3 "$PROVENANCE_TOOL" verify-app-copy \
+  --resource-dir "$APP_RESOURCES/rdt_voice_backend" \
+  --source-resource-dir "$ROOT/src-tauri/resources/rdt_voice_backend" \
+  --source "$CONNECT_BACKEND_SOURCE" \
+  --patcher "$ROOT/scripts/patch_desktop_backend.py"
+
 for required in \
   rdt_voice_backend/rdt_voice_backend \
   rdt_voice_backend/ffmpeg \

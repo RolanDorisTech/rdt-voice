@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getBundleType } from "@tauri-apps/api/app";
 import { emit, listen as listenRaw } from "@tauri-apps/api/event";
 function listenNative<T>(
   ...args: Parameters<typeof listenRaw<T>>
@@ -10,7 +11,9 @@ function listenNative<T>(
 import { check as checkForTauriUpdate, type Update as TauriUpdate, type DownloadEvent as TauriDownloadEvent } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import "./style.css";
-import { initializeLocalization, getActiveLocale, getLocaleChoices, setActiveLocale, translateKey } from "./i18n";
+import {
+  getLocalizationDiagnostics, initializeLocalization, getActiveLocale, getLocaleChoices, setActiveLocale, translateKey } from "./i18n";
+import { LatestRequestGuard, RemoteReadinessController, pairingLinkValid, pairingUrlOrigin, canonicalPrivateOrigin, type Readiness, type PairingLink } from "./remote_readiness";
 
 // Load the saved/system locale before initializing the rest of the application.
 // Async bootstrap preserves the configured ES2020 browser target.
@@ -18,14 +21,26 @@ async function bootstrapRdtConnect(): Promise<void> {
 await initializeLocalization();
 
 function formatHardwareDeviceText(value: string): string {
+  const windowsLinux = isWindowsOrLinuxRuntime();
+  const gpuLabel = windowsLinux ? "GPU" : appleGpuDisplayLabel;
+  const cpuLabel = windowsLinux ? "CPU" : "Apple CPU";
   return value
-    .replace(/\bmlx-metal-gpu\s*\(\s*Device\s*\(\s*gpu\s*,\s*\d+\s*\)\s*\)/gi, appleGpuDisplayLabel)
-    .replace(/\bmlx-metal-gpu\b/gi, appleGpuDisplayLabel)
-    .replace(/\bDevice\s*\(\s*gpu\s*,\s*\d+\s*\)/gi, appleGpuDisplayLabel);
+    .replace(/\bmlx-metal-gpu\s*\(\s*Device\s*\(\s*gpu\s*,\s*\d+\s*\)\s*\)/gi, gpuLabel)
+    .replace(/\bmlx-metal-gpu\b/gi, gpuLabel)
+    .replace(/\bmlx-cpu-(?:selected|fallback)\b/gi, cpuLabel)
+    .replace(/\bDevice\s*\(\s*gpu\s*,\s*\d+\s*\)/gi, gpuLabel)
+    .replace(/\bDevice\s*\(\s*cpu\s*,\s*\d+\s*\)/gi, cpuLabel);
 }
 
 function formatLifetimeHardwareDeviceLabel(value: string): string {
   const attribution = value.trim();
+  if (
+    isWindowsOrLinuxRuntime() &&
+    (/\bmlx-cpu-(?:selected|fallback)\b/i.test(attribution)
+      || /\bDevice\s*\(\s*cpu\s*,\s*\d+\s*\)/i.test(attribution))
+  ) {
+    return "CPU";
+  }
   if (
     /\bmlx-cpu-(?:selected|fallback)\b/i.test(attribution) ||
     /\bDevice\s*\(\s*cpu\s*,\s*\d+\s*\)/i.test(attribution)
@@ -41,14 +56,15 @@ function formatLifetimeHardwareDeviceLabel(value: string): string {
 
 
 const appleGpuDisplayLabelPromise: Promise<void> =
-  invoke<string>("get_apple_gpu_display_label").then((label) => {
+  (/Macintosh|Mac OS X/i.test(navigator.userAgent) || navigator.platform === "MacIntel")
+    ? invoke<string>("get_apple_gpu_display_label").then((label) => {
     const value = label.trim().replace(/\s+/g, " ");
     if (/^Apple M\d+(?: (?:Pro|Max|Ultra))* GPU · Metal$/.test(value)) {
       appleGpuDisplayLabel = value;
       window.dispatchEvent(new Event("rdt-apple-gpu-display-label-ready"));
     }
-  }).catch(() => {});
-
+  }).catch(() => {})
+    : Promise.resolve();
 
 let appleGpuDisplayLabel = "Apple GPU · Metal";
 
@@ -64,6 +80,7 @@ type BackendStatus = {
 };
 
 let backend: BackendStatus = { running: false, pid: null, port: null, model: null, localUrl: null, logPath: "", appliedInferenceDevicePreference: null };
+const backendStatusRefreshGuard = new LatestRequestGuard<BackendStatus>();
 
 type OrphanBackend = { pid: number; port: number | null; description: string };
 type OrphanScan = { managerLockedElsewhere: boolean; instances: OrphanBackend[] };
@@ -76,6 +93,10 @@ type TailscaleStatus = {
   port?: number;
   public_url?: string;
   message?: string;
+  route_state?: string;
+  setup_in_progress?: boolean;
+  busy?: boolean;
+  route_health?: { state?: string; selected_port?: number | null };
 };
 type PairRequest = {
   id: string;
@@ -93,13 +114,13 @@ type PairedDevice = {
   idle_expires_at: number;
   absolute_expires_at: number;
 };
-type PairingQr = { pairingUrl: string; qrDataUrl: string; expiresAt: number };
+type PairingQr = { pairingUrl: string; origin: string; qrDataUrl: string; expiresAt: number };
 type BrowserOption = { id: string; name: string };
 type LocalHttpsStatus = { mode: string; configured: boolean; trusted: boolean; generated: boolean; certificatePath: string | null; privateKeyPath: string | null; caCertificatePath: string | null; rdtAddedTrustCount: number; message: string };
 type ModelStorageStatus = { model: string; locations: string[]; locationsAvailability: string[]; activeRoot: string; selectedRoot: string; modelCached: boolean; cachedModelPath: string | null; serverRunning: boolean };
 type ModelDownloadStatus = { active: boolean; model: string | null; destinationRoot: string | null; phase: string; message: string; progressPercent: number; downloadedBytes: number; totalBytes: number | null; plannedFiles: number | null; sizeIsEstimate: boolean };
 type ModelCacheDeleteResult = { deletedRepositories: number; locationsChecked: number; approximateBytesFreed: number; message: string };
-type AppBuildInfo = { version: string; buildId: string };
+type AppBuildInfo = { version: string; buildId: string; builtAtUtc: string };
 type LifetimeStatisticsUsage = {
   transcriptions: number;
   audioSeconds?: number | null;
@@ -346,6 +367,7 @@ const applicationUpdateActionButton = $("application-update-action-button") as H
 const headerUpdateActionButton = document.querySelector<HTMLButtonElement>("#header-update-action-button");
 const headerVersionLabel = $("header-version-label") as HTMLSpanElement;
 const headerBuildId = $("header-build-id") as HTMLSpanElement;
+const headerBuildTimestamp = $("header-build-timestamp") as HTMLSpanElement;
 const aboutVersionLabel = $("about-version-label") as HTMLSpanElement;
 let developerOptionsEnabled = false;
 try { developerOptionsEnabled = localStorage.getItem("rdt_connect_developer_options") === "true"; } catch { /* optional preference */ }
@@ -741,23 +763,115 @@ const transportHttpInput = $("transport-http") as HTMLInputElement;
 const keepInMenuBarInput = $("keep-in-menu-bar") as HTMLInputElement;
 
 function syncKeepInMenuBarPlatformCopy(): void {
-  if (!isWindowsRuntime()) return;
   const copy = keepInMenuBarInput.closest(".menu-bar-option-copy");
   const heading = copy?.querySelector("strong");
   const description = copy?.querySelector("small");
-  if (heading) heading.textContent = "Show in notification center";
-  if (description) {
-    description.textContent =
-      "When on, closing the window keeps RDT Connect in the notification center. When off, closing quits the app and stops its managed server.";
+  const locale = getActiveLocale();
+
+  if (isWindowsRuntime()) {
+    const headingText = translateKey("msg.show_in_notification_area.1d47", {}, locale);
+    const descriptionText = translateKey(
+      "msg.keep_running_in_notification_area_on_close.1d47", {}, locale
+    );
+    if (heading && heading.textContent !== headingText) heading.textContent = headingText;
+    if (description && description.textContent !== descriptionText) {
+      description.textContent = descriptionText;
+    }
+  } else if (isLinuxRuntime()) {
+    const headingText = translateKey("msg.show_in_system_tray.1d47", {}, locale);
+    const descriptionText = translateKey(
+      "msg.keep_running_in_system_tray_on_close.1d47", {}, locale
+    );
+    if (heading && heading.textContent !== headingText) heading.textContent = headingText;
+    if (description && description.textContent !== descriptionText) {
+      description.textContent = descriptionText;
+    }
   }
 }
 syncKeepInMenuBarPlatformCopy();
+
+const platformCopyNode = keepInMenuBarInput.closest(".menu-bar-option-copy");
+if (platformCopyNode && typeof MutationObserver !== "undefined") {
+  const platformCopyObserver = new MutationObserver(() => {
+    syncKeepInMenuBarPlatformCopy();
+  });
+  platformCopyObserver.observe(platformCopyNode, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+}
+
+
+function platformLocalTrustStoreTooltip(): string {
+  const locale = getActiveLocale();
+  if (isWindowsRuntime()) {
+    return translateKey(
+      "msg.add_the_rdt_connect_local_root_ca_to_the_windows_current_user_certificate_trust_store_rdt_connect_records_its_exact_fingerprint_so_it_can_remove_only_this_entry_later.15d3811e",
+      {}, locale
+    );
+  }
+  if (isLinuxRuntime()) {
+    return translateKey(
+      "msg.add_the_rdt_connect_local_root_ca_to_this_computer_s_system_trust_store_your_system_will_ask_for_administrator_authorization_the_ca_is_restricted_to_localhost_127_0_0_1_and_1_and_rdt_connect_records_its_exact_fingerprint_so_it_can_remove_only_this_entry_later_firefox_and_chrome_chromium_may_keep_separate_certificate_stores_and_are_not_changed.50cb7d5d",
+      {}, locale
+    );
+  }
+  return "Add the selected root CA to this Mac's login Keychain.";
+}
+
+function syncPlatformSecurityCopy(): void {
+  const macOnlyNote = document.querySelector<HTMLElement>(
+    '[data-l10n-key="msg.rdt_connect_creates_a_local_certificate_auth.24273ba1"]'
+  );
+  macOnlyNote?.classList.toggle("hidden", isWindowsOrLinuxRuntime());
+
+  const trustButton = document.querySelector<HTMLButtonElement>("#trust-tls-button");
+  if (trustButton) trustButton.title = platformLocalTrustStoreTooltip();
+}
+syncPlatformSecurityCopy();
+
+window.addEventListener("rdt-connect-language-changed", () => {
+  syncPlatformSecurityCopy();
+});
+
+function hideAppleModelFallbackChoicesOnWindowsLinux(): void {
+  if (!isWindowsOrLinuxRuntime()) return;
+
+  const modelSelect = document.querySelector<HTMLSelectElement>("#model-select");
+  if (modelSelect) {
+    let removedSelectedOption = false;
+    for (const option of Array.from(modelSelect.options)) {
+      if (option.value.toLowerCase().startsWith("mlx-community/")) {
+        removedSelectedOption = removedSelectedOption || option.selected;
+        option.remove();
+      }
+    }
+    if (removedSelectedOption) modelSelect.selectedIndex = -1;
+  }
+
+  const modelIdDetail = document.querySelector<HTMLElement>("#model-id-detail");
+  if (
+    modelIdDetail &&
+    /^mlx-community\//i.test(modelIdDetail.textContent?.trim() ?? "")
+  ) {
+    modelIdDetail.textContent = "";
+  }
+}
+hideAppleModelFallbackChoicesOnWindowsLinux();
 const settingsLockHint = document.querySelector<HTMLElement>("#settings-lock-hint");
 const localAddress = $("local-address");
 const preferredPortInput = $("preferred-port") as HTMLInputElement;
 const localPortTools = $("local-port-tools");
 const inferenceBenchmarkCard = $("inference-benchmark-card");
+const inferenceDeviceCard = inferenceBenchmarkCard.querySelector<HTMLElement>(".inference-device-card");
+const mlxBenchmarkDescription = inferenceBenchmarkCard.querySelector<HTMLElement>(".dev-benchmark-controls > p:first-child");
+if (isWindowsOrLinuxRuntime()) {
+  inferenceDeviceCard?.classList.add("hidden");
+  mlxBenchmarkDescription?.classList.add("hidden");
+}
 const openNativeBenchmarkButton = $("open-native-benchmark-button") as HTMLButtonElement;
+openNativeBenchmarkButton.textContent = benchmarkMessage("msg.benchmark_run_button.1d22");
 const trayTestPhraseStatus = document.querySelector<HTMLElement>("#tray-test-phrase-status");
 localPortTools.classList.toggle("hidden", !developerOptionsEnabled);
 inferenceBenchmarkCard.classList.toggle("hidden", !developerOptionsEnabled);
@@ -902,10 +1016,9 @@ function failPlatformModelCatalog() {
   modelSelect.replaceChildren();
   modelSelect.disabled = true;
   const label = modelSelect.closest(".local-model-label")?.querySelector("label");
-  if (label) label.textContent = "Model catalog unavailable:";
-  modelIdDetail.textContent = "Unavailable";
-  modelHelp.textContent =
-    "The native model catalog could not be loaded. Restart or repair RDT Connect; incompatible models will not be offered on this platform.";
+  if (label) label.textContent = translateKey("msg.model_catalog_unavailable.1d47");
+  modelIdDetail.textContent = translateKey("msg.model_catalog_status_unavailable.1d47");
+  modelHelp.textContent = translateKey("msg.model_catalog_repair_guidance.1d47");
 }
 
 
@@ -1285,6 +1398,170 @@ const startButtonLabel = $("start-button-label");
 const startProgress = $("start-progress");
 const startProgressText = $("start-progress-text");
 const startProgressDescription = $("start-progress-description");
+const firstStartConfirmationPanel = $("first-start-confirmation");
+const firstStartConfirmationButton = $("first-start-confirm-button") as HTMLButtonElement;
+const firstStartStartNowButton = $("first-start-start-now-button") as HTMLButtonElement;
+let windowsLinuxFirstStartAwaitingConfirmation = false;
+let windowsLinuxFirstStartStartNowAvailable = false;
+let windowsLinuxFirstStartBenchmarkSkipped = false;
+firstStartConfirmationButton.textContent = benchmarkMessage("msg.benchmark_first_start_button.1d20");
+firstStartStartNowButton.textContent = benchmarkMessage("msg.benchmark_first_start_start_now.1d20");
+
+// Native Windows/Linux first-start progress is emitted by start_backend.
+// Subscribe once during app initialization; the normal Start Server action
+// opts in only on Windows/Linux. macOS manual MLX remains independent.
+void listenNative<Record<string, unknown>>(
+  "rdt-first-start-progress",
+  (event) => {
+    if (!isWindowsOrLinuxRuntime()) return;
+
+    const payload = event.payload;
+    const phase = payload.phase;
+    if (typeof phase !== "string" || phase.length === 0) return;
+
+    if (typeof payload.startNowAvailable === "boolean") {
+      windowsLinuxFirstStartStartNowAvailable = payload.startNowAvailable === true;
+      firstStartStartNowButton.classList.toggle(
+        "hidden",
+        !windowsLinuxFirstStartStartNowAvailable,
+      );
+      firstStartStartNowButton.disabled = !windowsLinuxFirstStartStartNowAvailable;
+    }
+
+    startProgress.dataset.firstStartPhase = phase;
+    if (phase === "optimization-started") {
+      windowsLinuxFirstStartBenchmarkSkipped = false;
+      windowsLinuxFirstStartAwaitingConfirmation = false;
+      firstStartConfirmationPanel.classList.add("hidden");
+      firstStartConfirmationButton.disabled = false;
+    }
+    startProgress.classList.remove("hidden");
+
+    if (phase === "benchmark-awaiting-confirmation") {
+      windowsLinuxFirstStartAwaitingConfirmation = true;
+      firstStartConfirmationPanel.classList.remove("hidden");
+      firstStartConfirmationButton.disabled = false;
+      startProgress.setAttribute("aria-busy", "false");
+      startProgressText.textContent = benchmarkMessage(
+        "msg.benchmark_results_recommended_setting.1d20",
+      );
+
+      const winner = typeof payload.device === "string" && payload.device.trim()
+        ? payload.device
+        : (payload.provider === "cpu" ? "CPU" : "GPU");
+      const comparisonComplete = payload.comparisonComplete === true;
+      startProgressDescription.textContent = comparisonComplete
+        ? benchmarkMessage("msg.benchmark_first_start_complete.1d20", { winner })
+        : benchmarkMessage("msg.benchmark_first_start_provisional.1d20", { winner });
+
+      const medianMs = Number(payload.medianInferenceMs);
+      if (Number.isFinite(medianMs) && medianMs > 0) {
+        startProgressDescription.textContent +=
+          ` · ${benchmarkMessage("msg.benchmark_first_start_median.1d20", { ms: Math.round(medianMs) })}`;
+      }
+      const qualifiedCount = Number(payload.qualifiedCount);
+      const failedCount = Number(payload.failedCount);
+      const pendingCount = Number(payload.pendingCount);
+      if ([qualifiedCount, failedCount, pendingCount].every(Number.isFinite)) {
+        startProgressDescription.textContent +=
+          ` · ${benchmarkMessage("msg.benchmark_first_start_counts.1d20", {
+            passed: qualifiedCount,
+            failed: failedCount,
+            pending: pendingCount,
+          })}`;
+      }
+      return;
+    }
+
+    if (phase === "benchmark-finished") {
+      startProgress.setAttribute("aria-busy", "false");
+      startProgressText.textContent = benchmarkMessage(
+        "msg.benchmark_stage_finishing_up.1d20",
+      );
+      startProgressDescription.textContent = benchmarkMessage(
+        "msg.benchmark_getting_ready.1d20",
+      );
+      return;
+    }
+
+    if (phase === "benchmark-skipped") {
+      windowsLinuxFirstStartBenchmarkSkipped = true;
+      startProgressText.textContent = benchmarkMessage(
+        "msg.benchmark_skipped_title.1d20",
+      );
+      startProgressDescription.textContent = benchmarkMessage(
+        "msg.benchmark_skipped_description.1d20",
+      );
+      startProgress.setAttribute("aria-busy", "false");
+      return;
+    }
+
+    startProgress.setAttribute("aria-busy", "true");
+    startProgressText.textContent = benchmarkMessage(
+      "msg.benchmark_getting_ready.1d20",
+    );
+    startProgressDescription.textContent = benchmarkMessage(
+      "msg.benchmark_intro_finding.1d22",
+    );
+  },
+).catch((error) => {
+  console.warn("[RDT Connect] First-start progress subscription failed:", error);
+});
+
+firstStartConfirmationButton.addEventListener("click", async () => {
+  if (
+    !windowsLinuxFirstStartAwaitingConfirmation
+    || firstStartConfirmationButton.disabled
+    || !isWindowsOrLinuxRuntime()
+  ) {
+    return;
+  }
+
+  firstStartConfirmationButton.disabled = true;
+  try {
+    const confirmed = await invoke<boolean>("confirm_first_start", {
+      model: modelSelect.value,
+    });
+    if (!confirmed) {
+      throw new Error("The first-start recommendation is no longer awaiting confirmation.");
+    }
+    windowsLinuxFirstStartAwaitingConfirmation = false;
+    firstStartConfirmationPanel.classList.add("hidden");
+    startProgressText.textContent = benchmarkMessage("msg.benchmark_first_start_starting.1d20");
+    startProgressDescription.textContent = benchmarkMessage("msg.benchmark_getting_ready.1d20");
+    startProgress.setAttribute("aria-busy", "true");
+  } catch (error) {
+    firstStartConfirmationButton.disabled = false;
+    showNotice(benchmarkMessage("msg.benchmark_first_start_error.1d20"), "error");
+  }
+});
+
+firstStartStartNowButton.addEventListener("click", async () => {
+  if (
+    !windowsLinuxFirstStartStartNowAvailable
+    || firstStartStartNowButton.disabled
+    || !isWindowsOrLinuxRuntime()
+  ) {
+    return;
+  }
+
+  firstStartStartNowButton.disabled = true;
+  try {
+    const accepted = await invoke<boolean>("start_now_first_start");
+    if (!accepted) {
+      throw new Error("The first-start benchmark can no longer be cancelled.");
+    }
+    windowsLinuxFirstStartStartNowAvailable = false;
+    firstStartStartNowButton.classList.add("hidden");
+    startProgressText.textContent = benchmarkMessage("msg.benchmark_first_start_starting.1d20");
+    startProgressDescription.textContent = benchmarkMessage("msg.benchmark_getting_ready.1d20");
+    startProgress.setAttribute("aria-busy", "true");
+  } catch (error) {
+    firstStartStartNowButton.disabled = false;
+    showNotice(benchmarkMessage("msg.benchmark_first_start_error.1d20"), "error");
+  }
+});
+
 const aboutCompanyLink = $("about-company-link") as HTMLAnchorElement;
 const aboutYoutubeButton = $("about-youtube-button") as HTMLButtonElement;
 const aboutBusinessContactLink = $("about-business-contact-link") as HTMLAnchorElement;
@@ -1292,75 +1569,16 @@ const openButton = $("open-button") as HTMLButtonElement;
 const browserSelect = $("browser-select") as HTMLSelectElement;
 const footerServerStatusDot = $("footer-server-status-dot");
 const headerServerStatusDot = $("header-server-status-dot");
-const setupRemoteButton = $("setup-remote") as HTMLButtonElement;
 const generateQrButton = $("generate-qr") as HTMLButtonElement;
+const generateQrTooltipWrap = $("generate-qr-tooltip-wrap") as HTMLElement;
+const generateQrTooltip = $("generate-qr-tooltip") as HTMLElement;
 const copyLinkButton = $("copy-link") as HTMLButtonElement;
-const qrPrimaryActions = document.querySelector<HTMLElement>(".qr-primary-actions");
-const qrPrimaryActionsColumn = qrPrimaryActions?.parentElement ?? null;
-let qrCopyLinkWrapFrame: number | null = null;
-
-// Measure a hidden copy of the unmodified flex row. The measurement never
-// depends on the expanded Copy link button, so changing its width cannot
-// change the result and cannot create a ResizeObserver feedback loop.
-const updateQrCopyLinkWrapState = () => {
-  if (!qrPrimaryActions || !qrPrimaryActionsColumn || !qrPrimaryActions.isConnected) return;
-
-  const naturalRow = document.createElement("div");
-  naturalRow.className = qrPrimaryActions.className;
-  naturalRow.classList.remove("copy-link-wrapped");
-  naturalRow.setAttribute("aria-hidden", "true");
-
-  const rowStyle = window.getComputedStyle(qrPrimaryActions);
-  Object.assign(naturalRow.style, {
-    position: "absolute",
-    left: "0",
-    top: "0",
-    width: rowStyle.width,
-    margin: "0",
-    visibility: "hidden",
-    pointerEvents: "none",
-    zIndex: "-1",
-  });
-
-  const naturalGenerateButton = generateQrButton.cloneNode(true) as HTMLButtonElement;
-  const naturalCopyButton = copyLinkButton.cloneNode(true) as HTMLButtonElement;
-  naturalRow.append(naturalGenerateButton, naturalCopyButton);
-  qrPrimaryActionsColumn.append(naturalRow);
-
-  try {
-    const generateTop = naturalGenerateButton.getBoundingClientRect().top;
-    const copyTop = naturalCopyButton.getBoundingClientRect().top;
-    const wouldWrap = copyTop > generateTop + 1;
-    qrPrimaryActions.classList.toggle("copy-link-wrapped", wouldWrap);
-  } finally {
-    naturalRow.remove();
-  }
-};
-
-const scheduleQrCopyLinkWrapUpdate = () => {
-  if (qrCopyLinkWrapFrame !== null) return;
-  qrCopyLinkWrapFrame = window.requestAnimationFrame(() => {
-    qrCopyLinkWrapFrame = null;
-    updateQrCopyLinkWrapState();
-  });
-};
-
-if (qrPrimaryActions && qrPrimaryActionsColumn) {
-  if (typeof ResizeObserver !== "undefined") {
-    const qrCopyLinkResizeObserver = new ResizeObserver(
-      scheduleQrCopyLinkWrapUpdate,
-    );
-    // Observe the containing column only, never the buttons whose widths change.
-    qrCopyLinkResizeObserver.observe(qrPrimaryActionsColumn);
-  }
-  window.addEventListener("resize", scheduleQrCopyLinkWrapUpdate, { passive: true });
-  appInterfaceScaleSelect.addEventListener("change", scheduleQrCopyLinkWrapUpdate);
-  scheduleQrCopyLinkWrapUpdate();
-}
 const qrImage = $("pairing-qr") as HTMLImageElement;
+const qrFrame = $("qr-frame");
 const qrPlaceholder = $("qr-placeholder");
 const qrStatus = $("qr-status");
 const qrCountdown = $("qr-countdown");
+const qrCountdownProgress = $("qr-countdown-progress") as HTMLProgressElement;
 const pendingList = $("pending-list");
 const deviceList = $("device-list");
 const remoteState = $("remote-state");
@@ -1556,7 +1774,8 @@ async function loadDiagnostics(copyReport = false, source: "developer" | "remote
         remoteReport = `${remoteSummary}\nNo raw CLI output, hostnames, or tokens are included in this panel.`;
       }
     }
-    const completeReport = `${report}\n\n===== TAILSCALE CLI / SERVE DIAGNOSTICS (read-only) =====\n${remoteReport}`;
+    const localizationReport = getLocalizationDiagnostics();
+    const completeReport = `${report}\n\n===== NATIVE LANGUAGE SWITCH DIAGNOSTICS =====\n${localizationReport}\n\n===== TAILSCALE CLI / SERVE DIAGNOSTICS (read-only) =====\n${remoteReport}`;
     diagnosticsOutput.textContent = completeReport;
     remoteDiagnosticsSummary.textContent = remoteSummary;
     remoteDiagnosticsOutput.textContent = remoteReport;
@@ -1584,7 +1803,10 @@ async function loadDiagnostics(copyReport = false, source: "developer" | "remote
   }
 }
 
-async function refreshBenchmarkDiagnostics(copyReport = false): Promise<void> {
+async function refreshBenchmarkDiagnostics(
+  action: "initial" | "refresh" | "copy" = "initial"
+): Promise<void> {
+  const copyReport = action === "copy";
   benchmarkDiagnosticsRefreshButton.disabled = true;
   benchmarkDiagnosticsCopyButton.disabled = true;
   try {
@@ -1596,9 +1818,25 @@ async function refreshBenchmarkDiagnostics(copyReport = false): Promise<void> {
     benchmarkDiagnosticsOutput.textContent = attempts.length
       ? serialized
       : translateKey("msg.no_benchmark_attempts_recorded.1d30", {}, getActiveLocale());
+
     if (copyReport) {
-      await navigator.clipboard.writeText(serialized);
-      showNotice(translateKey("msg.copied.8d525e5f", {}, getActiveLocale()), "good");
+      try {
+        await navigator.clipboard.writeText(serialized);
+        showButtonFeedback(benchmarkDiagnosticsCopyButton);
+      } catch (error) {
+        showNotice(
+          translateKey(
+            "msg.could_not_copy_activity_error.9bc99bf3",
+            { error: formatHardwareDeviceText(String(error)) },
+            getActiveLocale()
+          ),
+          "error"
+        );
+      }
+    } else if (action === "refresh") {
+      const refreshLabel = benchmarkDiagnosticsRefreshButton.textContent?.trim()
+        || translateKey("msg.refresh_benchmark_diagnostics.1d30", {}, getActiveLocale());
+      showButtonFeedback(benchmarkDiagnosticsRefreshButton, refreshLabel);
     }
   } catch {
     benchmarkDiagnosticsOutput.textContent = translateKey(
@@ -1612,11 +1850,19 @@ async function refreshBenchmarkDiagnostics(copyReport = false): Promise<void> {
     benchmarkDiagnosticsCopyButton.disabled = false;
   }
 }
-benchmarkDiagnosticsRefreshButton.addEventListener("click", () => void refreshBenchmarkDiagnostics());
-benchmarkDiagnosticsCopyButton.addEventListener("click", () => void refreshBenchmarkDiagnostics(true));
+benchmarkDiagnosticsRefreshButton.addEventListener("click", () => void refreshBenchmarkDiagnostics("refresh"));
+benchmarkDiagnosticsCopyButton.addEventListener("click", () => void refreshBenchmarkDiagnostics("copy"));
 void refreshBenchmarkDiagnostics();
 
-runDiagnosticsButton.addEventListener("click", () => void loadDiagnostics(false));
+  runDiagnosticsButton.addEventListener("click", () => {
+    const confirmation = translateKey(
+      "msg.run_read_only_remote_access_diagnostics_no_a.0f9a9c06",
+      {},
+      getActiveLocale(),
+    );
+    if (!window.confirm(confirmation)) return;
+    void loadDiagnostics(false);
+  });
 copyDiagnosticsButton.addEventListener("click", () => void loadDiagnostics(true));
 remoteRunDiagnosticsButton.addEventListener("click", () => void loadDiagnostics(false, "remote"));
 remoteCopyDiagnosticsButton.addEventListener("click", () => void loadDiagnostics(true, "remote"));
@@ -1635,8 +1881,10 @@ copyEndpointButton.addEventListener("click", async () => {
   } catch (error) { showNotice(translateKey("msg.could_not_copy_address_error.5ef57c80", { error: formatHardwareDeviceText(String(error)) }, getActiveLocale()), "error"); }
 });
 copyRemoteUrlButton.addEventListener("click", async () => {
-  const url = remoteUrlValue.textContent?.trim() || "";
-  if (!url || !/^https:\/\//i.test(url)) return;
+  if (!await remoteReadiness.ensureFresh()) return;
+  const readiness = remoteReadiness.state();
+  const url = readiness.kind === "ready" ? canonicalPrivateOrigin(readiness.origin) : "";
+  if (!url || !readiness.copyUrlEnabled) return;
   try {
     await navigator.clipboard.writeText(url);
     showButtonFeedback(copyRemoteUrlButton, translateKey("msg.copied.8d525e5f", {}, getActiveLocale()));
@@ -1845,14 +2093,130 @@ const inferenceDevicePreferenceReady = invoke<string>("get_inference_device_pref
 /* RDT_INFERENCE_DEVICE_UI_END */
 type ActivityEntry = { at: number; kind: string; message: string };
 const activityEntries: ActivityEntry[] = [];
-let tailscale: TailscaleStatus = {};
 let pairingQr: PairingQr | null = null;
 let pairingQrConsumed = false;
+let pairingQrIssuedAtSeconds = 0;
+let pairingQrLifetimeSeconds = 0;
 let knownPendingRequestIds = new Set<string>();
+let pairRequestsInFlight: Promise<boolean> | null = null;
+let pairRequestsInFlightQr: PairingQr | null = null;
+const pairRequestsGuard = new LatestRequestGuard<PairingQr | null>();
 let remotePoll: number | null = null;
 let busy = false;
+let pairingQrIdentity = "";
+const pendingPairingRetirementCodes = new Set<string>();
+let pairingRetirementChain: Promise<void> = Promise.resolve();
+async function flushPairingRetirements(): Promise<void> {
+  for (const code of [...pendingPairingRetirementCodes]) {
+    await invoke("retire_pairing_qr", { code });
+    pendingPairingRetirementCodes.delete(code);
+  }
+}
+async function ensurePairingRetirements(): Promise<void> {
+  await pairingRetirementChain.catch(() => undefined);
+  try {
+    await flushPairingRetirements();
+  } catch {
+    const message = translateKey("msg.the_backend_returned_an_error.7feda66a", {}, getActiveLocale());
+    showNotice(message, "warning");
+    throw new Error(message);
+  }
+  if (pendingPairingRetirementCodes.size) {
+    const message = translateKey("msg.the_backend_returned_an_error.7feda66a", {}, getActiveLocale());
+    showNotice(message, "warning");
+    throw new Error(message);
+  }
+}
+const remoteReadiness = new RemoteReadinessController({
+  getBackend: () => ({ running: backend.running, pid: backend.pid, port: backend.port }),
+  getServerOp: () => { try { return serverOperation; } catch { return null; } },
+  getBusy: () => busy,
+  fetchStatus: () => invoke<TailscaleStatus>("get_tailscale_status"),
+  runSetup: () => invoke<TailscaleStatus>("enable_private_access"),
+  now: () => Date.now(),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (handle) => window.clearTimeout(handle as number),
+  onChange: () => renderRemoteStatus(),
+});
+function currentPairingLink(): PairingLink | null {
+  return pairingQr ? { origin: pairingQr.origin, identity: pairingQrIdentity, expiresAt: pairingQr.expiresAt, consumed: pairingQrConsumed, url: pairingQr.pairingUrl } : null;
+}
 function pairingQrUsable() {
-  return Boolean(pairingQr && !pairingQrConsumed && Date.now() / 1000 < pairingQr.expiresAt);
+  return pairingLinkValid(remoteReadiness.state(), currentPairingLink(), Date.now() / 1000);
+}
+/** Immediately and completely discard a minted pairing link (UI + memory). */
+function retirePairingQr(notify = true) {
+  if (!pairingQr) return;
+  const fragment = pairingUrlOrigin(pairingQr.pairingUrl) ? new URL(pairingQr.pairingUrl).hash.slice(1) : "";
+  if (/^[A-Za-z0-9_-]{32,160}$/.test(fragment)) {
+    pendingPairingRetirementCodes.add(fragment);
+    pairingRetirementChain = pairingRetirementChain.catch(() => undefined).then(() => flushPairingRetirements());
+    void pairingRetirementChain.catch(() => {
+      showNotice(translateKey("msg.the_backend_returned_an_error.7feda66a", {}, getActiveLocale()), "warning");
+    });
+  }
+  pairingQr = null; pairingQrConsumed = false; pairingQrIdentity = "";
+  pairingQrIssuedAtSeconds = 0;
+  pairingQrLifetimeSeconds = 0;
+  qrImage.removeAttribute("src"); qrImage.classList.add("hidden"); qrPlaceholder.classList.remove("hidden");
+  qrExpandedOverlay.classList.add("hidden"); qrExpandedImage.removeAttribute("src");
+  qrCountdown.textContent = ""; qrExpandedCountdown.textContent = "";
+  qrCountdownProgress.value = 0;
+  qrCountdownProgress.hidden = true;
+  qrCountdownProgress.setAttribute("aria-valuetext", "No active QR code");
+  qrStatus.textContent = ""; qrStatus.classList.add("hidden");
+  if (notify) showNotice(translateKey("msg.remote_pairing_link_retired.1d48", {}, getActiveLocale()), "info");
+}
+
+function pairingQrImageVisible() {
+  const imageSource = qrImage.currentSrc || qrImage.getAttribute("src") || "";
+  return Boolean(
+    pairingQr?.qrDataUrl &&
+    imageSource &&
+    !qrImage.classList.contains("hidden")
+  );
+}
+
+function updatePairingQrControls() {
+  const visible = pairingQrImageVisible();
+  // There is one QR action only. Clicking it again retires the old single-use
+  // code and creates a fresh one; do not expose a second Refresh/Regenerate button.
+  generateQrButton.textContent = translateKey(
+    "msg.generate_qr.b8192405",
+    {},
+    getActiveLocale(),
+  );
+  expandQrButton.disabled = busy || !visible || pairingQrConsumed || !pairingQrUsable();
+  copyLinkButton.disabled = busy || !pairingQrUsable();
+}
+
+function remoteMessage(r: Readiness): string {
+  if (r.kind === "ready" && r.busy) return translateKey("msg.remote_busy_operation.1d48", {}, getActiveLocale());
+  return translateKey(r.messageKey, {}, getActiveLocale());
+}
+
+function updateGenerateQrAvailability(_locked = busy) {
+  const r = remoteReadiness.state();
+  // Generate QR is the one user action that provisions and verifies the route.
+  // It must remain available while a running backend still needs route setup.
+  const disabled =
+    !backend.running ||
+    r.kind === "server_starting" ||
+    r.kind === "server_stopping" ||
+    _locked ||
+    r.busy;
+  const reason = disabled ? remoteMessage(r) : "";
+  generateQrButton.disabled = disabled;
+  generateQrButton.title = disabled ? reason : "";
+  generateQrTooltip.textContent = disabled ? reason : "";
+  generateQrTooltip.setAttribute("aria-hidden", disabled ? "false" : "true");
+  generateQrTooltipWrap.dataset.disabled = disabled ? "true" : "false";
+  generateQrTooltipWrap.tabIndex = disabled ? 0 : -1;
+  generateQrTooltipWrap.setAttribute("aria-disabled", disabled ? "true" : "false");
+  generateQrTooltipWrap.setAttribute("aria-label", disabled
+    ? translateKey("msg.remote_qr_unavailable_label.1d48", { reason }, getActiveLocale())
+    : translateKey("msg.remote_qr_available_label.1d48", {}, getActiveLocale()));
+  generateQrTooltipWrap.setAttribute("title", disabled ? reason : "");
 }
 
 // Browser choices are discovered by the native layer and persisted as a preference.
@@ -2486,7 +2850,7 @@ function setBusy(value: boolean) {
     ? "Stop the server before changing this. Other apps are never stopped automatically."
     : translateKey("msg.takes_effect_the_next_time_the_server_starts.10233561", {}, getActiveLocale());
   copyEndpointButton.disabled = value || !backend.running;
-  copyRemoteUrlButton.disabled = value || !tailscale.ready || !String(tailscale.public_url || "").startsWith("https://");
+  copyRemoteUrlButton.disabled = value || !remoteReadiness.state().copyUrlEnabled;
   toggleTokenButton.disabled = value;
   copyTokenButton.disabled = value;
   openButton.disabled = value || !browserPreflightPassed();
@@ -2512,10 +2876,9 @@ function setBusy(value: boolean) {
   syncModelSwitchControl();
   updateSettingsLockHelp();
   localHttpsQuickSetupButton.disabled = value || backend.running;
-  setupRemoteButton.disabled = value;
-  generateQrButton.disabled = value || !backend.running || !tailscale.ready;
+  updateGenerateQrAvailability(value);
   copyLinkButton.disabled = value || !pairingQr?.pairingUrl || !pairingQrUsable();
-  expandQrButton.disabled = value || !pairingQr?.qrDataUrl || !pairingQrUsable();
+  expandQrButton.disabled = value || !pairingQrImageVisible();
 }
 function fmtTime(seconds: number | undefined) {
   if (!seconds || !Number.isFinite(seconds)) return "Not yet used";
@@ -2538,13 +2901,18 @@ function clearRecoveredStartupErrorIfRunning(): void {
 }
 
 async function refreshBackendStatus(silent = true) {
+  const request = backendStatusRefreshGuard.begin(backend);
   try {
-    const previous = backend;
     const next = await invoke<BackendStatus>("get_backend_status");
+    // A newer poll or a direct Start/Stop result may have replaced this snapshot.
+    // Never let this older response, or its error path, overwrite newer state.
+    if (!backendStatusRefreshGuard.isCurrent(request, backend)) return;
+    const previous = backend;
     const identityChanged = previous.running !== next.running || previous.pid !== next.pid || previous.port !== next.port;
     const changed = (["running", "pid", "port", "model", "localUrl", "logPath", "appliedInferenceDevicePreference"] as const)
       .some((key) => previous[key] !== next[key]);
     backend = next;
+    if (identityChanged) remoteReadiness.backendChanged();
     if (!next.running) appliedInferenceDevicePreference = null;
     else if (next.appliedInferenceDevicePreference !== null) {
       appliedInferenceDevicePreference = next.appliedInferenceDevicePreference;
@@ -2557,7 +2925,7 @@ async function refreshBackendStatus(silent = true) {
     else renderConnectionStatus();
     if (backend.running && !silent && changed) showNotice(translateKey("msg.the_local_whisper_backend_is_ready.da81efea", {}, getActiveLocale()), "good");
   } catch (e) {
-    if (!silent) showNotice(String(e), "error");
+    if (backendStatusRefreshGuard.isCurrent(request, backend) && !silent) showNotice(String(e), "error");
   }
 }
 function renderConnectionStatus() {
@@ -2949,9 +3317,9 @@ function updateSettingsLockHelp() {
     [chooseTlsKeyButton, "Choose the matching private key file."],
     [chooseTlsCaButton, "Choose the root CA used to trust this certificate."],
     [linkTlsButton, "Link and validate the selected certificate and matching key."],
-    [trustTlsButton, "Add the selected root CA to this Mac's login Keychain."],
+    [trustTlsButton, platformLocalTrustStoreTooltip()],
     [removeTlsTrustButton, "Remove only HTTPS trust entries previously added by RDT Connect."],
-    [deleteRdtModelsButton, "Delete only supported RDT Connect MLX Whisper cache entries; other repositories remain untouched."],
+    [deleteRdtModelsButton, "Delete only RDT Connect model cache entries; other repositories remain untouched."],
   ];
   for (const [element, title] of titledControls) element.title = stopServerSettingTitle(title);
   for (const element of Array.from(modelStorageLocationsEl.querySelectorAll<HTMLButtonElement>("button"))) {
@@ -2964,7 +3332,7 @@ function updateSettingsLockHelp() {
     ? stopServerSettingTitle("Finish or cancel active downloads before deleting cached models.")
     : modelDownloadBusy
       ? "Finish or cancel the active model download to use this feature. Other model repositories are not touched."
-      : "Delete only the supported RDT Connect MLX Whisper cache entries; other repositories are not touched.";
+      : "Delete only supported RDT Connect Whisper model cache entries; other model repositories are not touched.";
   transportHttpsInput.disabled = locked;
   transportHttpInput.disabled = locked;
   transportHttpsInput.title = stopServerSettingTitle(translateKey("msg.use_https_with_a_valid_trusted_certificate.d876b6f6", {}, getActiveLocale()));
@@ -3273,9 +3641,7 @@ function renderModelDownloadUI() {
 
   if (cached && !readyFeedback) {
     modelDownloadTitle.textContent = translateKey("msg.model_ready_to_use.6839ae20", {}, getActiveLocale());
-    modelDownloadDetail.textContent = developerDetails
-      ? translateKey("msg.selectedmodel_is_available_in_destination_se.71540306", { selectedModel: friendlyModelName(selectedModel), destination: destination, settingsHint: settingsHint }, getActiveLocale())
-      : translateKey("msg.selectedmodel_verified_and_available.c595e479", { selectedModel: friendlyModelName(selectedModel) }, getActiveLocale());
+    modelDownloadDetail.textContent = translateKey("msg.selectedmodel_is_available_in_destination_se.71540306", { selectedModel: friendlyModelName(selectedModel), destination: destination, settingsHint: settingsHint }, getActiveLocale());
     modelDownloadStatusEl.textContent = translateKey("msg.no_download_needed_the_server_can_use_this_l.ebbde0dc", {}, getActiveLocale());
   } else if (failed) {
     modelDownloadTitle.textContent = active ? translateKey("msg.download_needs_attention.7b00d3be", {}, getActiveLocale()) : translateKey("msg.download_needs_attention.7b00d3be", {}, getActiveLocale());
@@ -3301,9 +3667,7 @@ function renderModelDownloadUI() {
     modelDownloadStatusEl.textContent = download?.message || translateKey("msg.preparing_the_download.bb238b3c", {}, getActiveLocale());
   } else if (complete && download && cached) {
     modelDownloadTitle.textContent = translateKey("msg.model_ready_to_use.6839ae20", {}, getActiveLocale());
-    modelDownloadDetail.textContent = developerDetails
-      ? translateKey("msg.selectedmodel_selectedmodel2_saved_to_destin.3ee2e3e7", { selectedModel: friendlyModelName(selectedModel), selectedModel2: approximateModelSizeLabel(selectedModel), destination: destination, settingsHint: settingsHint }, getActiveLocale())
-      : translateKey("msg.selectedmodel_verified_and_ready.cb9993c0", { selectedModel: friendlyModelName(selectedModel) }, getActiveLocale());
+    modelDownloadDetail.textContent = translateKey("msg.selectedmodel_is_available_in_destination_se.71540306", { selectedModel: friendlyModelName(selectedModel), destination: destination, settingsHint: settingsHint }, getActiveLocale());
     modelDownloadStatusEl.textContent = download.message;
   } else {
     modelDownloadTitle.textContent = translateKey("msg.get_this_model_ready.d07c0483", {}, getActiveLocale());
@@ -3940,96 +4304,209 @@ async function refreshOrphanedBackendStatus(showErrors = false) {
   }
 }
 
-async function refreshRemoteStatus(showErrors = false) {
-  if (!backend.running) {
-    tailscale = {};
-    renderRemoteStatus();
-    return;
-  }
-  try {
-    tailscale = await invoke<TailscaleStatus>("get_tailscale_status");
-    renderRemoteStatus();
-  } catch (e) {
-    tailscale = { available: false, ready: false, message: String(e) };
-    renderRemoteStatus();
-    if (showErrors) showNotice(String(e), "error");
-  }
+async function refreshRemoteStatus(_showErrors = false) {
+  await remoteReadiness.refresh();
 }
 function renderRemoteStatus() {
-  const url = String(tailscale.public_url || "");
-  const privateUrlReady = Boolean(tailscale.ready && /^https:\/\//i.test(url));
-  remoteState.textContent = privateUrlReady
-    ? ""
-    : (tailscale.message || (backend.running ? translateKey("msg.check_tailscale_to_configure_private_https_a.2c942b1f", {}, getActiveLocale()) : translateKey("msg.start_the_local_server_first.2f7c0df0", {}, getActiveLocale())));
-  remoteState.className = `remote-state ${privateUrlReady ? "hidden" : !backend.running ? "warning" : ""}`;
-  setupRemoteButton.textContent = tailscale.ready ? translateKey("msg.refresh_private_access.978c0605", {}, getActiveLocale()) : translateKey("msg.set_up_remote_access.aab18c87", {}, getActiveLocale());
-  remoteActionHelp.textContent = !backend.running
-    ? translateKey("msg.start_the_local_server_first_this_does_not_e.9ed0d79f", {}, getActiveLocale())
-    : !tailscale.ready
-      ? translateKey("msg.make_sure_tailscale_is_installed_and_connect.8400059a", {}, getActiveLocale())
-      : !pairingQr
-        ? translateKey("msg.copy_the_private_url_for_manual_setup_or_gen.9060ab93", {}, getActiveLocale())
-        : translateKey("msg.the_pairing_qr_is_single_use_expires_automat.f9e19abb", {}, getActiveLocale());
-  generateQrButton.disabled = busy || !backend.running || !tailscale.ready;
-  if (tailscale.ready && url && /^https:\/\//i.test(url)) {
-    remoteUrlValue.textContent = url;
+  const r = remoteReadiness.state();
+  // Retire the exact backend code if readiness, origin or backend identity changes,
+  // including a code already scanned but still awaiting operator approval.
+  if (pairingQr && (r.kind !== "ready" || r.identity !== pairingQrIdentity || r.origin !== pairingQr.origin)) retirePairingQr();
+  const message = remoteMessage(r);
+  const showState = r.kind !== "ready";
+  remoteState.textContent = showState ? message : "";
+  remoteState.className = `remote-state ${showState ? (r.kind.startsWith("server_") || r.kind === "tailscale_unavailable" ? "warning" : "") : "hidden"}`;
+  remoteActionHelp.textContent = r.kind === "ready"
+    ? translateKey(pairingQr ? "msg.the_pairing_qr_is_single_use_expires_automat.f9e19abb" : "msg.copy_the_private_url_for_manual_setup_or_gen.9060ab93", {}, getActiveLocale())
+    : "";
+  remoteActionHelp.classList.toggle("hidden", r.kind !== "ready");
+  if (r.kind === "ready") {
+    remoteUrlValue.textContent = r.origin;
     $("remote-url-row").classList.remove("hidden");
-    copyRemoteUrlButton.disabled = busy;
   } else {
     remoteUrlValue.textContent = "";
     $("remote-url-row").classList.add("hidden");
-    copyRemoteUrlButton.disabled = true;
   }
-  setBusy(busy);
+  copyRemoteUrlButton.disabled = busy || !r.copyUrlEnabled;
+  updatePairingQrControls();
+  updateGenerateQrAvailability(busy);
 }
 
-async function loadPairRequests() {
-  try {
-    const result = await invoke<{ requests: PairRequest[] }>("list_pair_requests");
-    const incoming = Array.isArray(result.requests) ? result.requests : [];
-    const hasNewRequest = incoming.some((request) => !knownPendingRequestIds.has(request.id));
-    const qrWasUsed = Boolean(hasNewRequest && pairingQrUsable());
-    if (qrWasUsed) {
-      // A phone has submitted a request with the single-use QR. Hide the overlay
-      // immediately so Approve/Deny become available, and visually retire that QR.
-      qrExpandedOverlay.classList.add("hidden");
-      markPairingQrUsed();
+async function loadPairRequests(): Promise<boolean> {
+  const qrWhenCalled = pairingQr;
+
+  if (pairRequestsInFlight) {
+    const pending = pairRequestsInFlight;
+    const pendingQr = pairRequestsInFlightQr;
+    const previousResult = await pending.catch(() => false);
+
+    if (pendingQr === qrWhenCalled && pairingQr === qrWhenCalled) {
+      return previousResult;
     }
-    knownPendingRequestIds = new Set(incoming.map((request) => request.id));
-    clearChildren(pendingList);
-    if (!incoming.length) {
-      pendingList.appendChild(emptyMessage("No pending requests. When a phone scans your QR, approve it here."));
-      return;
+
+    // Another waiter may already have started the poll for the newer QR.
+    const newerPoll = pairRequestsInFlight;
+    if (newerPoll) return newerPoll;
+  }
+
+  const existingPoll = pairRequestsInFlight;
+  if (existingPoll) return existingPoll;
+
+  const observedQr = pairingQr;
+  const ticket = pairRequestsGuard.begin(observedQr);
+
+  const operation = (async (): Promise<boolean> => {
+    try {
+      const result = await invoke<{ requests: PairRequest[] }>("list_pair_requests");
+
+      if (!pairRequestsGuard.isCurrent(ticket, pairingQr)) return false;
+
+      const incoming = Array.isArray(result.requests) ? result.requests : [];
+
+      // created_at is Unix seconds written by time.time() when the backend
+      // redeems a QR. The backend and this desktop app run on the same machine.
+      // This prevents a delayed request from a retired QR being attributed to
+      // a newly generated QR.
+      const newlyArrivedRequest = observedQr
+        ? incoming.find((request) =>
+            !knownPendingRequestIds.has(request.id) &&
+            Number.isFinite(request.created_at) &&
+            request.created_at >= pairingQrIssuedAtSeconds &&
+            request.created_at < observedQr.expiresAt
+          ) ?? null
+        : null;
+
+      const qrWasUsed = Boolean(
+        observedQr &&
+        pairingQr === observedQr &&
+        newlyArrivedRequest &&
+        pairingQrUsable()
+      );
+
+      if (qrWasUsed && observedQr) {
+        qrExpandedOverlay.classList.add("hidden");
+        markPairingQrUsed(observedQr);
+      }
+
+      knownPendingRequestIds = new Set(incoming.map((request) => request.id));
+      clearChildren(pendingList);
+
+      if (!incoming.length) {
+        pendingList.appendChild(
+          emptyMessage("No pending requests. When a phone scans your QR, approve it here."),
+        );
+        return true;
+      }
+
+      for (const request of incoming) {
+        const item = document.createElement("div");
+        item.className = "list-item";
+
+        const copy = document.createElement("div");
+        copy.className = "list-copy";
+
+        const title = document.createElement("div");
+        title.className = "list-title";
+        title.textContent =
+          request.device_label || translateKey("msg.unknown_browser.7bcdf756", {}, getActiveLocale());
+
+        const details = document.createElement("div");
+        details.className = "list-details";
+        details.textContent = translateKey(
+          "msg.browser_expires_expires_at.60f297eb",
+          {
+            browser: shortAgent(
+              request.user_agent || translateKey("msg.browser.d31de1a5", {}, getActiveLocale()),
+            ),
+            expires_at: fmtTime(request.expires_at),
+          },
+          getActiveLocale(),
+        );
+        copy.append(title, details);
+
+        const actions = document.createElement("div");
+        actions.className = "list-actions";
+
+        const approve = document.createElement("button");
+        approve.className = "mini-button approve";
+        approve.textContent = translateKey("msg.approve.6007acbe", {}, getActiveLocale());
+
+        if (qrWasUsed && request.id === newlyArrivedRequest?.id) {
+          approve.dataset.qrApprovalTarget = "true";
+        }
+
+        approve.addEventListener("click", async () => runAction(async () => {
+          await invoke("approve_pair_request", { requestId: request.id });
+          showNotice(translateKey("msg.browser_approved.18f698ae", {}, getActiveLocale()), "good");
+          await refreshDeviceLists();
+        }));
+
+        const deny = document.createElement("button");
+        deny.className = "mini-button deny";
+        deny.textContent = translateKey("msg.deny.05a2d733", {}, getActiveLocale());
+
+        deny.addEventListener("click", async () => runAction(async () => {
+          await invoke("deny_pair_request", { requestId: request.id });
+          showNotice(translateKey("msg.pairing_request_denied.4ba7cb73", {}, getActiveLocale()), "info");
+          await refreshDeviceLists();
+        }));
+
+        actions.append(approve, deny);
+        item.append(copy, actions);
+        pendingList.appendChild(item);
+      }
+
+      if (qrWasUsed) {
+        const targetApprove = pendingList.querySelector<HTMLButtonElement>(
+          'button[data-qr-approval-target="true"]',
+        );
+        const targetDeny = targetApprove?.parentElement?.querySelector<HTMLButtonElement>(
+          "button.deny",
+        );
+
+        if (targetApprove) {
+          window.requestAnimationFrame(() => {
+            if (!targetApprove.isConnected) return;
+
+            const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            targetApprove.scrollIntoView({
+              behavior: reduceMotion ? "auto" : "smooth",
+              block: "center",
+              inline: "nearest",
+            });
+            targetApprove.focus({ preventScroll: true });
+
+            if (!reduceMotion) {
+              for (const targetButton of [targetApprove, targetDeny]) {
+                if (!targetButton || targetButton.disabled) continue;
+                targetButton.classList.remove("qr-approval-attention");
+                void targetButton.offsetWidth;
+                targetButton.classList.add("qr-approval-attention");
+              }
+            }
+          });
+        }
+      }
+
+      return true;
+    } catch (error) {
+      if (!pairRequestsGuard.isCurrent(ticket, pairingQr)) return false;
+      pendingList.replaceChildren(emptyMessage("Could not load requests: " + String(error)));
+      return false;
     }
-    for (const request of incoming) {
-      const item = document.createElement("div"); item.className = "list-item";
-      const copy = document.createElement("div"); copy.className = "list-copy";
-      const title = document.createElement("div"); title.className = "list-title"; title.textContent = request.device_label || translateKey("msg.unknown_browser.7bcdf756", {}, getActiveLocale());
-      const details = document.createElement("div"); details.className = "list-details"; details.textContent = translateKey("msg.browser_expires_expires_at.60f297eb", { browser: shortAgent(request.user_agent || translateKey("msg.browser.d31de1a5", {}, getActiveLocale())), expires_at: fmtTime(request.expires_at) }, getActiveLocale());
-      copy.append(title, details);
-      const actions = document.createElement("div"); actions.className = "list-actions";
-      const approve = document.createElement("button"); approve.className = "mini-button approve"; approve.textContent = translateKey("msg.approve.6007acbe", {}, getActiveLocale());
-      approve.addEventListener("click", async () => runAction(async () => {
-        await invoke("approve_pair_request", { requestId: request.id });
-        markPairingQrUsed();
-        showNotice(translateKey("msg.browser_approved.18f698ae", {}, getActiveLocale()), "good");
-        await refreshDeviceLists();
-      }));
-      const deny = document.createElement("button"); deny.className = "mini-button deny"; deny.textContent = translateKey("msg.deny.05a2d733", {}, getActiveLocale());
-      deny.addEventListener("click", async () => runAction(async () => {
-        await invoke("deny_pair_request", { requestId: request.id });
-        markPairingQrUsed();
-        showNotice(translateKey("msg.pairing_request_denied.4ba7cb73", {}, getActiveLocale()), "info");
-        await refreshDeviceLists();
-      }));
-      actions.append(approve, deny); item.append(copy, actions); pendingList.appendChild(item);
+  })();
+
+  let tracked: Promise<boolean>;
+  tracked = operation.finally(() => {
+    if (pairRequestsInFlight === tracked) {
+      pairRequestsInFlight = null;
+      pairRequestsInFlightQr = null;
     }
-    if (qrWasUsed) {
-      // Put keyboard focus on the first actionable approval control after the
-      // expanded QR has closed and the pending-request controls are rendered.
-      pendingList.querySelector<HTMLButtonElement>(".mini-button.approve")?.focus();
-    }
-  } catch (e) { pendingList.replaceChildren(emptyMessage(`Could not load requests: ${String(e)}`)); }
+  });
+
+  pairRequestsInFlight = tracked;
+  pairRequestsInFlightQr = observedQr;
+  return tracked;
 }
 async function loadDevices() {
   try {
@@ -4146,6 +4623,7 @@ async function startSelectedBackendModel(
         backend = await invoke<BackendStatus>("start_backend", {
           model: modelSelect.value,
           preferredPort: startPort,
+          showFirstStartUi: isWindowsOrLinuxRuntime(),
         });
         startedBackendHere = true;
       }
@@ -4309,7 +4787,7 @@ startButton.addEventListener("click", async () => {
     setBusy(false);
     return;
   }
-  if (!wasRunning && precheckedStartupCache?.modelCached && (!isFirstRunHardwareOptimizationResolved() || isQaFirstRunHardwareOptimizationArmed())) {
+  if (!wasRunning && !isWindowsOrLinuxRuntime() && precheckedStartupCache?.modelCached && (!isFirstRunHardwareOptimizationResolved() || isQaFirstRunHardwareOptimizationArmed())) {
     const https = await refreshLocalHttpsStatus(false);
     if (!https || https.mode !== "https" || !https.configured || !https.trusted) {
       showNotice("Set up and trust local HTTPS before the first hardware check. Then click Start Server again; RDT Connect will run the check automatically.", "warning");
@@ -4360,6 +4838,7 @@ startButton.addEventListener("click", async () => {
     modelSwitchTargetAfterStop = requestedModel;
   }
   serverOperation = wasRunning ? "stopping" : "starting";
+  renderRemoteStatus();
   startButton.classList.add(wasRunning ? "is-stopping" : "is-starting");
   startButton.setAttribute("aria-busy", "true");
   startProgress.classList.remove("hidden");
@@ -4376,8 +4855,15 @@ startButton.addEventListener("click", async () => {
     if (wasRunning) {
       await runAction(async () => {
         backend = await invoke<BackendStatus>("stop_backend");
-        pairingQr = null; qrImage.classList.add("hidden"); qrPlaceholder.classList.remove("hidden");
+        pairingQr = null; pairingQrIssuedAtSeconds = 0; pairingQrLifetimeSeconds = 0;
+        qrImage.removeAttribute("src"); qrImage.classList.add("hidden"); qrPlaceholder.classList.remove("hidden");
+        qrExpandedOverlay.classList.add("hidden"); qrExpandedImage.removeAttribute("src");
+        updatePairingQrControls();
         qrCountdown.textContent = "";
+        qrExpandedCountdown.textContent = "";
+        qrCountdownProgress.value = 0;
+        qrCountdownProgress.hidden = true;
+        qrCountdownProgress.setAttribute("aria-valuetext", "No active QR code");
         await refreshRemoteStatus();
         showNotice(translateKey("msg.local_server_stopped_its_managed_process_cle.2a3421b6", {}, getActiveLocale()), "warning");
       });
@@ -4395,6 +4881,7 @@ startButton.addEventListener("click", async () => {
         modelSelect.value = targetModel;
         modelSelect.dispatchEvent(new Event("change", { bubbles: true }));
         serverOperation = "starting";
+        renderRemoteStatus();
         startButton.classList.remove("is-stopping");
         startButton.classList.add("is-starting");
         startProgressText.textContent = translateKey("msg.starting_the_selected_model.4d384f5a", {}, getActiveLocale());
@@ -4421,11 +4908,24 @@ startButton.addEventListener("click", async () => {
         }
       }
     } else {
-      await startSelectedBackendModel(precheckedStartupCache ?? undefined);
+      const selectedModelStarted = await startSelectedBackendModel(precheckedStartupCache ?? undefined);
+      if (
+        selectedModelStarted
+        && backend.running
+        && isWindowsOrLinuxRuntime()
+        && windowsLinuxFirstStartBenchmarkSkipped
+      ) {
+        windowsLinuxFirstStartBenchmarkSkipped = false;
+        showNotice(
+          benchmarkMessage("msg.benchmark_skipped_description.1d20"),
+          "warning",
+        );
+      }
     }
   } finally {
     modelSwitchTargetAfterStop = null;
     serverOperation = null;
+    renderRemoteStatus();
     startButton.classList.remove("is-starting", "is-stopping");
     startButton.removeAttribute("aria-busy");
     startProgress.classList.add("hidden");
@@ -4543,6 +5043,37 @@ async function refreshAppBuildInfo() {
       const displayVersion = formatProductVersionLabel(info.version);
       headerVersionLabel.textContent = displayVersion;
       headerBuildId.textContent = info.buildId;
+      const timestampMatchesUtcFormat =
+        typeof info.builtAtUtc === "string" &&
+        /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$/.test(info.builtAtUtc);
+      const parsedBuildTimestamp = timestampMatchesUtcFormat
+        ? new Date(info.builtAtUtc)
+        : null;
+      if (
+        parsedBuildTimestamp &&
+        Number.isFinite(parsedBuildTimestamp.getTime()) &&
+        parsedBuildTimestamp.toISOString() === info.builtAtUtc
+      ) {
+        const formattedBuildTimestamp = parsedBuildTimestamp.toLocaleString(
+          getActiveLocale(),
+          {
+            timeZone: "UTC",
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+            second: "2-digit",
+          },
+        );
+        headerBuildTimestamp.textContent = translateKey(
+          "msg.build_timestamp_utc.1d53",
+          { timestamp: formattedBuildTimestamp },
+          getActiveLocale(),
+        );
+      } else {
+        headerBuildTimestamp.textContent = "";
+      }
       aboutVersionLabel.textContent = translateKey("msg.rdt_connect_app_version_label_build_build_id.62522b9b", { APP_VERSION_LABEL: displayVersion, BUILD_ID: info.buildId }, getActiveLocale());
       consumePendingUpdateSuccess(info.version, info.buildId);
     }
@@ -4733,7 +5264,46 @@ function canRunAutomaticUpdateCheck(): boolean {
     !updateInstalledAwaitingRelaunch;
 }
 
+let linuxUpdaterBundleTypePromise: ReturnType<typeof getBundleType> | null = null;
+
 function checkForApplicationUpdates(manual = false): Promise<void> {
+  if (!isTauri() || !isLinuxRuntime()) {
+    return checkForApplicationUpdatesWithSupportedBundle(manual);
+  }
+
+  if (!linuxUpdaterBundleTypePromise) {
+    linuxUpdaterBundleTypePromise = getBundleType().catch((error) => {
+      linuxUpdaterBundleTypePromise = null;
+      throw error;
+    });
+  }
+
+  return linuxUpdaterBundleTypePromise.then((bundleType) => {
+    // The current generic Linux feed publishes an AppImage. Never let a
+    // Debian, RPM, or unknown package consume that AppImage update.
+    if (bundleType === "appimage") {
+      return checkForApplicationUpdatesWithSupportedBundle(manual);
+    }
+
+    setApplicationUpdateStatus("error");
+    setApplicationUpdateMessage("updater.checkFailed", {
+      ERROR: "Automatic updates are not supported for this Linux package. Install the matching package from the RDT Connect releases page.",
+    });
+    if (!manual) setApplicationUpdatePanelOpen(false);
+  }).catch((error) => {
+    console.warn(
+      "Could not identify the Linux bundle type; blocking updater fallback for safety.",
+      error,
+    );
+    setApplicationUpdateStatus("error");
+    setApplicationUpdateMessage("updater.checkFailed", {
+      ERROR: "The installed Linux package type could not be verified, so the update was blocked.",
+    });
+    if (!manual) setApplicationUpdatePanelOpen(false);
+  });
+}
+
+function checkForApplicationUpdatesWithSupportedBundle(manual = false): Promise<void> {
   if (updateInstallInProgress || updateInstalledAwaitingRelaunch) return Promise.resolve();
   if (!manual && offlineOnlyModeEnabled) return Promise.resolve();
   if (!manual && pendingTauriUpdate) return Promise.resolve();
@@ -5108,93 +5678,157 @@ aboutBusinessContactLink.addEventListener("click", async (event) => {
   catch (error) { showNotice(translateKey("msg.could_not_open_the_business_contact_email_er.7af3d7e8", { error: formatHardwareDeviceText(String(error)) }, getActiveLocale()), "error"); }
 });
 openButton.addEventListener("click", async () => runAction(launchRdtVoice));
-setupRemoteButton.addEventListener("click", async () => {
-  await refreshBackendStatus();
-  if (!backend.running) {
-    const message = "Start a server on the Local Server page first, then try again.";
-    remoteState.textContent = message;
-    remoteState.className = "remote-state warning";
-    showNotice(message, "warning");
-    return;
-  }
-  await runAction(async () => {
-    setupRemoteButton.textContent = "Setting up remote access…";
-    try {
-      tailscale = await invoke<TailscaleStatus>("enable_private_access");
-      renderRemoteStatus();
-      await refreshDeviceLists();
-      showNotice(tailscale.message || translateKey("msg.private_access_checked.37fb07fe", {}, getActiveLocale()), tailscale.ready ? "good" : "info");
-    } finally {
-      renderRemoteStatus();
-    }
-  });
-});
 generateQrButton.addEventListener("click", async () => runAction(async () => {
+  // Retire the previous single-use code server-side before minting another one.
+  retirePairingQr(false);
+  await ensurePairingRetirements();
+  // Provision or repair private access through the same readiness controller.
+  // It returns true only after a fresh status response proves the route healthy.
+  const ensured = await remoteReadiness.ensureReady();
+  const ready = remoteReadiness.state();
+  if (!ensured || ready.kind !== "ready") throw new Error(remoteMessage(ready));
   // Seed the request-ID baseline before generating a fresh single-use QR.
-  await loadPairRequests();
-  pairingQr = await invoke<PairingQr>("generate_pairing_qr");
+  if (!await loadPairRequests()) {
+    throw new Error(translateKey("msg.the_backend_returned_an_error.7feda66a", {}, getActiveLocale()));
+  }
+  const qr = await invoke<PairingQr>("generate_pairing_qr");
+  // After every await: same backend instance, same verified origin, same URL origin.
+  const after = remoteReadiness.state();
+  if (after.kind !== "ready" || after.identity !== ready.identity || after.origin !== ready.origin ||
+      qr.origin !== after.origin || pairingUrlOrigin(qr.pairingUrl) !== after.origin) {
+    throw new Error(translateKey("msg.remote_pairing_link_retired.1d48", {}, getActiveLocale()));
+  }
+  pairingQr = qr;
+  pairingQrIssuedAtSeconds = Date.now() / 1000;
+  pairingQrLifetimeSeconds = Math.max(1, qr.expiresAt - pairingQrIssuedAtSeconds);
+  pairingQrIdentity = ready.identity;
   pairingQrConsumed = false;
-  qrImage.src = pairingQr.qrDataUrl; qrImage.classList.remove("hidden", "expired"); qrPlaceholder.classList.add("hidden");
-  qrExpandedImage.classList.remove("expired");
-  copyLinkButton.disabled = !pairingQr.pairingUrl;
+  qrImage.src = qr.qrDataUrl; qrImage.classList.remove("hidden", "expired", "used"); qrPlaceholder.classList.add("hidden");
+  qrExpandedImage.classList.remove("expired", "used");
   qrStatus.textContent = translateKey("msg.scan_with_the_browser_you_want_to_authorize.2592ea26", {}, getActiveLocale());
   qrStatus.classList.remove("hidden");
   updateQrCountdown(); await refreshDeviceLists(); startRemotePolling();
   showNotice(translateKey("msg.single_use_qr_created_it_expires_in_60_secon.4e18379a", {}, getActiveLocale()), "good");
 }));
 copyLinkButton.addEventListener("click", async () => {
-  if (!pairingQr?.pairingUrl || !pairingQrUsable()) return;
-  try { await navigator.clipboard.writeText(pairingQr.pairingUrl); showButtonFeedback(copyLinkButton); }
-  catch { showNotice(translateKey("msg.clipboard_access_was_unavailable_scan_the_qr.ee918950", {}, getActiveLocale()), "error"); }
+  const qrAtClick = pairingQr;
+  if (!qrAtClick || pairingQrConsumed || !pairingQrUsable()) return;
+  if (!await remoteReadiness.ensureFresh()) return;
+  if (pairingQr !== qrAtClick || pairingQrConsumed || !pairingQrUsable()) return;
+
+  try {
+    await navigator.clipboard.writeText(qrAtClick.pairingUrl);
+    showButtonFeedback(copyLinkButton);
+  } catch {
+    showNotice(
+      translateKey("msg.clipboard_access_was_unavailable_scan_the_qr.ee918950", {}, getActiveLocale()),
+      "error",
+    );
+  }
 });
 
-function markPairingQrUsed() {
-  if (!pairingQr) return;
+function markPairingQrUsed(expectedQr: PairingQr) {
+  if (!pairingQr || pairingQr !== expectedQr || pairingQrConsumed) return;
+
   pairingQrConsumed = true;
-  qrImage.classList.add("expired");
-  qrExpandedImage.classList.add("expired");
-  qrCountdown.textContent = translateKey("msg.qr_expired_generate_a_new_one_below.f21385bd", {}, getActiveLocale());
+  qrImage.classList.remove("expired");
+  qrExpandedImage.classList.remove("expired");
+  qrImage.classList.add("used");
+  qrExpandedImage.classList.add("used");
+  qrCountdown.textContent = translateKey(
+    "msg.qr_used_generate_a_new_one_below.1d52",
+    {},
+    getActiveLocale(),
+  );
   qrExpandedCountdown.textContent = qrCountdown.textContent;
   qrStatus.textContent = "";
   qrStatus.classList.add("hidden");
   copyLinkButton.disabled = true;
-  expandQrButton.disabled = true;
+  qrCountdownProgress.value = 0;
+  qrCountdownProgress.hidden = false;
+  qrCountdownProgress.setAttribute("aria-valuetext", "QR code used");
+  updatePairingQrControls();
 }
+
 function updateQrCountdown() {
-  if (!pairingQr) { qrCountdown.textContent = ""; qrExpandedCountdown.textContent = ""; return; }
-  if (pairingQrConsumed) { markPairingQrUsed(); return; }
-  const remaining = Math.max(0, Math.ceil(pairingQr.expiresAt - Date.now() / 1000));
-  qrCountdown.textContent = remaining ? translateKey("msg.expires_in_remaining_s.75000b68", { remaining: remaining }, getActiveLocale()) : "QR expired\nGenerate a new one below.";
+  if (!pairingQr) {
+    qrCountdown.textContent = "";
+    qrExpandedCountdown.textContent = "";
+    qrCountdownProgress.value = 0;
+    qrCountdownProgress.hidden = true;
+    qrCountdownProgress.setAttribute("aria-valuetext", "No active QR code");
+    updatePairingQrControls();
+    return;
+  }
+  if (pairingQrConsumed) { markPairingQrUsed(pairingQr); return; }
+  const expiresAtSeconds = Number(pairingQr.expiresAt);
+  const remaining = Number.isFinite(expiresAtSeconds)
+    ? Math.max(0, Math.ceil(expiresAtSeconds - Date.now() / 1000))
+    : 0;
+  const lifetimeSeconds = Number.isFinite(pairingQrLifetimeSeconds) && pairingQrLifetimeSeconds > 0
+    ? pairingQrLifetimeSeconds
+    : 1;
+  const remainingPercent = Math.max(0, Math.min(100,
+    Math.ceil((remaining / lifetimeSeconds) * 100),
+  ));
+  qrCountdownProgress.hidden = false;
+  qrCountdownProgress.value = remainingPercent;
+  qrCountdownProgress.setAttribute("aria-valuetext", `${remaining} seconds remaining`);
+  qrCountdownProgress.title = `${remaining} seconds remaining`;
+  qrCountdown.textContent = remaining ? translateKey("msg.expires_in_remaining_s.75000b68", { remaining: remaining }, getActiveLocale()) : translateKey("msg.qr_expired_generate_a_new_one_below.f21385bd", {}, getActiveLocale());
   qrExpandedCountdown.textContent = qrCountdown.textContent;
   if (remaining === 0) {
     qrImage.classList.add("expired"); qrExpandedImage.classList.add("expired");
     qrStatus.textContent = "";
     qrStatus.classList.add("hidden");
     copyLinkButton.disabled = true;
-    expandQrButton.disabled = true;
+    updatePairingQrControls();
   } else {
     qrImage.classList.remove("expired"); qrExpandedImage.classList.remove("expired");
     qrStatus.classList.remove("hidden");
     copyLinkButton.disabled = busy || !pairingQr?.pairingUrl;
-    expandQrButton.disabled = busy || !pairingQr?.qrDataUrl;
+    updatePairingQrControls();
   }
 }
 function openExpandedQr() {
-  if (!pairingQr?.qrDataUrl || !pairingQrUsable()) {
+  if (pairingQrConsumed || !pairingQrUsable()) return;
+  const imageSource = qrImage.currentSrc || qrImage.getAttribute("src") || "";
+
+  // The rendered image is authoritative for enlargement. Pairing state may
+  // have expired or been consumed while the QR is still visible.
+  if (!imageSource || qrImage.classList.contains("hidden")) {
     showNotice(translateKey("msg.generate_a_fresh_qr_after_private_access_is.914d36e5", {}, getActiveLocale()), "warning");
     return;
   }
-  qrExpandedImage.src = pairingQr.qrDataUrl;
-  qrExpandedCountdown.textContent = qrCountdown.textContent;
+
+  const expired = !pairingQrUsable() || qrImage.classList.contains("expired");
+  qrExpandedImage.src = imageSource;
+  qrExpandedImage.classList.toggle("expired", expired);
+  qrExpandedCountdown.textContent = qrCountdown.textContent ||
+    (expired ? "This QR may have expired. Generate a fresh QR to pair." : "");
+
   qrExpandedOverlay.classList.remove("hidden");
-  closeExpandedQrButton.focus();
+  closeExpandedQrButton.focus({ preventScroll: true });
 }
+
 function closeExpandedQr() {
   qrExpandedOverlay.classList.add("hidden");
   expandQrButton.focus();
 }
 expandQrButton.addEventListener("click", openExpandedQr);
 qrImage.addEventListener("click", openExpandedQr);
+qrFrame.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Node) || !qrFrame.contains(target)) return;
+  const clickedQr = target instanceof Element ? target.closest("#pairing-qr") : null;
+  if (qrImage.classList.contains("hidden") || clickedQr?.classList.contains("hidden")) return;
+
+  // The QR frame is stable even if the image element is updated.
+  // Use it as the hit target so taps anywhere on the displayed QR region work.
+  event.preventDefault();
+  event.stopPropagation();
+  openExpandedQr();
+}, true);
 qrImage.setAttribute("title", translateKey("msg.click_to_expand_this_qr_code.d2efe14c", {}, getActiveLocale()));
 qrImage.setAttribute("role", "button");
 qrImage.setAttribute("tabindex", "0");
@@ -5203,13 +5837,41 @@ qrImage.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openExpandedQr(); }
 });
 closeExpandedQrButton.addEventListener("click", closeExpandedQr);
-qrExpandedOverlay.addEventListener("click", (event) => { if (event.target === qrExpandedOverlay) closeExpandedQr(); });
+qrExpandedImage.setAttribute("role", "button");
+qrExpandedImage.setAttribute("tabindex", "0");
+qrExpandedImage.setAttribute("aria-label", "Minimize the enlarged pairing QR code");
+qrExpandedImage.setAttribute("title", "Click to minimize");
+qrExpandedImage.addEventListener("click", closeExpandedQr);
+qrExpandedImage.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    closeExpandedQr();
+  }
+});
+qrExpandedOverlay.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+
+  // Capture the enlarged-image click before it reaches child handlers.
+  if (target.closest("#qr-expanded-image")) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeExpandedQr();
+    return;
+  }
+
+  if (target === qrExpandedOverlay) closeExpandedQr();
+}, true);
 document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !qrExpandedOverlay.classList.contains("hidden")) closeExpandedQr(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) remoteReadiness.visible(); });
+window.addEventListener("focus", () => remoteReadiness.visible());
 function startRemotePolling() {
   if (remotePoll !== null) window.clearInterval(remotePoll);
   remotePoll = window.setInterval(async () => {
     updateQrCountdown();
+    if (busy) return;
     await loadPairRequests();
+    if (busy) return;
     await loadDevices();
     if (pairingQr && Date.now() / 1000 > pairingQr.expiresAt + 185) {
       if (remotePoll !== null) window.clearInterval(remotePoll);
@@ -5437,7 +6099,7 @@ if (phrase === "hardware selector") {
   void invoke<boolean>("is_hardware_optimization_supported").then((supported) => {
     if (!supported) {
       if (phraseStatus) phraseStatus.textContent =
-        "Hardware selector simulation is available on Apple Silicon Macs only.";
+        "Hardware selector simulation is not available here; Windows and Linux use detected hardware candidates.";
       return;
     }
     forceManualHardwareSelectorForDev = !forceManualHardwareSelectorForDev;
@@ -5710,6 +6372,7 @@ benchmarkInviteOverlay.innerHTML = `
     <section id="benchmark-hardware-selector" class="benchmark-hardware-selector hidden" aria-labelledby="benchmark-hardware-selector-title">
       <h3 id="benchmark-hardware-selector-title">${benchmarkMessage("msg.benchmark_selector_title.1d22")}</h3>
       <p class="benchmark-hardware-description"><span>${benchmarkMessage("msg.benchmark_selector_detail.1d22")}</span><span>${benchmarkMessage("msg.benchmark_preference_unchanged.1d22")}</span></p>
+      <div id="benchmark-manual-candidates" class="benchmark-manual-candidates" hidden></div>
       <label class="benchmark-device-choice">
         <input type="checkbox" data-benchmark-device="gpu" checked>
         <span><strong>${benchmarkMessage("msg.benchmark_apple_gpu.1d22")}</strong><small>${benchmarkMessage("msg.benchmark_mlx_metal_gpu.1d22")} · mlx-metal-gpu</small></span>
@@ -5745,11 +6408,11 @@ benchmarkInviteOverlay.innerHTML = `
       </div>
     </section>
     <section id="benchmark-digital-progress" class="benchmark-digital-progress" aria-label="${benchmarkMessage("msg.benchmark_progress_aria.1d22")}">
-      <div class="benchmark-progress-heading"><span id="benchmark-progress-candidate-label">${benchmarkMessage("msg.benchmark_initial_candidate.1d22")}</span><strong id="benchmark-progress-overall">0%</strong><span id="benchmark-progress-remaining">${benchmarkMessage("msg.benchmark_initial_remaining.1d22")}</span></div>
-      <div id="benchmark-progress-candidate-ticks" class="benchmark-digital-ticks benchmark-candidate-ticks" aria-hidden="true"></div>
-      <div class="benchmark-progress-subheading"><span id="benchmark-progress-step-label">${benchmarkMessage("msg.benchmark_initial_step.1d22")}</span><strong id="benchmark-progress-step-count">0 of 8 · 0%</strong></div>
-      <div id="benchmark-progress-step-ticks" class="benchmark-digital-ticks benchmark-step-ticks" aria-hidden="true"></div>
-      <div id="benchmark-progress-accessible" class="sr-only" role="progressbar" aria-label="${benchmarkMessage("msg.benchmark_progress_aria.1d22")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">0%</div>
+      <div class="benchmark-progress-heading"><span id="benchmark-progress-candidate-label" hidden></span><strong id="benchmark-progress-overall" hidden></strong><span id="benchmark-progress-remaining" hidden></span></div>
+      <div id="benchmark-progress-candidate-ticks" class="benchmark-digital-ticks benchmark-candidate-ticks" aria-hidden="true" hidden></div>
+      <div class="benchmark-progress-subheading"><span id="benchmark-progress-step-label" hidden></span><strong id="benchmark-progress-step-count" hidden></strong></div>
+      <div id="benchmark-progress-step-ticks" class="benchmark-digital-ticks benchmark-step-ticks" aria-hidden="true" hidden></div>
+      <div id="benchmark-progress-accessible" class="sr-only" role="progressbar" aria-label="${benchmarkMessage("msg.benchmark_progress_aria.1d22")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden></div>
     </section>
     <p id="benchmark-invite-status" class="connection-status pending benchmark-invite-status" role="status" aria-live="polite">Getting things ready…</p>
     <div class="benchmark-invite-actions">
@@ -5790,6 +6453,8 @@ syncBenchmarkOverlayScrollLock();
 
 const benchmarkInvitePanel = benchmarkInviteOverlay.querySelector<HTMLElement>(".hardware-optimization-panel")!;
 const benchmarkInviteIntroFirstLine = benchmarkInviteOverlay.querySelector<HTMLElement>(".benchmark-invite-intro > span:first-child")!;
+const benchmarkInviteIntroDetail = benchmarkInviteOverlay.querySelector<HTMLElement>(".benchmark-invite-intro > span:nth-child(2)")!;
+if (isWindowsOrLinuxRuntime()) benchmarkInviteIntroDetail.hidden = true;
 benchmarkInvitePanel.tabIndex = -1;
 const benchmarkInviteStatus = benchmarkInviteOverlay.querySelector<HTMLElement>("#benchmark-invite-status")!;
 const benchmarkInviteResult = benchmarkInviteOverlay.querySelector<HTMLElement>("#benchmark-invite-result")!;
@@ -5805,6 +6470,7 @@ const benchmarkInviteCloseButton = benchmarkInviteOverlay.querySelector<HTMLButt
 const benchmarkProgressPanel = benchmarkInviteOverlay.querySelector<HTMLElement>("#benchmark-digital-progress")!;
 const benchmarkHardwareSelector = benchmarkInviteOverlay.querySelector<HTMLElement>("#benchmark-hardware-selector")!;
 const manualHardwareDeviceInputs = Array.from(benchmarkHardwareSelector.querySelectorAll<HTMLInputElement>("input[data-benchmark-device]"));
+const manualHardwareCandidatesHost = benchmarkHardwareSelector.querySelector<HTMLElement>("#benchmark-manual-candidates")!;
 const manualHardwareOrderSelect = benchmarkHardwareSelector.querySelector<HTMLSelectElement>("#benchmark-hardware-order")!;
 const manualHardwareRunButton = benchmarkHardwareSelector.querySelector<HTMLButtonElement>("#benchmark-hardware-run")!;
 const manualHardwareCancelButton = benchmarkHardwareSelector.querySelector<HTMLButtonElement>("#benchmark-hardware-cancel")!;
@@ -5816,8 +6482,19 @@ const manualHardwareAudioSelect = benchmarkHardwareSelector.querySelector<HTMLSe
 type ManualHardwareDevice = "gpu" | "cpu";
 type ManualHardwareOrder = "recommended" | ManualHardwareDevice;
 type ManualBenchmarkFixture = "12s" | "21s";
+type ManualHardwareCandidate = {
+  candidate_id: string;
+  provider: string;
+  device: string;
+  eligible: boolean;
+  reason?: string | null;
+  identity_kind?: string;
+  identity_value?: string;
+};
+let discoveredManualHardwareCandidates: ManualHardwareCandidate[] = [];
 let pendingManualHardwareSelection: {
   devices: ManualHardwareDevice[];
+  candidateIds: string[];
   order: ManualHardwareOrder;
   fixture: ManualBenchmarkFixture;
   timeLimitEnabled: boolean;
@@ -5936,23 +6613,90 @@ function selectedManualHardwareDevices(): ManualHardwareDevice[] {
     .filter((device): device is ManualHardwareDevice => device === "gpu" || device === "cpu");
 }
 
+function selectedManualHardwareCandidateIds(): string[] {
+  return Array.from(
+    manualHardwareCandidatesHost.querySelectorAll<HTMLInputElement>(
+      "input[data-manual-candidate-id]:checked:not(:disabled)",
+    ),
+  )
+    .map((input) => input.dataset.manualCandidateId || "")
+    .filter(Boolean);
+}
+
 function updateManualHardwareSelector(): void {
-  const count = selectedManualHardwareDevices().length;
+  const count = isWindowsOrLinuxRuntime()
+    ? selectedManualHardwareCandidateIds().length
+    : selectedManualHardwareDevices().length;
   manualHardwareRunButton.disabled = count < 1;
   manualHardwareSelectionWarning.classList.toggle("hidden", count <= 5);
   manualHardwareSelectionError.classList.toggle("hidden", count >= 1 || !manualHardwareSelectionAttempted);
 }
 
-function openManualHardwareSelector(): void {
+async function openManualHardwareSelector(): Promise<void> {
   renderDeveloperHardwarePreviewPanels();
   pendingManualHardwareSelection = null;
   manualHardwareSelectionAttempted = false;
   manualHardwareDeviceInputs.forEach((input) => { input.checked = true; });
   manualHardwareOrderSelect.value = "recommended";
-  updateManualHardwareSelector();
+  manualHardwareCandidatesHost.replaceChildren();
 
-  // Manual runs always show the hardware selector before starting, including
-  // when exactly two native candidates are available.
+  const staticLabels = Array.from(
+    benchmarkHardwareSelector.querySelectorAll<HTMLElement>(".benchmark-device-choice"),
+  );
+  const orderLabel = manualHardwareOrderSelect.closest("label");
+
+  if (isWindowsOrLinuxRuntime()) {
+    showHardwareOptimizationMessage("Discovering packaged Windows/Linux hardware…", "pending");
+    const inventory = await invoke<{
+      schema: number;
+      candidates: ManualHardwareCandidate[];
+      physical_choice_count: number;
+      show_selector: boolean;
+    }>("discover_manual_hardware_candidates");
+    if (inventory.schema !== 1 || !Array.isArray(inventory.candidates)) {
+      throw new Error("The packaged backend returned an invalid hardware inventory.");
+    }
+    discoveredManualHardwareCandidates = inventory.candidates.filter(
+      (item) => typeof item?.candidate_id === "string" && item.candidate_id.length > 0,
+    );
+    if (!discoveredManualHardwareCandidates.some((item) => item.eligible !== false)) {
+      throw new Error("No packaged Windows/Linux hardware candidate is currently eligible for manual benchmarking.");
+    }
+
+    staticLabels.forEach((label) => { label.hidden = true; });
+    if (orderLabel) orderLabel.hidden = true;
+    manualHardwareCandidatesHost.hidden = false;
+
+    for (const candidate of discoveredManualHardwareCandidates) {
+      const row = document.createElement("label");
+      row.className = "benchmark-device-choice";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.dataset.manualCandidateId = candidate.candidate_id;
+      checkbox.checked = candidate.eligible !== false;
+      checkbox.disabled = candidate.eligible === false;
+
+      const copy = document.createElement("span");
+      const heading = document.createElement("strong");
+      const provider = String(candidate.provider || "hardware").toUpperCase();
+      heading.textContent = candidate.device?.trim() || `${provider} device`;
+      const detail = document.createElement("small");
+      detail.textContent = candidate.eligible === false
+        ? `${provider} · ${candidate.reason || "Not eligible"}`
+        : `${provider} · ${candidate.identity_kind || "device"}: ${candidate.identity_value || "verified identity"}`;
+      copy.append(heading, detail);
+      row.append(checkbox, copy);
+      manualHardwareCandidatesHost.appendChild(row);
+      checkbox.addEventListener("change", updateManualHardwareSelector);
+    }
+  } else {
+    discoveredManualHardwareCandidates = [];
+    manualHardwareCandidatesHost.hidden = true;
+    staticLabels.forEach((label) => { label.hidden = false; });
+    if (orderLabel) orderLabel.hidden = false;
+  }
+
+  updateManualHardwareSelector();
   benchmarkProgressPanel.classList.add("hidden");
   benchmarkInviteStatus.classList.add("hidden");
   benchmarkInviteResult.classList.add("hidden");
@@ -5967,8 +6711,10 @@ function openManualHardwareSelector(): void {
 function startSelectedManualHardwareBenchmark(): void {
   manualHardwareSelectionAttempted = true;
   updateManualHardwareSelector();
-  const devices = selectedManualHardwareDevices();
-  if (devices.length < 1) return;
+  const windowsLinux = isWindowsOrLinuxRuntime();
+  const devices = windowsLinux ? [] : selectedManualHardwareDevices();
+  const candidateIds = windowsLinux ? selectedManualHardwareCandidateIds() : [];
+  if (windowsLinux ? candidateIds.length < 1 : devices.length < 1) return;
 
   const fixture = manualHardwareAudioSelect.value;
   if (fixture !== "12s" && fixture !== "21s") {
@@ -5976,6 +6722,7 @@ function startSelectedManualHardwareBenchmark(): void {
   }
   pendingManualHardwareSelection = {
     devices,
+    candidateIds,
     order: manualHardwareOrderSelect.value as ManualHardwareOrder,
     fixture,
     timeLimitEnabled: manualHardwareTimingLimitCheckbox.checked,
@@ -6070,13 +6817,15 @@ const benchmarkProgressAccessible = benchmarkInviteOverlay.querySelector<HTMLEle
 
 /* RDT_NATIVE_BENCHMARK_SEVEN_STAGE_UI_START */
 type NativeBenchmarkStageInfo = {
-  candidateIndex?: number;
-  candidateCount?: number;
-  candidateLabel?: string;
-  measuredCompleted?: number;
-  measuredTotal?: number;
-  remainingStepAllowanceSeconds?: number;
+  candidateIndex?: number | null;
+  candidateCount?: number | null;
+  candidateLabel?: string | null;
+  measuredCompleted?: number | null;
+  measuredTotal?: number | null;
+  remainingStepAllowanceSeconds?: number | null;
   phase?: string;
+  stepCompleted?: number | null;
+  stepTotal?: number | null;
 };
 
 function benchmarkMessage(key: string, params: Record<string, string | number> = {}): string {
@@ -6112,14 +6861,31 @@ const NATIVE_BENCHMARK_USER_STAGE_NOTES = [
   "msg.benchmark_stage_note_finishing_up.1d20",
 ] as const;
 
+function isValidBenchmarkProgressPosition(index: unknown, count: unknown, label: unknown): boolean {
+  return typeof index === "number" &&
+    Number.isInteger(index) && index >= 1 && index <= 20 &&
+    typeof count === "number" &&
+    Number.isInteger(count) && count >= 1 && count <= 20 &&
+    index <= count &&
+    typeof label === "string" && label.trim().length > 0;
+}
+
+function isValidBenchmarkStepProgress(completed: unknown, total: unknown): boolean {
+  return typeof completed === "number" &&
+    Number.isInteger(completed) && completed >= 0 &&
+    typeof total === "number" &&
+    Number.isInteger(total) && total >= 1 && total <= 32 &&
+    completed <= total;
+}
+
 let nativeBenchmarkStageUiState = {
   stage: -1,
   note: "Preparing the hardware comparison…",
   candidateIndex: 0,
   candidateCount: 0,
   candidateLabel: "",
-  measuredCompleted: 0,
-  measuredTotal: 7,
+  measuredCompleted: null as number | null,
+  measuredTotal: null as number | null,
   remainingStepAllowanceSeconds: null as number | null,
   failed: false,
 };
@@ -6233,16 +6999,37 @@ function updateNativeBenchmarkStage(
   if (!panel) return;
 
   const stage = Math.max(0, Math.min(6, Math.trunc(stageIndex)));
+  const previousState = nativeBenchmarkStageUiState;
+  const hasCandidatePosition = isValidBenchmarkProgressPosition(
+    info.candidateIndex,
+    info.candidateCount,
+    info.candidateLabel,
+  );
+  const candidateChanged = hasCandidatePosition && (
+    info.candidateIndex !== previousState.candidateIndex ||
+    info.candidateCount !== previousState.candidateCount ||
+    info.candidateLabel!.trim() !== previousState.candidateLabel
+  );
+  const hasMeasurementProgress = isValidBenchmarkStepProgress(
+    info.measuredCompleted,
+    info.measuredTotal,
+  );
+  const resetMeasurementProgress = info.phase === "candidate-start" || candidateChanged;
+
   nativeBenchmarkStageUiState = {
-    ...nativeBenchmarkStageUiState,
+    ...previousState,
     stage,
     note,
     failed,
-    candidateIndex: info.candidateIndex ?? nativeBenchmarkStageUiState.candidateIndex,
-    candidateCount: info.candidateCount ?? nativeBenchmarkStageUiState.candidateCount,
-    candidateLabel: info.candidateLabel ?? nativeBenchmarkStageUiState.candidateLabel,
-    measuredCompleted: info.measuredCompleted ?? nativeBenchmarkStageUiState.measuredCompleted,
-    measuredTotal: info.measuredTotal ?? 7,
+    candidateIndex: hasCandidatePosition ? info.candidateIndex as number : previousState.candidateIndex,
+    candidateCount: hasCandidatePosition ? info.candidateCount as number : previousState.candidateCount,
+    candidateLabel: hasCandidatePosition ? info.candidateLabel!.trim() : previousState.candidateLabel,
+    measuredCompleted: resetMeasurementProgress
+      ? null
+      : hasMeasurementProgress ? info.measuredCompleted as number : previousState.measuredCompleted,
+    measuredTotal: resetMeasurementProgress
+      ? null
+      : hasMeasurementProgress ? info.measuredTotal as number : previousState.measuredTotal,
     remainingStepAllowanceSeconds:
       typeof info.remainingStepAllowanceSeconds === "number"
         && Number.isFinite(info.remainingStepAllowanceSeconds)
@@ -6277,23 +7064,38 @@ function updateNativeBenchmarkStage(
     ? benchmarkMessage("msg.benchmark_stage_failed_note.1d20")
     : benchmarkMessage(NATIVE_BENCHMARK_USER_STAGE_NOTES[stage]);
   if (candidateNode) {
-    candidateNode.textContent = state.candidateIndex > 0
+    candidateNode.textContent = isValidBenchmarkProgressPosition(
+      state.candidateIndex,
+      state.candidateCount,
+      state.candidateLabel,
+    )
       ? benchmarkMessage("msg.benchmark_candidate_position.1d23", {
           index: state.candidateIndex,
-          count: state.candidateCount || 2,
-          device: state.candidateLabel || benchmarkMessage("msg.benchmark_hardware_generic.1d23"),
+          count: state.candidateCount,
+          device: state.candidateLabel,
         })
       : benchmarkMessage("msg.benchmark_candidate_preparing.1d23");
   }
   if (runsNode) {
-    const warmup = stage >= 5
-      ? benchmarkMessage("msg.benchmark_warmup_complete.1d23")
-      : stage === 4
-        ? benchmarkMessage("msg.benchmark_warmup_active.1d23")
-        : benchmarkMessage("msg.benchmark_warmup_pending.1d23");
-    runsNode.textContent = benchmarkMessage("msg.benchmark_runs_status.1d23", {
-      warmup, completed: state.measuredCompleted, total: state.measuredTotal,
-    });
+    const hasMeasuredRunCount = isValidBenchmarkStepProgress(
+      state.measuredCompleted,
+      state.measuredTotal,
+    );
+    runsNode.hidden = !hasMeasuredRunCount;
+    if (hasMeasuredRunCount) {
+      const warmup = stage >= 5
+        ? benchmarkMessage("msg.benchmark_warmup_complete.1d23")
+        : stage === 4
+          ? benchmarkMessage("msg.benchmark_warmup_active.1d23")
+          : benchmarkMessage("msg.benchmark_warmup_pending.1d23");
+      runsNode.textContent = benchmarkMessage("msg.benchmark_runs_status.1d23", {
+        warmup,
+        completed: state.measuredCompleted as number,
+        total: state.measuredTotal as number,
+      });
+    } else {
+      runsNode.textContent = "";
+    }
   }
 
   if (allowanceNode) {
@@ -6335,11 +7137,15 @@ window.addEventListener("rdt-connect-language-changed", () => {
     ? benchmarkMessage("msg.benchmark_stage_failed_note.1d20")
     : benchmarkMessage(NATIVE_BENCHMARK_USER_STAGE_NOTES[stage]);
   if (candidate) {
-    candidate.textContent = state.candidateIndex > 0
+    candidate.textContent = isValidBenchmarkProgressPosition(
+      state.candidateIndex,
+      state.candidateCount,
+      state.candidateLabel,
+    )
       ? benchmarkMessage("msg.benchmark_candidate_position.1d23", {
           index: state.candidateIndex,
-          count: state.candidateCount || 2,
-          device: state.candidateLabel || benchmarkMessage("msg.benchmark_hardware_generic.1d23"),
+          count: state.candidateCount,
+          device: state.candidateLabel,
         })
       : benchmarkMessage("msg.benchmark_candidate_preparing.1d23");
   }
@@ -6351,11 +7157,21 @@ function updateNativeBenchmarkProgressFromEvent(payload: NativeBenchmarkStageInf
     candidateCount: payload.candidateCount,
     candidateLabel: payload.candidateLabel,
     measuredCompleted: payload.measuredCompleted,
-    measuredTotal: payload.measuredTotal ?? 7,
+    measuredTotal: payload.measuredTotal,
     remainingStepAllowanceSeconds: payload.remainingStepAllowanceSeconds,
+    phase: payload.phase,
   };
 
-  if (payload.phase === "warmup") {
+  if (payload.phase === "candidate-start") {
+    const stage = nativeBenchmarkStageUiState.stage >= 0
+      ? nativeBenchmarkStageUiState.stage
+      : 0;
+    updateNativeBenchmarkStage(
+      stage,
+      nativeBenchmarkStageUiState.note,
+      info,
+    );
+  } else if (payload.phase === "warmup") {
     updateNativeBenchmarkStage(4, benchmarkMessage("msg.benchmark_stage_warming_up.1d20"), info);
   } else if (payload.phase === "measuring") {
     updateNativeBenchmarkStage(
@@ -6376,6 +7192,59 @@ function updateNativeBenchmarkProgressFromEvent(payload: NativeBenchmarkStageInf
 }
 /* RDT_NATIVE_BENCHMARK_SEVEN_STAGE_UI_END */
 
+type DigitalBenchmarkProgressSnapshot = {
+  candidateIndex: number;
+  candidateCount: number;
+  candidateLabel: string;
+  completedCandidates: number;
+  completedSteps: number;
+  totalSteps: number;
+};
+
+let currentDigitalBenchmarkProgress: DigitalBenchmarkProgressSnapshot | null = null;
+
+function clearDigitalBenchmarkProgress(): void {
+  currentDigitalBenchmarkProgress = null;
+
+  benchmarkProgressCandidateLabel.textContent = "";
+  benchmarkProgressCandidateLabel.hidden = true;
+  benchmarkProgressOverall.textContent = "";
+  benchmarkProgressOverall.hidden = true;
+  benchmarkProgressCandidateTicks.replaceChildren();
+  benchmarkProgressCandidateTicks.hidden = true;
+
+  benchmarkProgressStepLabel.textContent = "";
+  benchmarkProgressStepLabel.hidden = true;
+  benchmarkProgressStepCount.textContent = "";
+  benchmarkProgressStepCount.hidden = true;
+  benchmarkProgressStepTicks.replaceChildren();
+  benchmarkProgressStepTicks.hidden = true;
+
+  benchmarkProgressAccessible.textContent = "";
+  benchmarkProgressAccessible.hidden = true;
+  benchmarkProgressAccessible.setAttribute("aria-valuenow", "0");
+
+  benchmarkProgressRemaining.textContent = "";
+  benchmarkProgressRemaining.hidden = true;
+  benchmarkProgressRemaining.classList.add("hidden");
+
+  nativeBenchmarkStageUiState = {
+    stage: -1,
+    note: benchmarkMessage(NATIVE_BENCHMARK_USER_STAGE_NOTES[0]),
+    candidateIndex: 0,
+    candidateCount: 0,
+    candidateLabel: "",
+    measuredCompleted: null,
+    measuredTotal: null,
+    remainingStepAllowanceSeconds: null,
+    failed: false,
+  };
+  updateNativeBenchmarkStage(
+    0,
+    benchmarkMessage(NATIVE_BENCHMARK_USER_STAGE_NOTES[0]),
+  );
+}
+
 function renderDigitalBenchmarkProgress(
   candidateIndex: number,
   candidateCount: number,
@@ -6384,44 +7253,80 @@ function renderDigitalBenchmarkProgress(
   completedSteps: number,
   totalSteps: number,
 ): void {
-  ensureNativeBenchmarkStageUi();
-  if (nativeBenchmarkStageUiState.stage < 0) {
-    updateNativeBenchmarkStage(0, benchmarkMessage("msg.benchmark_candidate_preparing.1d20"));
+  if (
+    !isValidBenchmarkProgressPosition(candidateIndex, candidateCount, candidateLabel) ||
+    !isValidBenchmarkStepProgress(completedSteps, totalSteps) ||
+    !Number.isInteger(completedCandidates) ||
+    completedCandidates < 0 ||
+    completedCandidates > candidateCount
+  ) {
+    return;
   }
 
-  const safeCount = Math.max(1, Math.min(20, Math.floor(candidateCount) || 1));
-  const safeIndex = Math.max(1, Math.min(safeCount, Math.floor(candidateIndex) || 1));
-  const safeCompletedCandidates = Math.max(0, Math.min(safeCount, Math.floor(completedCandidates) || 0));
-  const safeTotalSteps = Math.max(1, Math.min(32, Math.floor(totalSteps) || 8));
-  const safeCompletedSteps = Math.max(0, Math.min(safeTotalSteps, Math.floor(completedSteps) || 0));
-  const stepPercent = Math.round((safeCompletedSteps / safeTotalSteps) * 100);
-  const overallPercent = Math.max(0, Math.min(100, Math.round(((safeIndex - 1 + (safeCompletedSteps / safeTotalSteps)) / safeCount) * 100)));
+  ensureNativeBenchmarkStageUi();
+  const safeLabel = candidateLabel.trim();
+  const overallPercent = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        ((candidateIndex - 1 + completedSteps / totalSteps) / candidateCount) * 100,
+      ),
+    ),
+  );
 
-  benchmarkProgressCandidateLabel.textContent = `${safeIndex} / ${safeCount} · ${candidateLabel}`;
-  benchmarkProgressOverall.textContent = `${overallPercent}%`;
+  currentDigitalBenchmarkProgress = {
+    candidateIndex,
+    candidateCount,
+    candidateLabel: safeLabel,
+    completedCandidates,
+    completedSteps,
+    totalSteps,
+  };
+
+  benchmarkProgressCandidateLabel.textContent = benchmarkMessage(
+    "msg.benchmark_candidate_position.1d23",
+    { index: candidateIndex, count: candidateCount, device: safeLabel },
+  );
+  benchmarkProgressCandidateLabel.hidden = false;
+
+  benchmarkProgressOverall.textContent = String(overallPercent) + "%";
+  benchmarkProgressOverall.hidden = false;
+
   benchmarkProgressCandidateTicks.replaceChildren();
-  for (let index = 0; index < safeCount; index += 1) {
+  benchmarkProgressCandidateTicks.hidden = false;
+  for (let index = 0; index < candidateCount; index += 1) {
     const tick = document.createElement("span");
     tick.className = "benchmark-digital-tick";
-    if (index < safeCompletedCandidates) tick.classList.add("is-complete");
-    else if (index === safeCompletedCandidates && safeCompletedCandidates < safeCount) tick.classList.add("is-active");
+    if (index < completedCandidates) tick.classList.add("is-complete");
+    else if (index === completedCandidates && completedCandidates < candidateCount) {
+      tick.classList.add("is-active");
+    }
     benchmarkProgressCandidateTicks.appendChild(tick);
   }
 
-  benchmarkProgressStepLabel.textContent = benchmarkMessage("msg.benchmark_stage_measuring_transcription.1d20");
-  benchmarkProgressStepCount.textContent = safeTotalSteps === 8
-    ? `${safeCompletedSteps} / 8`
-    : `${safeCompletedSteps} / ${safeTotalSteps} · ${stepPercent}%`;
+  benchmarkProgressStepLabel.textContent = benchmarkMessage(
+    "msg.benchmark_progress_heading.1d20",
+  );
+  benchmarkProgressStepLabel.hidden = false;
+  benchmarkProgressStepCount.textContent = String(completedSteps) + " / " + String(totalSteps);
+  benchmarkProgressStepCount.hidden = false;
+
   benchmarkProgressStepTicks.replaceChildren();
-  for (let index = 0; index < safeTotalSteps; index += 1) {
+  benchmarkProgressStepTicks.hidden = false;
+  for (let index = 0; index < totalSteps; index += 1) {
     const tick = document.createElement("span");
     tick.className = "benchmark-digital-tick";
-    if (index < safeCompletedSteps) tick.classList.add("is-complete");
-    else if (index === safeCompletedSteps && safeCompletedSteps < safeTotalSteps) tick.classList.add("is-active");
+    if (index < completedSteps) tick.classList.add("is-complete");
+    else if (index === completedSteps && completedSteps < totalSteps) {
+      tick.classList.add("is-active");
+    }
     benchmarkProgressStepTicks.appendChild(tick);
   }
+
   benchmarkProgressAccessible.setAttribute("aria-valuenow", String(overallPercent));
-  benchmarkProgressAccessible.textContent = `${overallPercent}%`;
+  benchmarkProgressAccessible.textContent = String(overallPercent) + "%";
+  benchmarkProgressAccessible.hidden = false;
 }
 
 function clearNativeBenchmarkResult(): void {
@@ -6913,7 +7818,11 @@ benchmarkInviteCustomButton.addEventListener("click", async () => {
     resolveHardwareOptimizationChoice = null;
     if (source === "results" || source === "manual" || source === "first-run") {
       hardwareOptimizationSource = null;
-      openManualHardwareSelection();
+      if (isWindowsOrLinuxRuntime()) {
+        await openManualHardwareSelector();
+      } else {
+        openManualHardwareSelection();
+      }
     }
   } catch (error) {
     benchmarkInviteCustomButton.disabled = false;
@@ -6975,11 +7884,315 @@ async function runHardwareOptimizationFlow(
   }
 }
 
+
+async function runWindowsLinuxManualHardwareBenchmarkReserved(): Promise<HardwareOptimizationChoice | "skipped"> {
+  const selection = pendingManualHardwareSelection;
+  if (!selection || selection.candidateIds.length < 1
+      || new Set(selection.candidateIds).size !== selection.candidateIds.length) {
+    throw new Error(benchmarkMessage("msg.benchmark_choose_available_hardware.1d20"));
+  }
+  if (busy || serverOperation !== null || modelDownloadStatus.active || modelStorageBusy) {
+    showNotice(benchmarkMessage("msg.benchmark_busy_notice.1d21"), "warning");
+    return "skipped";
+  }
+
+  const resolvedModel = await resolveBenchmarkModel();
+  if (!resolvedModel) return "skipped";
+  const selectedModel = resolvedModel.model;
+  modelStorageStatus = resolvedModel.cache;
+  renderModelStorageSummary(resolvedModel.cache);
+  renderModelDownloadUI();
+
+  const selectedCandidates = selection.candidateIds.map((id) =>
+    discoveredManualHardwareCandidates.find((candidate) => candidate.candidate_id === id),
+  );
+  if (selectedCandidates.some((candidate) => !candidate || candidate.eligible === false)) {
+    throw new Error(benchmarkMessage("msg.benchmark_manual_inventory_changed.1d47"));
+  }
+
+  benchmarkInviteOverlay.classList.remove("hidden");
+  benchmarkHardwareSelector.classList.add("hidden");
+  benchmarkInvitePanel.classList.remove("is-selecting-hardware");
+  benchmarkProgressPanel.classList.remove("hidden");
+  benchmarkInviteStatus.classList.remove("hidden");
+  benchmarkInviteResult.classList.add("hidden");
+  benchmarkInviteErrorDetails.classList.add("hidden");
+  benchmarkInviteErrorDetails.open = false;
+  benchmarkInviteApplyButton.hidden = true;
+  benchmarkInviteApplyButton.disabled = true;
+  benchmarkInviteCustomButton.hidden = true;
+  benchmarkInviteExportButton.hidden = true;
+  benchmarkInviteCloseButton.hidden = true;
+  benchmarkInviteIntroFirstLine.textContent = benchmarkMessage("msg.benchmark_intro_finding.1d22");
+  clearNativeBenchmarkResult();
+
+  benchmarkRunInProgress = true;
+  hardwareOptimizationSource = "manual";
+  let startingGuard = false;
+  let progressUnlisten: (() => void) | null = null;
+  let resultChoice: HardwareOptimizationChoice = "default";
+  const runId = typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+
+  try {
+    await invoke("set_native_benchmark_starting", { enabled: true });
+    startingGuard = true;
+
+    progressUnlisten = await listenNative<Record<string, unknown>>(
+      "rdt-manual-hardware-progress",
+      ({ payload }) => {
+        const phase = String(payload.phase ?? "");
+        const candidateId = String(payload.candidate_id ?? "");
+        const candidate = discoveredManualHardwareCandidates.find(
+          (item) => item.candidate_id === candidateId,
+        );
+        const candidateIndex = Number(payload.candidate_index);
+        const candidateCount = Number(payload.candidate_count);
+
+        if (
+          !Number.isInteger(candidateIndex) ||
+          candidateIndex < 1 ||
+          !Number.isInteger(candidateCount) ||
+          candidateCount < candidateIndex
+        ) {
+          if (phase === "benchmark-incomplete") {
+            showHardwareOptimizationMessage(
+              benchmarkMessage("msg.benchmark_manual_incomplete.1d47"),
+              "warning",
+            );
+          }
+          return;
+        }
+
+        const device = String(
+          candidate?.device || String(payload.provider ?? "Hardware").toUpperCase(),
+        );
+        const position = {
+          index: String(candidateIndex),
+          count: String(candidateCount),
+          device,
+        };
+
+        if (phase === "candidate-start") {
+          showHardwareOptimizationMessage(
+            benchmarkMessage("msg.benchmark_manual_candidate_running.1d47", position),
+            "pending",
+          );
+        } else if (phase === "candidate-qualified") {
+          const median = Number(payload.median_inference_ms);
+          if (Number.isFinite(median) && median > 0) {
+            showHardwareOptimizationMessage(
+              benchmarkMessage("msg.benchmark_manual_candidate_qualified.1d47", {
+                ...position,
+                median: median.toFixed(1),
+              }),
+              "good",
+            );
+          }
+        } else if (phase === "candidate-disqualified") {
+          showHardwareOptimizationMessage(
+            benchmarkMessage("msg.benchmark_manual_candidate_disqualified.1d47", position),
+            "warning",
+          );
+        } else if (phase === "benchmark-incomplete") {
+          showHardwareOptimizationMessage(
+            benchmarkMessage("msg.benchmark_manual_incomplete.1d47"),
+            "warning",
+          );
+        }
+      },
+    ).catch(() => null);
+
+    showHardwareOptimizationMessage(
+      benchmarkMessage("msg.benchmark_intro_finding.1d22"),
+      "pending",
+    );
+
+    const report = await invoke<Record<string, any>>("run_manual_hardware_benchmark", {
+      model: selectedModel,
+      runId,
+      candidateIds: selection.candidateIds,
+      order: selection.order,
+      fixture: selection.fixture,
+      timeLimitEnabled: selection.timeLimitEnabled,
+    });
+
+    if (!report || report.schema !== 1 || report.mode !== "manual" || report.run_id !== runId) {
+      throw new Error(benchmarkMessage("msg.benchmark_manual_invalid_report.1d47"));
+    }
+
+    // The Tauri command restores the exact server that was running before the
+    // benchmark. Refresh UI state only after that native lifecycle completes.
+    backend = await invoke<BackendStatus>("get_backend_status");
+    renderBackendStatus();
+    if (backend.running) {
+      await refreshConnectionStatus();
+      await refreshRemoteStatus();
+    }
+
+    await invoke("set_native_benchmark_starting", { enabled: false });
+    startingGuard = false;
+
+    const results = Array.isArray(report.candidate_results) ? report.candidate_results : [];
+    const selectedId = typeof report.selected_candidate_id === "string"
+      ? report.selected_candidate_id : "";
+    const selectedCandidate = discoveredManualHardwareCandidates.find(
+      (candidate) => candidate.candidate_id === selectedId,
+    );
+    const selectedLabel = selectedCandidate?.device
+      || selectedCandidate?.provider?.toUpperCase()
+      || selectedId
+      || "No qualified candidate";
+
+    const winnerHeading = benchmarkInviteResult.querySelector<HTMLElement>(
+      ".benchmark-result-winner span",
+    );
+    if (winnerHeading) {
+      winnerHeading.textContent = report.selection_kind === "partial-provisional"
+        ? "Provisional candidate"
+        : "Selected candidate";
+    }
+    const winner = benchmarkInviteResult.querySelector<HTMLElement>("#benchmark-result-winner");
+    if (winner) winner.textContent = selectedLabel;
+
+    const complete = report.completed === true
+      && report.status !== "failed"
+      && report.selection_kind !== "partial-provisional";
+    const guidance = benchmarkInviteResult.querySelector<HTMLElement>("#benchmark-result-guidance");
+    if (guidance) {
+      guidance.textContent = report.selection_kind === "partial-provisional"
+        ? "This is the fastest individually qualified candidate from a partial run, not a measured overall winner."
+        : complete
+          ? "The selected candidate passed the manual benchmark qualification."
+          : "No complete comparative winner was established. Review the individual candidate results.";
+    }
+
+    benchmarkResultCandidates.replaceChildren();
+    for (const result of results) {
+      if (!result || typeof result !== "object") continue;
+      const item = result as Record<string, any>;
+      const candidateId = String(item.candidate_id || "");
+      const candidate = discoveredManualHardwareCandidates.find(
+        (entry) => entry.candidate_id === candidateId,
+      );
+      const card = document.createElement("article");
+      card.className = `benchmark-result-candidate${candidateId === selectedId ? " is-recommended" : ""}`;
+
+      const heading = document.createElement("div");
+      heading.className = "benchmark-result-candidate-heading";
+      const name = document.createElement("strong");
+      name.textContent = candidate?.device || candidate?.provider?.toUpperCase() || candidateId || "Hardware candidate";
+      const status = document.createElement("span");
+      status.textContent = String(item.status || "unknown").replace(/[-_]+/g, " ");
+      heading.append(name, status);
+
+      const metrics = document.createElement("div");
+      metrics.className = "benchmark-result-metrics";
+      const metric = document.createElement("div");
+      metric.className = "benchmark-result-metric";
+      const value = document.createElement("strong");
+      const medianMs = Number(item.median_inference_ms);
+      value.textContent = Number.isFinite(medianMs) && medianMs > 0
+        ? `${medianMs.toFixed(1)} ms median`
+        : status.textContent;
+      metric.append(value);
+      metrics.appendChild(metric);
+      card.append(heading, metrics);
+      benchmarkResultCandidates.appendChild(card);
+    }
+
+    benchmarkInviteTechnicalResult.textContent = JSON.stringify(report, null, 2);
+    latestHardwareOptimizationResult = {
+      ...report,
+      createdAtUnixMs: Date.now(),
+      comparisonComplete: false,
+    };
+    benchmarkInviteResult.classList.remove("hidden");
+    benchmarkInviteResult.classList.add("is-complete");
+    benchmarkInviteApplyButton.hidden = true;
+    benchmarkInviteApplyButton.disabled = true;
+    benchmarkInviteCustomButton.hidden = true;
+    benchmarkInviteExportButton.hidden = false;
+    benchmarkInviteExportButton.disabled = false;
+    benchmarkInviteCloseButton.hidden = false;
+    benchmarkInviteCloseButton.disabled = false;
+    benchmarkInviteCloseButton.textContent = benchmarkMessage("msg.benchmark_button_close.1d20");
+    benchmarkInviteCloseButton.classList.remove("primary");
+    benchmarkInviteCloseButton.classList.add("secondary");
+    benchmarkResultFinalStatus.textContent = complete
+      ? benchmarkMessage("msg.benchmark_final_complete.1d20")
+      : benchmarkMessage("msg.benchmark_final_provisional.1d20");
+    showHardwareOptimizationMessage(
+      complete
+        ? "The Windows/Linux manual comparison completed."
+        : "The Windows/Linux manual comparison produced partial or unqualified results.",
+      complete ? "good" : "warning",
+    );
+
+    await transitionBenchmarkProgressToResults();
+    resolveHardwareOptimizationChoice = null;
+    resultChoice = await new Promise<HardwareOptimizationChoice>((resolve) => {
+      resolveHardwareOptimizationChoice = resolve;
+    });
+    resolveHardwareOptimizationChoice = null;
+  } catch (error) {
+    if (startingGuard) {
+      await invoke("set_native_benchmark_starting", { enabled: false }).catch(() => undefined);
+      startingGuard = false;
+    }
+    backend = await invoke<BackendStatus>("get_backend_status").catch(() => backend);
+    renderBackendStatus();
+    benchmarkInviteErrorText.textContent = formatHardwareDeviceText(String(error)).slice(0, 1600);
+    benchmarkInviteErrorDetails.classList.remove("hidden");
+    benchmarkInviteErrorDetails.open = true;
+    benchmarkInviteResult.classList.add("hidden");
+    benchmarkInviteApplyButton.hidden = true;
+    benchmarkInviteCustomButton.hidden = true;
+    benchmarkInviteExportButton.hidden = true;
+    benchmarkInviteCloseButton.hidden = false;
+    benchmarkInviteCloseButton.disabled = false;
+    benchmarkInviteCloseButton.textContent = benchmarkMessage("msg.benchmark_button_close.1d20");
+    showHardwareOptimizationMessage(
+      "The manual comparison did not complete. The backend reported whether the original server was restored.",
+      "warning",
+    );
+    await transitionBenchmarkProgressToResults();
+    resultChoice = await new Promise<HardwareOptimizationChoice>((resolve) => {
+      resolveHardwareOptimizationChoice = resolve;
+    });
+    resolveHardwareOptimizationChoice = null;
+  } finally {
+    if (startingGuard) {
+      try {
+        await invoke("set_native_benchmark_starting", { enabled: false });
+      } catch (releaseError) {
+        console.error("Could not release manual benchmark reservation:", releaseError);
+      } finally {
+        startingGuard = false;
+      }
+    }
+    progressUnlisten?.();
+    pendingManualHardwareSelection = null;
+    benchmarkRunInProgress = false;
+    resolveHardwareOptimizationChoice = null;
+    renderBackendStatus();
+    renderInferenceHardwareStatus();
+    benchmarkInvitePanel.classList.remove("has-optimizer-result");
+    updateSavedBenchmarkAction();
+  }
+
+  return resultChoice;
+}
+
 async function runHardwareOptimizationFlowReserved(
   source: "first-run" | "manual" | "preview",
   qaFirstRunSimulation = false,
 ): Promise<HardwareOptimizationChoice | "skipped"> {
   if (benchmarkRunInProgress) return "skipped";
+  if (source === "manual" && isWindowsOrLinuxRuntime()) {
+    return runWindowsLinuxManualHardwareBenchmarkReserved();
+  }
   benchmarkInviteIntroFirstLine.textContent = benchmarkMessage("msg.benchmark_intro_finding.1d22");
   if (source === "preview" && !developerOptionsEnabled) return "skipped";
   // Only the mandatory first-run benchmark has a shared 180-second budget.
@@ -7060,7 +8273,7 @@ async function runHardwareOptimizationFlowReserved(
   benchmarkInviteCloseButton.textContent = benchmarkMessage("msg.benchmark_button_default.1d20");
   benchmarkInvitePanel.focus({ preventScroll: true });
   showHardwareOptimizationMessage(benchmarkMessage("msg.benchmark_getting_ready.1d20"), "pending");
-  renderDigitalBenchmarkProgress(1, 2, benchmarkMessage("msg.benchmark_apple_gpu.1d22"), 0, 0, 8);
+  clearDigitalBenchmarkProgress();
   clearNativeBenchmarkResult();
   updateSavedBenchmarkAction();
 
@@ -7264,26 +8477,34 @@ async function runHardwareOptimizationFlowReserved(
     return gpuDemoted && !cpuDemoted ? "cpu" : "gpu";
   };
 
-    progressUnlisten = await listenNative<{
-      phase?: string;
+    progressUnlisten = await listenNative<NativeBenchmarkStageInfo & {
       completed?: number;
-      measuredCompleted?: number;
       message?: string;
-      candidateIndex?: number;
-      candidateCount?: number;
-      candidateLabel?: string;
-      stepCompleted?: number;
-      stepTotal?: number;
     }>("rdt-native-benchmark-progress", ({ payload }) => {
       updateNativeBenchmarkProgressFromEvent(payload);
-      if (typeof payload.candidateIndex === "number") {
-        renderDigitalBenchmarkProgress(
+      if (
+        isValidBenchmarkProgressPosition(
           payload.candidateIndex,
-          payload.candidateCount ?? 2,
-          payload.candidateLabel ?? (payload.candidateIndex === 1 ? "Apple GPU" : "Apple CPU"),
-          Math.max(0, payload.candidateIndex - 1),
-          payload.stepCompleted ?? 0,
-          payload.stepTotal ?? 8,
+          payload.candidateCount,
+          payload.candidateLabel,
+        ) &&
+        isValidBenchmarkStepProgress(payload.stepCompleted, payload.stepTotal)
+      ) {
+        const previous = currentDigitalBenchmarkProgress;
+        const completedCandidates =
+          previous &&
+          previous.candidateIndex === payload.candidateIndex &&
+          previous.candidateCount === payload.candidateCount &&
+          previous.candidateLabel === payload.candidateLabel!.trim()
+            ? previous.completedCandidates
+            : 0;
+        renderDigitalBenchmarkProgress(
+          payload.candidateIndex as number,
+          payload.candidateCount as number,
+          payload.candidateLabel as string,
+          completedCandidates,
+          payload.stepCompleted as number,
+          payload.stepTotal as number,
         );
       }
       if (payload.phase === "warmup") showHardwareOptimizationMessage(benchmarkMessage("msg.benchmark_phase_warmup.1d21"), "pending");
@@ -7835,6 +9056,8 @@ nativeBenchmarkStarted = true;
       await invoke("set_native_benchmark_starting", { enabled: false }).catch((error) => {
         lifecycleUnsafe = true;
         showNotice(benchmarkMessage("msg.benchmark_lifecycle_reservation_unreleased.1d20", { detail: formatHardwareDeviceText(String(error)) }), "error");
+      }).finally(() => {
+        startingGuard = false;
       });
     }
     await restoreOriginalBackendIfNeeded();
@@ -7880,7 +9103,9 @@ nativeBenchmarkStarted = true;
 
 // The first Start click runs the comparison only after the selected model and trusted HTTPS are ready.
 window.addEventListener("rdt-connect-open-benchmark-invite", () => {
-  openManualHardwareSelector();
+  void openManualHardwareSelector().catch((error) => {
+    showNotice(`Could not open the hardware selector: ${formatHardwareDeviceText(String(error))}`, "warning");
+  });
 });
 document.getElementById("open-native-benchmark-button")?.addEventListener("click", () => {
   window.dispatchEvent(new Event("rdt-connect-open-benchmark-invite"));

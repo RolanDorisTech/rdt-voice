@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
-const base = process.cwd();
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const base = path.resolve(scriptDir, "..");
 const root = path.resolve(process.env.RDT_EMBEDDED_WEB_ROOT || path.join(base, "src-tauri/resources/rdt_voice_web"));
 const manifestPath = path.resolve(process.env.RDT_EMBEDDED_WEB_MANIFEST || path.join(base, "src-tauri/resources/rdt_voice_web_manifest.json"));
 const config = JSON.parse(fs.readFileSync(path.join(base, "src-tauri/tauri.conf.json"), "utf8"));
@@ -16,6 +18,43 @@ if (!fs.existsSync(root) || !fs.existsSync(manifestPath)) {
 }
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+if (
+  manifest.manifest_schema !== "rdt-connect-alpha-offline-v3" ||
+  manifest.product_version !== "0.2.0-dev.13" ||
+  manifest.source_build_label !== "dev13-alpha-r99-v63-settings-privacy-i18n-20261207-041340-0b9940a492" ||
+  Object.keys(manifest.alpha_source_files || {}).length !== 65 ||
+  manifest.alpha_locale_file_count !== 52 ||
+  manifest.connect_support_file_count !== 7 ||
+  manifest.file_count !== 82
+) {
+  throw new Error("Embedded manifest is not the verified Dev13/R99 source baseline.");
+}
+
+const embeddedIndex = fs.readFileSync(path.join(root, "index.html"), "utf8");
+if (
+  !embeddedIndex.includes("/* RDT_CONNECT_REMOTE_ORIGIN_V1 */") ||
+  !embeddedIndex.includes("function rdtDefaultBackendUrl(") ||
+  !embeddedIndex.includes("u.origin === window.location.origin")
+) {
+  throw new Error("Embedded RDT Voice is missing the verified Connect remote-origin transformation.");
+}
+const requiredNativeOomMarkers = [
+  "rdt_connect_native_oom_message",
+  "RDT_CONNECT_NATIVE_OOM_MESSAGE",
+  "function rdtIsNativeServerOutOfMemory(",
+  "function rdtNativeServerOutOfMemoryMessage()",
+  "RDT_NATIVE_SERVER_OUT_OF_MEMORY",
+  "_httpStatus === 503 && /out of memory/i.test(_serverDetail)",
+  "rdtIsNativeServerOutOfMemory(resp.status,t)",
+  "setError(rdtNativeServerOutOfMemoryMessage())",
+];
+const missingNativeOomMarkers = requiredNativeOomMarkers.filter(
+  marker => !embeddedIndex.includes(marker)
+);
+if (missingNativeOomMarkers.length) {
+  throw new Error("Embedded RDT Voice is missing native OOM protections: " + missingNativeOomMarkers.join(", "));
+}
+
 const actual = {};
 
 function hash(file) {
@@ -49,20 +88,24 @@ const missing = Object.keys(expected).filter(name => {
 });
 const extra = Object.keys(actual).filter(name => expected[name] === undefined);
 
-const alphaSourceRoot = process.env.RDT_VOICE_WEB_SOURCE ||
-  path.join(process.env.HOME || process.cwd(), "dev", "rdt-voice", "alpha_testing");
+const alphaSourceRoot = path.resolve(
+  process.env.RDT_VOICE_WEB_SOURCE || path.join(base, "..", "site")
+);
+if (!fs.existsSync(alphaSourceRoot)) {
+  throw new Error(`Required tracked Dev13/R99 source directory is missing: ${alphaSourceRoot}`);
+}
 
 if (fs.existsSync(alphaSourceRoot)) {
   for (const required of ["index.html", "worker.js", "pcm-worklet.js", "models.manifest.json", "locales"]) {
     if (!fs.existsSync(path.join(alphaSourceRoot, required))) {
-      throw new Error(`RDT Voice Alpha R82 source is incomplete: ${required}`);
+      throw new Error(`RDT Voice Alpha source is incomplete: ${required}`);
     }
   }
 
   const alphaIndex = fs.readFileSync(path.join(alphaSourceRoot, "index.html"), "utf8");
   const offlineMarker = '<meta name="rdt-connect-offline-easywhisper" content="disabled">';
   if (alphaIndex.includes(offlineMarker)) {
-    throw new Error("Canonical Alpha R82 source must not contain the offline-only marker.");
+    throw new Error("Canonical Alpha source must not contain the offline-only marker.");
   }
 
   const stagedIndex = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -130,6 +173,7 @@ if (fs.existsSync(alphaSourceRoot)) {
         entry.name === ".DS_Store" ||
         entry.name.endsWith(".bak") ||
         entry.name.includes(".bak.") ||
+        (dir === alphaSourceRoot && entry.isDirectory() && entry.name === "build") ||
         (entry.isDirectory() && /^\.private-browsing-i18n-backup-\d{8}-\d{6}$/.test(entry.name))
       ) continue;
 
@@ -142,9 +186,18 @@ if (fs.existsSync(alphaSourceRoot)) {
     }
   }
   walkAlpha(alphaSourceRoot);
+  const alphaLocaleCount = Object.keys(alpha).filter(
+    name => name.startsWith("locales/") && name.toLowerCase().endsWith(".json")
+  ).length;
+  if (Object.keys(alpha).length !== 65 || alphaLocaleCount !== 52) {
+    throw new Error("Tracked Dev13/R99 source must contain exactly 65 files and 52 locale JSON files.");
+  }
 
   const alphaSourceFiles = manifest.alpha_source_files || {};
   const transformed = manifest.transformed_files || {};
+  if (Object.keys(transformed).sort().join(",") !== "index.html,worker.js") {
+    throw new Error("Embedded transform inventory must contain index.html and worker.js only.");
+  }
   const allowedTransforms = new Set(["worker.js", "index.html"]);
   const missingTransforms = ["worker.js", "index.html"].filter(
     name => !Object.prototype.hasOwnProperty.call(transformed, name)
@@ -162,13 +215,25 @@ if (fs.existsSync(alphaSourceRoot)) {
 
     const transform = transformed[name];
     if (transform) {
-      const expectedTransform = name === "worker.js"
-        ? "rdt-offline-runtime-worker-v1"
-        : "rdt-connect-offline-easywhisper-v2";
-      return transform.transform !== expectedTransform ||
-        transform.source_sha256 !== alpha[name] ||
-        transform.staged_sha256 !== actual[name] ||
-        expected[name] !== actual[name];
+      if (name === "worker.js") {
+        return transform.transform !== "rdt-offline-runtime-worker-v1" ||
+          transform.source_sha256 !== alpha[name] ||
+          transform.staged_sha256 !== actual[name] ||
+          expected[name] !== actual[name] ||
+          Object.keys(transform).sort().join(",") !== "source_sha256,staged_sha256,transform";
+      }
+      if (name === "index.html") {
+        const orderedTransforms = [
+          "rdt-connect-offline-easywhisper-v3-native-oom-bridge-v1",
+          "rdt-connect-offline-easywhisper-remote-origin-v3"
+        ];
+        return JSON.stringify(transform.transforms) !== JSON.stringify(orderedTransforms) ||
+          transform.source_sha256 !== alpha[name] ||
+          transform.staged_sha256 !== actual[name] ||
+          expected[name] !== actual[name] ||
+          Object.keys(transform).sort().join(",") !== "source_sha256,staged_sha256,transforms";
+      }
+      return true;
     }
     return actual[name] !== alpha[name] || expected[name] !== alpha[name];
   });
@@ -185,11 +250,11 @@ if (fs.existsSync(alphaSourceRoot)) {
     );
   }
 
-  console.log(`RDT Voice Alpha R82 source: PASS — ${Object.keys(alpha).length} source files match embedded hashes.`);
+  console.log(`RDT Voice Alpha source: PASS — ${Object.keys(alpha).length} source files match embedded hashes.`);
 } else if (process.env.RDT_VOICE_WEB_SOURCE) {
   throw new Error(`Configured RDT_VOICE_WEB_SOURCE does not exist: ${alphaSourceRoot}`);
 } else {
-  console.log("RDT Voice Alpha source cross-check: SKIP — source checkout not present; embedded manifest remains enforced.");
+  throw new Error(`Required tracked Dev13/R99 source directory is missing: ${alphaSourceRoot}`);
 }
 
 const connectSupport = manifest.connect_support_files || {};

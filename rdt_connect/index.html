@@ -21,7 +21,7 @@
               <summary class="version"><span id="header-version-label">v0.2.0-dev.12</span></summary>
               <div class="version-popover">
                 <strong>Current build</strong>
-                <span id="header-build-id">1D46</span>
+                <span id="header-build-id">1D54</span><small id="header-build-timestamp" class="header-build-timestamp"></small>
                 <small>Check for signed RDT Connect development updates.</small>
                 <button id="header-check-updates-button" class="button update-check-button" type="button" aria-controls="header-update-message">Check for updates</button>
                 <small id="header-update-message" class="header-update-message" aria-live="polite"></small>
@@ -114,6 +114,10 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div id="start-progress" class="start-progress hidden" role="status" aria-live="polite" aria-busy="true">
               <div class="start-progress-heading"><span class="start-progress-spinner" aria-hidden="true"></span><span id="start-progress-text">Starting your local server…</span></div>
               <p id="start-progress-description">Starting the backend and checking that the local endpoint responds.</p>
+              <button id="first-start-start-now-button" class="button secondary hidden" data-l10n-key="msg.benchmark_first_start_start_now.1d20" type="button" disabled>Start server now</button>
+              <section id="first-start-confirmation" class="first-start-confirmation hidden" aria-live="polite">
+                <button id="first-start-confirm-button" class="button primary benchmark-run-gold" data-l10n-key="msg.benchmark_first_start_button.1d20" type="button">Use recommended setup and start server</button>
+              </section>
               <div class="start-progress-track" aria-hidden="true"><span></span></div>
             </div>
             <details class="local-server-details">
@@ -148,7 +152,7 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
               </div>
             </div>
                 <article id="inference-benchmark-card" class="card inference-benchmark-card hidden"
-                     aria-label="Inference hardware and transcription benchmark">
+                     aria-label="Hardware options and transcription benchmark">
               <article class="inference-device-card" aria-label="Inference hardware">
               <div class="inference-device-heading">
                 <strong data-l10n-key="msg.inference_hardware.1d22">Inference hardware</strong>
@@ -305,9 +309,9 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
         <article class="card remote-page-shell">
         <div class="remote-page-intro">
           <h2>Easy Remote Access</h2>
-          <p class="muted remote-page-subtitle">Record on your phone. Transcribe on your Mac.</p>
-          <div class="remote-flow-illustration" role="img" aria-label="Audio is recorded on your phone, travels over a private connection, and is transcribed on your Mac.">
-            <div class="remote-flow-device remote-flow-mac">
+          <p class="muted remote-page-subtitle">Record on your phone. Transcribe on this computer.</p>
+          <div class="remote-flow-illustration" role="img" aria-label="Audio is recorded on your phone, travels over a private connection, and is transcribed on this computer.">
+            <div class="remote-flow-device remote-flow-desktop">
               <svg viewBox="0 0 124 94" aria-hidden="true" focusable="false">
                 <rect x="13" y="5" width="98" height="65" rx="5" fill="#101820" stroke="#91a6b4" stroke-width="2.2"/>
                 <rect x="19" y="11" width="86" height="53" rx="2.5" fill="#172630" stroke="#314653" stroke-width="1"/>
@@ -318,7 +322,7 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
                 <path d="M5 75 H119 L108 85 H16 Z" fill="#667985" stroke="#91a6b4" stroke-width="1.6" stroke-linejoin="round"/>
                 <path d="M50 76 H74 L78 81 H46 Z" fill="#263944"/>
               </svg>
-              <span><i class="remote-flow-indicator remote-flow-transcribe-indicator" aria-hidden="true"></i>Transcribe on Mac</span>
+              <span><i class="remote-flow-indicator remote-flow-transcribe-indicator" aria-hidden="true"></i>Transcribe on this computer</span>
             </div>
             <svg class="remote-flow-connector" viewBox="0 0 250 72" aria-hidden="true" focusable="false" preserveAspectRatio="none">
               <path class="remote-flow-dotted-path" d="M3 56 C58 4 191 4 242 56" fill="none" stroke="#55bfe8" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 8"/>
@@ -346,12 +350,9 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
           <section class="column remote-step-column"><article class="card remote-step-card remote-step-one">
             <div class="card-heading remote-step-heading"><div class="remote-step-title"><span class="remote-step-number">1</span><h2>Connect another device</h2></div><span class="eyebrow">Private HTTPS</span></div>
             <p class="remote-vpn-note" data-l10n-rich="remoteAccess.vpnRequirement">Remote access requires <strong data-l10n-slot="vpnServiceType" data-l10n-key="remoteAccess.vpnServiceType">Tailscale or another VPN/private network</strong> that lets your phone securely reach this device.</p>
-            <details class="tailscale-help"><summary>How private access works</summary><p>Tailscale provides the private encrypted route; the QR code only requests browser access.</p><ol class="tailscale-steps"><li><strong>Connect both devices.</strong> Install Tailscale on this Mac and your phone, then sign in to the same account.</li><li><strong>Start and set up.</strong> Start the local server and choose Set up remote access.</li><li><strong>Pair and approve.</strong> Generate the short-lived QR, scan it with your phone, then approve the request in step 2.</li></ol><p class="muted field-help" data-l10n-rich="remoteAccess.installTailscale">Install Tailscale for macOS from <a data-l10n-slot="officialGuide" href="https://tailscale.com/docs/install/mac" target="_blank" rel="noopener noreferrer">the official guide</a>.</p></details>
-            <div class="button-row remote-access-actions">
-              <button id="setup-remote" class="button primary" disabled>Set up remote access</button>
-            </div>
+            <details class="tailscale-help"><summary>How private access works</summary><p>Tailscale provides the private encrypted route; the QR code only requests browser access.</p><ol class="tailscale-steps"><li><strong>Connect both devices.</strong> Install Tailscale on this computer and your phone, then sign in to the same account.</li><li><strong data-l10n-key="msg.start_the_local_server_first.2f7c0df0">Start the local server first.</strong> <span aria-hidden="true">→</span> <strong data-l10n-key="msg.generate_qr.b8192405">Generate QR</strong>.</li><li><strong>Pair and approve.</strong> Generate the short-lived QR, scan it with your phone, then approve the request in step 2.</li></ol><p class="muted field-help" data-l10n-rich="remoteAccess.installTailscale">Install Tailscale on this computer from <a data-l10n-slot="officialGuide" href="https://tailscale.com/docs/install" target="_blank" rel="noopener noreferrer">the official guide</a>.</p></details>
             <div id="remote-state" class="remote-state" style="margin-top:12px">Start the local server to enable private access.</div>
-            <p id="remote-action-help" class="muted field-help">Private access controls unlock after the local server starts and Tailscale is ready.</p>
+            <p id="remote-action-help" class="muted field-help hidden"></p>
             <div id="remote-url-row" class="address-row remote-url-row hidden">
               <div class="remote-url-copy"><div class="address-label">Private HTTPS URL</div><div id="remote-url" class="address-value"></div></div>
               <button id="copy-remote-url-button" class="button secondary compact-button" type="button" disabled title="Copy the private HTTPS address for manual setup on another device">Copy private URL</button>
@@ -359,16 +360,21 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div class="qr-layout">
               <div class="qr-frame" id="qr-frame">
                 <img id="pairing-qr" class="hidden" alt="Single-use RDT Voice browser pairing QR code" />
-                <div id="qr-placeholder" class="qr-placeholder"><strong>Pair a browser</strong>Generate a short-lived QR after private access is ready.</div>
+                <div id="qr-placeholder" class="qr-placeholder"><strong>Pair a browser</strong>Generate a short-lived QR to pair a browser on another device.</div>
                 <button id="expand-qr" class="text-link qr-expand-link" type="button" disabled>Click to expand QR code</button>
               </div>
               <div>
                 <div class="eyebrow">Pairing QR</div>
-                <p class="muted" style="margin-top:7px">Scan this code with the browser you want to pair.</p>
-                <div id="qr-countdown"></div>
-                <p id="qr-status" class="muted">Start the local server and set up remote access before generating a QR.</p>
+                <div class="qr-expiry">
+                  <div id="qr-countdown"></div>
+                  <progress id="qr-countdown-progress" class="qr-countdown-progress" max="100" value="0" hidden aria-label="QR code time remaining" aria-valuetext="No active QR code" aria-live="off"></progress>
+                </div>
+                <p id="qr-status" class="muted">Start the local server, then generate a QR to pair another browser.</p>
                 <div class="button-row qr-primary-actions">
-                  <button id="generate-qr" class="button outline full" disabled>Generate QR</button>
+                  <span id="generate-qr-tooltip-wrap" class="qr-generate-tooltip-wrap" tabindex="0" role="group" aria-describedby="generate-qr-tooltip">
+                    <button id="generate-qr" class="button outline full" disabled>Generate QR</button>
+                    <span id="generate-qr-tooltip" class="qr-generate-tooltip" role="tooltip" aria-hidden="true"></span>
+                  </span>
                   <button id="copy-link" class="button secondary qr-copy" disabled>Copy link</button>
                 </div>
               </div>
@@ -406,7 +412,7 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div class="card-heading"><h2>Display &amp; behavior</h2><span class="eyebrow">App preferences</span></div>
             <div class="settings-language-row">
               <p id="app-language-status" class="muted field-help" aria-live="polite"></p>
-              <select id="app-language" data-l10n-ignore aria-label="Display language">
+              <select id="app-language" data-l10n-ignore aria-label="Interface language">
                 <option value="en" selected>English</option>
               </select>
 
@@ -429,7 +435,7 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
               </select>
             </div>
 
-            <label class="menu-bar-option recommended-option"><input id="keep-in-menu-bar" type="checkbox" checked /><span class="gold-checkbox-visual" aria-hidden="true"></span><span class="menu-bar-option-copy"><strong>Show in menu bar</strong><small>When on, closing the window keeps RDT Connect in the menu bar. When off, closing quits the app and stops its managed server.</small></span></label>
+            <label class="menu-bar-option recommended-option"><input id="keep-in-menu-bar" type="checkbox" checked /><span class="gold-checkbox-visual" aria-hidden="true"></span><span class="menu-bar-option-copy"><strong data-l10n-key="msg.show_in_menu_bar.d24a581a">Show in menu bar</strong><small>When on, closing the window keeps RDT Connect in the menu bar. When off, closing quits the app and stops its managed server.</small></span></label>
               <article id="offline-only-mode-setting" class="card settings-general-card settings-offline-only-card" aria-label="Offline only mode">
   <label class="visual-setup-guide-toggle" for="offline-only-mode-toggle">
                   <span class="visual-setup-guide-toggle-copy"><strong data-l10n-key="msg.offline_only_mode.c8de590d">Offline only mode</strong><small class="visual-setup-guide-description" data-l10n-key="msg.offline_only_mode_description.polish">Uses an offline version of RDT Voice.</small></span>
@@ -439,6 +445,8 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
 </article>
 
           </article>
+            </div>
+          </section>
 
 <section id="settings-help-section" class="settings-group" aria-labelledby="settings-help-heading">
             <div class="settings-group-heading">
@@ -472,7 +480,7 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div class="card-heading"><h2>Model storage</h2><span class="eyebrow">On this device</span></div>
             <p class="muted" data-l10n-key="msg.choose_model_storage_folder_helper.1d22">Choose one folder for the next model download. RDT Connect continues searching every configured folder for existing models.</p>
             <div id="model-storage-summary" class="tls-status tls-needs-setup" role="status" aria-live="polite">Checking the selected model’s local cache…</div>
-            <div id="model-storage-locations" class="model-storage-locations" aria-label="Model storage folders and download destination"></div>
+            <div id="model-storage-locations" class="model-storage-locations" aria-label="Model storage folders in priority order"></div>
             <div class="button-row model-storage-controls"><button id="model-storage-add-button" class="button primary" type="button">Add folder…</button></div>
             <p class="muted field-help" data-l10n-key="msg.choose_model_storage_folder_helper.1d22">Choose one folder for the next model download. RDT Connect continues searching every configured folder for existing models.</p>
           </article>
@@ -480,11 +488,11 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div class="card-heading"><h2 data-l10n-key="msg.model_management.fbae290f">Model management</h2><span class="eyebrow" data-l10n-key="msg.separate_storage.1af2faeb">Separate storage</span></div>
 
                         <p class="muted" data-l10n-key="msg.select_downloaded_rdt_connect_models_to_remove.4fb3eefa">Choose a downloaded RDT Connect model to remove. This deletes that model from this device only. EasyWhisper browser data and models stored elsewhere are not affected.</p>
-            <div id="model-cache-selection-list" class="model-cache-selection-list" role="group" aria-label="Downloaded RDT Connect models">Checking model cache availability…</div>
+            <div id="model-cache-selection-list" class="model-cache-selection-list" role="group" aria-label="Downloaded RDT Connect models">Checking model availability…</div>
             <div class="model-cleanup-actions">
-              <button id="delete-rdt-models-button" class="button danger" type="button" title="Delete only the downloaded models you select below.">Delete models</button>
+              <button id="delete-rdt-models-button" class="button danger" type="button" title="Delete only the downloaded RDT Connect models you select." data-l10n-key="msg.delete_rdt_connect_models.80121f94">Delete RDT Connect models</button>
             </div>
-            <p id="model-cleanup-status" class="muted field-help" role="status" aria-live="polite">Stop the local server and finish or cancel downloads before deleting models on this device.</p>
+            <p id="model-cleanup-status" class="muted field-help" role="status" aria-live="polite" data-l10n-key="msg.stop_the_server_and_finish_or_cancel_downloa.c77b63af">Stop the server and finish or cancel downloads before deleting model caches.</p>
           </article>
             </div>
           </section>
@@ -498,13 +506,13 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <button id="setup-local-https-button" class="button primary full" type="button">Set up trusted HTTPS</button>
             <p id="settings-lock-hint" class="settings-lock-hint muted hidden" role="status">Stop the server to change storage locations or HTTPS settings.</p>
             <details class="https-details"><summary data-l10n-key="msg.manage_existing_certificates_advanced.24d94d56">Manage existing certificates · advanced</summary>
-<p class="muted field-help" data-l10n-key="msg.rdt_connect_creates_a_local_certificate_auth.24273ba1">RDT Connect creates a local certificate authority for localhost and 127.0.0.1, then offers to add that CA to your system trust store. Your CA private key remains on this Mac. Never share it.</p>
+<p class="muted field-help" data-l10n-key="msg.rdt_connect_creates_a_local_certificate_auth.24273ba1">RDT Connect creates a local certificate authority for localhost and 127.0.0.1, then offers to add that CA to your system trust store. Your CA private key remains on this device. Never share it.</p>
             <div class="tls-file-list">
               <div class="tls-file-row"><div><strong data-l10n-key="msg.server_certificate.4293457d">Server certificate</strong><code id="tls-cert-path">Not selected</code></div><button id="choose-tls-cert-button" class="button secondary" type="button" data-l10n-key="msg.choose_certificate.70686068">Choose certificate…</button></div>
               <div class="tls-file-row"><div><strong data-l10n-key="msg.matching_private_key.7d60bb6d">Matching private key</strong><code id="tls-key-path">Not selected</code></div><button id="choose-tls-key-button" class="button secondary" type="button" data-l10n-key="msg.choose_private_key.27bd9227">Choose private key…</button></div>
               <div class="tls-file-row"><div><strong data-l10n-key="msg.root_ca_trust_anchor_optional_for_a_publicly.048cda60">Root CA / trust anchor (optional for a publicly trusted certificate)</strong><code id="tls-ca-path">Not selected</code></div><button id="choose-tls-ca-button" class="button secondary" type="button" data-l10n-key="msg.choose_ca.330396fc">Choose CA…</button></div>
             </div>
-            <div class="button-row tls-action-row" aria-label="Certificate actions"><button id="link-tls-button" class="button secondary" type="button" data-l10n-key="msg.link_certificate.5b3b7d3e" disabled title="Link and validate an existing certificate and matching private key">Link certificate</button><button id="trust-tls-button" class="button secondary" type="button" data-l10n-key="msg.trust_root_ca.3a9885d8" disabled title="Add the selected root CA to this Mac’s login Keychain">Trust root CA</button><button id="remove-tls-trust-button" class="button secondary" type="button" data-l10n-key="msg.remove_added_trust.7913484a" disabled title="Remove only HTTPS trust entries previously added by RDT Connect">Remove added trust</button></div>
+            <div class="button-row tls-action-row" aria-label="Certificate actions"><button id="link-tls-button" class="button secondary" type="button" data-l10n-key="msg.link_certificate.5b3b7d3e" disabled title="Link and validate an existing certificate and matching private key">Link certificate</button><button id="trust-tls-button" class="button secondary" type="button" data-l10n-key="msg.trust_root_ca.3a9885d8" disabled title="Add the selected root CA to the operating system trust store">Trust root CA</button><button id="remove-tls-trust-button" class="button secondary" type="button" data-l10n-key="msg.remove_added_trust.7913484a" disabled title="Remove only HTTPS trust entries previously added by RDT Connect">Remove added trust</button></div>
             <p class="muted field-help" data-l10n-rich="settings.security.existingCertificateHelp">For existing files, select the certificate and matching private key, then click <strong data-l10n-slot="linkCertificate">Link certificate</strong>. If the certificate uses a private CA, select that self-signed root CA and click <strong data-l10n-slot="trustRootCA">Trust root CA</strong>. The certificate must be unexpired, match the key, and include <code data-l10n-slot="loopbackSAN">IP Address:127.0.0.1</code> in its Subject Alternative Name (SAN). RDT Connect uses the selected files in place; it does not copy your private key or certificates. Keep those paths stable, and update or relink the files when the certificate renews.</p>
 <p class="muted field-help" data-l10n-key="msg.for_phone_access_use_remote_access_do_not_in.c7927552">For phone access, use Remote Access. Do not install this device’s local certificate authority on your phone.</p>
             </details>
@@ -538,7 +546,7 @@ title="" aria-label="Show current RAM usage; click to show peak" aria-pressed="f
             <div id="application-update-panel" class="application-update-panel" aria-hidden="true" inert><div class="card-heading"><h2>Application updates</h2></div><p id="application-update-message" class="muted" aria-live="polite"></p><div class="application-update-actions"><button id="application-update-action-button" class="button update-check-button" type="button" hidden disabled>Download and install update</button></div></div>
 
             <div class="about-channel-row">
-              <div class="about-company-block"><a id="about-company-link" class="about-company-link" href="https://github.com/RolanDorisTech/rdt-voice" target="_blank" rel="noopener noreferrer"><strong>Built by Rolan &amp; Doris Tech ↗</strong></a><small>Local AI Made Easy · Private, on-device transcription</small><small class="about-business-contact">Business contact · <a id="about-business-contact-link" href="mailto:woknewsbusiness@gmail.com">woknewsbusiness@gmail.com</a></small></div>
+              <div class="about-company-block"><a id="about-company-link" class="about-company-link" href="https://github.com/RolanDorisTech/rdt-voice" target="_blank" rel="noopener noreferrer"><strong>Built by Rolan &amp; Doris Tech ↗</strong></a><small data-l10n-key="msg.settings_brand_tagline.1d53">Local AI Made Easy · Private, on-device transcription</small><small class="about-business-contact">Business contact · <a id="about-business-contact-link" href="mailto:woknewsbusiness@gmail.com">woknewsbusiness@gmail.com</a></small></div>
               <div class="about-actions-row"><button id="about-youtube-button" class="button secondary" type="button" title="Open the Rolan & Doris Tech YouTube channel in your default browser">Support us on YouTube ↗</button></div></div>
             <details class="legal-details">
               <summary>Licences and third-party acknowledgements</summary>

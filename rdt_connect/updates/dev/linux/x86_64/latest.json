@@ -1,0 +1,11 @@
+{
+  "version": "0.2.0-dev.12.5L002",
+  "notes": "# RDT Connect 0.2.0-dev.12.5L002 — Linux x64\n\n**Release channel:** Development prerelease  \n**Platform:** Linux x64  \n**Build marker:** `5L002`  \n**Application version:** `0.2.0-dev.12.5L002`\n\n## Packages\n\nThis architecture produces two installation formats:\n\n- Debian package (`.deb`) for Debian-based x64 systems.\n- Signed AppImage for supported Linux x64 environments.\n\nBoth package formats use the same platform build marker.\n\n## Native qualification\n\nThe successful Linux qualification run was `50294460847`, source commit\n`189c72c0cf225197db3538935df041017607d031`, Linux x64 job\n`155133619885`.\n\nThe recorded qualification included:\n\n- Verified backend bundle reuse.\n- Debian package creation and package checks.\n- Signed AppImage creation and launch under Xvfb.\n- Installation of the Debian package in a clean native Debian container.\n- A real CPU inference smoke test after installation.\n\n## Qualification scope\n\nThe recorded inference evidence verifies the portable CPU path. It does not\nclaim that every x64 GPU, driver, Vulkan ICD, or CUDA device has been\nqualified on arbitrary user hardware.\n\nThe AppImage is the intended Linux in-app update bundle. The `.deb` is an\ninstallation package; its existence alone does not establish that the\ninstalled application can discover and apply an in-app update. That requires\nseparate signed-feed and installed-updater verification.",
+  "pub_date": "2026-12-20T19:11:56Z",
+  "platforms": {
+    "linux-x86_64": {
+      "url": "https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-5l002/RDT.Connect_0.2.0-dev.12.5L002_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbWdvQWVmT3FzdzNVZW56TFc0NlBxaUpwQU5uV0xpUDBVb0htQmJtMnEzSVlheTVMWE1MZlZiNnpUN2kvQmN6QUhuMjJwaC9yd3FmamJiYUtDdnBCM1NDZklsa0l6UXdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjA1Nzk4CWZpbGU6UkRUIENvbm5lY3RfMC4yLjAtZGV2LjEyLjVMMDAyX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC4yLjAtZGV2LjEyLjVMMDAyCnhPV2lSeUZxOVZ3NEJjNElxMFRSb0krQU5ZR29RTXlRc1NYVkFnTEQzZ3Nzbis2dW1ZbzZhazRPOE1YTmVrVml0Tk9CWGVBZ2VXTDFTZ0hGckRpekFRPT0K"
+    }
+  }
+}

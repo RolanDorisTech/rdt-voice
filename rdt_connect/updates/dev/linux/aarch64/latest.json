@@ -1,0 +1,11 @@
+{
+  "version": "0.2.0-dev.12.4L002",
+  "notes": "# RDT Connect 0.2.0-dev.12.4L002 — Linux ARM64 SBSA\n\n**Release channel:** Development prerelease  \n**Platform:** Linux ARM64 SBSA  \n**Build marker:** `4L002`  \n**Application version:** `0.2.0-dev.12.4L002`\n\n## Packages\n\nThis architecture produces two installation formats:\n\n- Debian package (`.deb`) for Debian-based ARM64 SBSA systems.\n- Signed AppImage for supported Linux ARM64 SBSA environments.\n\nBoth package formats use the same platform build marker.\n\n## Native qualification\n\nThe successful Linux qualification run was `50294460847`, source commit\n`189c72c0cf225197db3538935df041017607d031`, Linux ARM64 job\n`155133620696`.\n\nThe recorded qualification included:\n\n- Verified backend bundle reuse.\n- Debian package creation and package checks.\n- Signed AppImage creation and launch under Xvfb.\n- Installation of the Debian package in a clean native Debian container.\n- A real CPU inference smoke test after installation.\n\n## Qualification scope\n\nThe recorded inference evidence verifies the portable CPU path. It does not\nclaim that every ARM64 GPU, driver, Vulkan ICD, or CUDA device has been\nqualified on arbitrary user hardware.\n\nThe AppImage is the intended Linux in-app update bundle. The `.deb` is an\ninstallation package; its existence alone does not establish that the\ninstalled application can discover and apply an in-app update. That requires\nseparate signed-feed and installed-updater verification.",
+  "pub_date": "2026-12-20T19:12:10Z",
+  "platforms": {
+    "linux-aarch64": {
+      "url": "https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-4l002/RDT.Connect_0.2.0-dev.12.4L002_aarch64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbWdvQWVmT3FzdzFFSmtsS0tsZnlFY3k1SFlTSDd5eWtQWFg3eVErM3hac2VDazR4YS9LeTZmT0l2cUlxZjJoQnhPRkJxRmQ3Vnl0WS9nS2M5M3NxbHhvME8wSkpLaEFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjA2MzM4CWZpbGU6UkRUIENvbm5lY3RfMC4yLjAtZGV2LjEyLjRMMDAyX2FhcmNoNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjIuMC1kZXYuMTIuNEwwMDIKaW1DV2h3b0NOS1pKUkJsNHFGQy9SQTR4cVJSb2taT1FPcUtiUEJDTnhIVzJNZ2V0anNkY2swY1dnSEFMbURFbFJLZmhPSk9GNVduMGhRNGRFZ2IwQmc9PQo="
+    }
+  }
+}

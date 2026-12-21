@@ -1,0 +1,26 @@
+name: Windows artifact ZIP security
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-artifact-zip-security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  artifact-zip-security:
+    name: Bounded artifact ZIP extraction adversarial tests
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run adversarial ZIP extraction tests
+        shell: pwsh
+        run: .github/scripts/test-extract-verified-actions-artifact.ps1

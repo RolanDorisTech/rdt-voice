@@ -1,6 +1,6 @@
 # RDT Voice local transcription server — v0.2-DEV.6
 # Adaptive silence filtering, local transcription, and request safeguards
-import os, re, math, bisect, tempfile, subprocess, wave, pathlib, datetime, uuid, platform, asyncio, time, threading, secrets, hmac, shutil, ipaddress, queue, sqlite3, hashlib, json, signal, sys
+import os, re, math, bisect, tempfile, subprocess, wave, pathlib, datetime, uuid, platform, asyncio, time, threading, secrets, hmac, shutil, ipaddress, queue, sqlite3, hashlib, json, signal, sys, socket, errno, stat
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -767,8 +767,7 @@ def _request_host(request: Request) -> str:
 
 def _request_scheme(request: Request) -> str:
     host_name = _host_name(_request_host(request))
-    # Tailscale Serve terminates HTTPS and proxies to the loopback HTTP listener.
-    # The public .ts.net origin must therefore stay HTTPS for origin checks and cookies.
+    # Tailscale Serve terminates client HTTPS before proxying to loopback.
     if host_name.endswith(".ts.net") or host_name.endswith(".tailscale.net"):
         return "https"
     try:
@@ -777,9 +776,8 @@ def _request_scheme(request: Request) -> str:
         configured = ""
     if configured and host_name == configured and RDT_PUBLIC_URL.startswith("https://"):
         return "https"
-    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
-    if forwarded in ("http", "https"):
-        return forwarded
+    # Do not trust arbitrary X-Forwarded-Proto headers from clients.
+    # Custom reverse-proxy origins must be explicitly configured in RDT_PUBLIC_URL.
     return request.url.scheme.lower()
 
 
@@ -1048,44 +1046,1341 @@ def _tailscale_used_serve_ports(status: dict) -> set:
     return used
 
 
-def _tailscale_origin_for_local_port(status: dict, dns_name: str, local_port: int) -> str:
+def _tailscale_serve_candidate_ports(
+    used_ports, excluded_ports=None, max_attempts: int = 512
+):
+    """Yield randomized free HTTPS Serve ports from both candidate bands."""
+    import math as _math
+    import secrets as _secrets
+
+    try:
+        limit = max(1, min(64512, int(max_attempts)))
+    except (TypeError, ValueError, OverflowError):
+        limit = 512
+
+    occupied = set()
+    for value in used_ports or ():
+        try:
+            port = int(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 1 <= port <= 65535:
+            occupied.add(port)
+
+    excluded = set()
+    for value in excluded_ports or ():
+        try:
+            port = int(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 1 <= port <= 65535:
+            excluded.add(port)
+
+    def randomized_available_ports(low, high):
+        width = high - low + 1
+        start = _secrets.randbelow(width)
+        stride = _secrets.randbelow(width - 1) + 1
+        while _math.gcd(stride, width) != 1:
+            stride += 1
+            if stride >= width:
+                stride = 1
+
+        available = []
+        for index in range(width):
+            candidate = low + ((start + index * stride) % width)
+            if candidate not in occupied and candidate not in excluded:
+                available.append(candidate)
+        return available
+
+    primary = randomized_available_ports(49152, 65535)
+    fallback = randomized_available_ports(1024, 49151)
+
+    primary_count = min(len(primary), (limit + 1) // 2)
+    fallback_count = min(len(fallback), limit // 2)
+
+    # Transfer unused quota to whichever range still has free candidates.
+    remaining = limit - primary_count - fallback_count
+    extra_primary = min(remaining, len(primary) - primary_count)
+    primary_count += extra_primary
+    remaining -= extra_primary
+
+    extra_fallback = min(remaining, len(fallback) - fallback_count)
+    fallback_count += extra_fallback
+
+    yield from primary[:primary_count]
+    yield from fallback[:fallback_count]
+_TAILSCALE_ROUTE_SELECTION_CACHE = {}
+_TAILSCALE_ROUTE_SELECTION_LOCK = threading.Lock()
+_TAILSCALE_SETUP_LOCK = threading.Lock()
+# Set by the launcher once uvicorn is configured; the real TLS state wins over env.
+_BACKEND_TLS_ACTIVE: Optional[bool] = None
+
+
+def _backend_scheme() -> str:
+    """Single authority for the running backend's upstream scheme.
+
+    Used by status, setup, diagnostics, route selection and pairing validation.
+    Returns "http", "https", or "" when the configured value is invalid.
+    """
+    if _BACKEND_TLS_ACTIVE is not None:
+        return "https" if _BACKEND_TLS_ACTIVE else "http"
+    value = os.getenv("RDT_BACKEND_SCHEME", "http").strip().lower()
+    return value if value in ("http", "https") else ""
+
+
+
+_TAILSCALE_HTTP_UPSTREAM_LOCK = threading.RLock()
+_TAILSCALE_HTTP_UPSTREAM_STATE = {
+    "server": None, "socket": None, "port": None, "thread": None,
+    "error": "", "stopping": False,
+}
+
+
+def _tailscale_upstream_port_file() -> Optional[pathlib.Path]:
+    managed = os.getenv("RDT_CONNECT_MANAGED", "0") == "1"
+    raw = os.getenv("RDT_TAILSCALE_HTTP_UPSTREAM_PORT_FILE", "").strip()
+    if not raw:
+        if managed:
+            raise RuntimeError(
+                "Managed Connect is missing its persistent private-upstream port file path."
+            )
+        return None
+
+    path = pathlib.Path(raw).expanduser()
+    if not path.is_absolute():
+        raise RuntimeError("The private-upstream port file path must be absolute.")
+
+    try:
+        parent = path.parent
+        parent_stat = parent.lstat()
+    except OSError as exc:
+        raise RuntimeError(
+            f"Could not inspect the private-upstream state directory: {exc}"
+        ) from exc
+
+    if stat.S_ISLNK(parent_stat.st_mode) or not stat.S_ISDIR(parent_stat.st_mode):
+        raise RuntimeError("The private-upstream state directory is not a safe directory.")
+    if (
+        parent_stat.st_uid != os.getuid()
+        or stat.S_IMODE(parent_stat.st_mode) & 0o077
+    ):
+        raise RuntimeError(
+            "The private-upstream state directory must be owned by this user and private."
+        )
+    return path
+
+
+def _tailscale_read_saved_upstream_port(path) -> Optional[int]:
+    if path is None:
+        return None
+
+    path = pathlib.Path(path)
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise RuntimeError(f"Could not inspect the saved private-upstream port: {exc}") from exc
+
+    if (
+        stat.S_ISLNK(metadata.st_mode)
+        or not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_uid != os.getuid()
+        or stat.S_IMODE(metadata.st_mode) & 0o077
+        or metadata.st_nlink != 1
+        or metadata.st_size > 128
+    ):
+        raise RuntimeError(
+            "The saved private-upstream port file is unsafe; it was not modified."
+        )
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise RuntimeError(
+            f"The saved private-upstream port file is unreadable: {exc}"
+        ) from exc
+
+    port = payload.get("port") if isinstance(payload, dict) else None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema_version") != 1
+        or isinstance(port, bool)
+        or not isinstance(port, int)
+        or not 1024 <= port <= 65535
+    ):
+        raise RuntimeError(
+            "The saved private-upstream port file has an unsupported or invalid format."
+        )
+    return port
+
+
+def _tailscale_persist_upstream_port(
+    path, port: int, expected_previous: Optional[int] = None
+) -> None:
+    if path is None:
+        return
+
+    path = pathlib.Path(path)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise RuntimeError("Refusing to persist an invalid private-upstream port.")
+
+    current = _tailscale_read_saved_upstream_port(path)
+    if expected_previous is None:
+        if current is not None:
+            if current == port:
+                return
+            raise RuntimeError(
+                "A different private-upstream port was already persisted; it was preserved."
+            )
+    elif current != expected_previous:
+        raise RuntimeError(
+            "The saved private-upstream port changed concurrently; it was preserved."
+        )
+
+    temporary = path.with_name(
+        "." + path.name + "." + str(os.getpid()) + "." + uuid.uuid4().hex + ".tmp"
+    )
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(temporary), flags, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump({"schema_version": 1, "port": port}, stream, separators=(",", ":"))
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        latest = _tailscale_read_saved_upstream_port(path)
+        if expected_previous is None:
+            if latest is not None:
+                if latest == port:
+                    return
+                raise RuntimeError(
+                    "Another private-upstream port was persisted concurrently; it was preserved."
+                )
+        elif latest != expected_previous:
+            raise RuntimeError(
+                "The private-upstream port changed before its atomic update; it was preserved."
+            )
+
+        os.replace(temporary, path)
+        directory_fd = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _tailscale_serve_uses_upstream_port(status: dict, upstream_port: int) -> bool:
+    from urllib.parse import urlsplit
+
+    try:
+        expected_port = int(upstream_port)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not 1 <= expected_port <= 65535:
+        raise RuntimeError("Invalid saved Tailscale upstream port.")
+    if not isinstance(status, dict):
+        raise RuntimeError("Tailscale Serve status is not a configuration object.")
+
+    loopback_hosts = {"127.0.0.1", "localhost", "::1"}
+
+    def parse_authority(target, context):
+        if not isinstance(target, str) or not target.strip():
+            raise RuntimeError(f"Malformed Tailscale forwarding target at {context}.")
+        try:
+            parsed = urlsplit("//" + target.strip())
+            host = (parsed.hostname or "").lower().rstrip(".")
+            port = parsed.port
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"Malformed Tailscale forwarding target at {context}.") from exc
+        if (
+            not host
+            or port is None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise RuntimeError(f"Unverifiable Tailscale forwarding target at {context}.")
+        if not 1 <= port <= 65535:
+            raise RuntimeError(f"Invalid Tailscale forwarding port at {context}.")
+        return host, port
+
+    def tcp_target_matches(target, context):
+        if not isinstance(target, str):
+            raise RuntimeError(f"Malformed TCPForward field at {context}.")
+        target = target.strip()
+        if target.startswith("unix:"):
+            if len(target) <= len("unix:"):
+                raise RuntimeError(f"Malformed Unix TCPForward target at {context}.")
+            return False
+        host, port = parse_authority(target, context)
+        return host in loopback_hosts and port == expected_port
+
+    def web_proxy_matches(target, context):
+        if not isinstance(target, str) or not target.strip():
+            raise RuntimeError(f"Malformed Web Proxy target at {context}.")
+        target = target.strip()
+        if target.startswith("unix:"):
+            if len(target) <= len("unix:"):
+                raise RuntimeError(f"Malformed Unix Web Proxy target at {context}.")
+            return False
+
+        try:
+            if target.isdecimal():
+                host, port = "localhost", int(target)
+            elif "://" in target:
+                parsed = urlsplit(target)
+                if parsed.scheme not in {"http", "https", "https+insecure"}:
+                    raise RuntimeError(f"Unknown Web Proxy scheme at {context}.")
+                host = (parsed.hostname or "").lower().rstrip(".")
+                port = parsed.port
+                if port is None:
+                    port = 443 if parsed.scheme in {"https", "https+insecure"} else 80
+                if parsed.username is not None or parsed.password is not None:
+                    raise RuntimeError(f"Web Proxy userinfo is not valid at {context}.")
+            else:
+                host, port = parse_authority(target, context)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"Malformed Web Proxy target at {context}.") from exc
+
+        if not host or not 1 <= port <= 65535:
+            raise RuntimeError(f"Unverifiable Web Proxy target at {context}.")
+        return host in loopback_hosts and port == expected_port
+
+    def scan_tcp(tcp, context):
+        if tcp is None:
+            return False
+        if not isinstance(tcp, dict):
+            raise RuntimeError(f"Malformed Tailscale TCP map at {context}.")
+
+        allowed_fields = {"HTTP", "HTTPS", "TCPForward", "TerminateTLS", "ProxyProtocol"}
+        for listener, handler in tcp.items():
+            listener_text = str(listener)
+            if (
+                isinstance(listener, bool)
+                or not listener_text.isdecimal()
+                or not 1 <= int(listener_text) <= 65535
+            ):
+                raise RuntimeError(f"Malformed TCP listener key at {context}.")
+            if not isinstance(handler, dict):
+                raise RuntimeError(f"Malformed TCP handler at {context}:{listener_text}.")
+            unknown = set(handler) - allowed_fields
+            if unknown:
+                raise RuntimeError(
+                    f"Unknown TCP handler fields at {context}:{listener_text}: {sorted(unknown)}"
+                )
+            for flag in ("HTTP", "HTTPS"):
+                if flag in handler and not isinstance(handler[flag], bool):
+                    raise RuntimeError(f"Malformed {flag} field at {context}:{listener_text}.")
+            if "TerminateTLS" in handler and not isinstance(handler["TerminateTLS"], str):
+                raise RuntimeError(f"Malformed TerminateTLS field at {context}:{listener_text}.")
+            if "ProxyProtocol" in handler and (
+                isinstance(handler["ProxyProtocol"], bool)
+                or not isinstance(handler["ProxyProtocol"], int)
+            ):
+                raise RuntimeError(f"Malformed ProxyProtocol field at {context}:{listener_text}.")
+
+            if "TCPForward" not in handler:
+                if "TerminateTLS" in handler or "ProxyProtocol" in handler:
+                    raise RuntimeError(
+                        f"TCP forwarding options lack TCPForward at {context}:{listener_text}."
+                    )
+                continue
+            if handler.get("HTTP") or handler.get("HTTPS"):
+                raise RuntimeError(
+                    f"TCPForward conflicts with HTTP/HTTPS at {context}:{listener_text}."
+                )
+            if tcp_target_matches(
+                handler["TCPForward"], f"{context}:{listener_text}"
+            ):
+                return True
+        return False
+
+    def scan_web(web, context):
+        if web is None:
+            return False
+        if not isinstance(web, dict):
+            raise RuntimeError(f"Malformed Tailscale Web map at {context}.")
+
+        for host_port, web_config in web.items():
+            if not isinstance(host_port, str) or not host_port:
+                raise RuntimeError(f"Malformed Web listener key at {context}.")
+            if not isinstance(web_config, dict) or set(web_config) - {"Handlers"}:
+                raise RuntimeError(f"Malformed Web listener config at {context}:{host_port}.")
+            handlers = web_config.get("Handlers")
+            if handlers is None:
+                continue
+            if not isinstance(handlers, dict):
+                raise RuntimeError(f"Malformed Web handlers at {context}:{host_port}.")
+
+            allowed_fields = {"Path", "Proxy", "Text", "AcceptAppCaps", "Redirect"}
+            for mount, handler in handlers.items():
+                if not isinstance(mount, str) or not isinstance(handler, dict):
+                    raise RuntimeError(f"Malformed Web handler at {context}:{host_port}.")
+                unknown = set(handler) - allowed_fields
+                if unknown:
+                    raise RuntimeError(
+                        f"Unknown Web handler fields at {context}:{host_port}: {sorted(unknown)}"
+                    )
+                for field in ("Path", "Text", "Redirect"):
+                    if field in handler and not isinstance(handler[field], str):
+                        raise RuntimeError(f"Malformed {field} at {context}:{host_port}.")
+                if "AcceptAppCaps" in handler and not isinstance(handler["AcceptAppCaps"], list):
+                    raise RuntimeError(f"Malformed AcceptAppCaps at {context}:{host_port}.")
+                if "Proxy" in handler and web_proxy_matches(
+                    handler["Proxy"], f"{context}:{host_port}:{mount}"
+                ):
+                    return True
+        return False
+
+    def scan_config(config, context, allow_foreground):
+        if not isinstance(config, dict):
+            raise RuntimeError(f"Malformed Tailscale Serve config at {context}.")
+        allowed_fields = {"TCP", "Web", "Services", "AllowFunnel", "Foreground", "ETag"}
+        unknown = set(config) - allowed_fields
+        if unknown:
+            raise RuntimeError(f"Unknown Serve config fields at {context}: {sorted(unknown)}")
+        if "ETag" in config and not isinstance(config["ETag"], str):
+            raise RuntimeError(f"Malformed Serve ETag at {context}.")
+
+        if scan_tcp(config.get("TCP"), context + ".TCP"):
+            return True
+        if scan_web(config.get("Web"), context + ".Web"):
+            return True
+
+        services = config.get("Services")
+        if services is not None:
+            if not isinstance(services, dict):
+                raise RuntimeError(f"Malformed Services map at {context}.")
+            for service_name, service in services.items():
+                if not isinstance(service_name, str) or not isinstance(service, dict):
+                    raise RuntimeError(f"Malformed service config at {context}.")
+                if set(service) - {"TCP", "Web", "Tun"}:
+                    raise RuntimeError(f"Unknown service fields at {context}:{service_name}.")
+                if "Tun" in service and not isinstance(service["Tun"], bool):
+                    raise RuntimeError(f"Malformed service Tun field at {context}:{service_name}.")
+                service_context = context + ".Services." + service_name
+                if scan_tcp(service.get("TCP"), service_context + ".TCP"):
+                    return True
+                if scan_web(service.get("Web"), service_context + ".Web"):
+                    return True
+
+        allow_funnel = config.get("AllowFunnel")
+        if allow_funnel is not None:
+            if not isinstance(allow_funnel, dict) or any(
+                not isinstance(key, str) or not isinstance(value, bool)
+                for key, value in allow_funnel.items()
+            ):
+                raise RuntimeError(f"Malformed AllowFunnel map at {context}.")
+
+        foreground = config.get("Foreground")
+        if not allow_foreground:
+            if foreground not in (None, {}):
+                raise RuntimeError("Nested foreground Serve config is not supported.")
+        elif foreground is not None:
+            if not isinstance(foreground, dict):
+                raise RuntimeError(f"Malformed Foreground map at {context}.")
+            for session, foreground_config in foreground.items():
+                if not isinstance(session, str) or not session:
+                    raise RuntimeError(f"Malformed foreground session at {context}.")
+                if scan_config(
+                    foreground_config, context + ".Foreground." + session, False
+                ):
+                    return True
+        return False
+
+    return scan_config(status, "root", True)
+def _tailscale_http_upstream_info() -> Optional[dict]:
+    with _TAILSCALE_HTTP_UPSTREAM_LOCK:
+        state = _TAILSCALE_HTTP_UPSTREAM_STATE
+        server, sock, thread = state["server"], state["socket"], state["thread"]
+        if not server or not sock or not thread:
+            return None
+        if not thread.is_alive() or not server.started or server.should_exit:
+            return None
+        try:
+            address = sock.getsockname()
+            if address[0] != "127.0.0.1":
+                return None
+            port = int(address[1])
+            if not 1 <= port <= 65535 or int(state["port"] or 0) != port:
+                return None
+        except (OSError, TypeError, ValueError, IndexError):
+            return None
+        return {
+            "host": "127.0.0.1", "port": port,
+            "scheme": "http", "loopback_only": True,
+        }
+
+
+def _ensure_tailscale_http_upstream(serve_status: dict) -> int:
+    if not AUTH_ENABLED:
+        raise RuntimeError("Private remote access requires backend authentication to be enabled.")
+    with _TAILSCALE_HTTP_UPSTREAM_LOCK:
+        state = _TAILSCALE_HTTP_UPSTREAM_STATE
+        port_file = _tailscale_upstream_port_file()
+        current = _tailscale_http_upstream_info()
+        if current:
+            _tailscale_persist_upstream_port(port_file, current["port"])
+            return current["port"]
+
+        saved_port = _tailscale_read_saved_upstream_port(port_file)
+        old_thread = state["thread"]
+        if old_thread and old_thread.is_alive():
+            raise RuntimeError("The private loopback listener is still stopping or failed to become ready.")
+
+        old_socket = state["socket"]
+        if old_socket:
+            try:
+                old_socket.close()
+            except OSError:
+                pass
+        state.update({
+            "server": None, "socket": None, "port": None, "thread": None,
+            "error": "", "stopping": False,
+        })
+
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if saved_port is None:
+                listener.bind(("127.0.0.1", 0))
+                port = int(listener.getsockname()[1])
+                _tailscale_persist_upstream_port(port_file, port)
+            else:
+                try:
+                    listener.bind(("127.0.0.1", saved_port))
+                    port = saved_port
+                except OSError as bind_error:
+                    if bind_error.errno != errno.EADDRINUSE:
+                        raise
+                    if _tailscale_serve_uses_upstream_port(serve_status, saved_port):
+                        raise RuntimeError(
+                            "The saved private-upstream port is occupied while an existing "
+                            "Tailscale Serve route still points to it. No alternate upstream "
+                            "was selected, to avoid forwarding to another local process."
+                        ) from bind_error
+                    listener.close()
+                    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    listener.bind(("127.0.0.1", 0))
+                    port = int(listener.getsockname()[1])
+                    _tailscale_persist_upstream_port(
+                        port_file, port, expected_previous=saved_port
+                    )
+            listener.listen(128)
+            listener.setblocking(False)
+
+            config = uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=port,
+                lifespan="off",
+                log_config=None,
+                access_log=False,
+                proxy_headers=False,
+                server_header=False,
+            )
+            server = uvicorn.Server(config)
+
+            def serve_loopback():
+                try:
+                    asyncio.run(server.serve(sockets=[listener]))
+                except BaseException as exc:
+                    state["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+
+            thread = threading.Thread(
+                target=serve_loopback,
+                name="RDT-Tailscale-HTTP-Upstream",
+                daemon=True,
+            )
+            state.update({
+                "server": server, "socket": listener, "port": port,
+                "thread": thread, "error": "", "stopping": False,
+            })
+            thread.start()
+
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                if server.started and thread.is_alive() and not server.should_exit:
+                    info = _tailscale_http_upstream_info()
+                    if info and info["port"] == port:
+                        print(f"[RDT] Private HTTP upstream ready on 127.0.0.1:{port}")
+                        return port
+                if not thread.is_alive():
+                    break
+                time.sleep(0.05)
+
+            server.should_exit = True
+            thread.join(timeout=2.0)
+            if thread.is_alive():
+                state["stopping"] = True
+                state["error"] = "Private loopback listener did not stop after startup timeout."
+                raise RuntimeError(
+                    "The private loopback listener did not stop after its startup deadline; "
+                    "its state is retained to prevent an orphaned listener."
+                )
+            try:
+                listener.close()
+            except OSError:
+                pass
+            state.update({
+                "server": None, "socket": None, "port": None, "thread": None,
+                "stopping": False,
+            })
+            detail = state.get("error") or "Uvicorn did not report listener readiness before the startup deadline."
+            raise RuntimeError(f"Could not start the private loopback HTTP listener: {detail}")
+        except BaseException:
+            active_thread = state.get("thread") if state.get("socket") is listener else None
+            if active_thread and active_thread.is_alive():
+                active_server = state.get("server")
+                if active_server:
+                    active_server.should_exit = True
+                state["stopping"] = True
+                if not state.get("error"):
+                    state["error"] = "Private loopback listener remains active after startup failure."
+            else:
+                try:
+                    listener.close()
+                except OSError:
+                    pass
+                if state.get("socket") is listener:
+                    state.update({
+                        "server": None, "socket": None, "port": None, "thread": None,
+                        "stopping": False,
+                    })
+            raise
+
+
+def _shutdown_tailscale_http_upstream() -> None:
+    with _TAILSCALE_HTTP_UPSTREAM_LOCK:
+        state = _TAILSCALE_HTTP_UPSTREAM_STATE
+        server, sock, thread = state["server"], state["socket"], state["thread"]
+        if server:
+            server.should_exit = True
+        state["stopping"] = True
+
+    if thread and thread.is_alive() and thread is not threading.current_thread():
+        thread.join(timeout=8.0)
+
+    with _TAILSCALE_HTTP_UPSTREAM_LOCK:
+        state = _TAILSCALE_HTTP_UPSTREAM_STATE
+        if thread and thread.is_alive():
+            state["error"] = "Private loopback listener did not stop within the shutdown deadline."
+            return
+        if sock:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        state.update({
+            "server": None, "socket": None, "port": None, "thread": None,
+            "error": "", "stopping": False,
+        })
+
+
+app.router.add_event_handler("shutdown", _shutdown_tailscale_http_upstream)
+
+
+def _canonical_https_origin(value: str) -> str:
+    """Return https://host[:port] (lowercase, no default port) or "" if not a bare HTTPS origin."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit((value or "").strip())
+        host = (u.hostname or "").lower().rstrip(".")
+        port = u.port
+    except ValueError:
+        return ""
+    if u.scheme != "https" or not host or u.username or u.password or u.query or u.fragment or u.path not in ("", "/"):
+        return ""
+    return f"https://{host}" + (f":{port}" if port and port != 443 else "")
+
+
+def _tailscale_route_candidates(status: dict, dns_name: str, local_port: int) -> list:
+    from urllib.parse import urlsplit
+
     block = status.get("Web", {}) if isinstance(status, dict) else {}
     if not isinstance(block, dict):
-        return ""
-    target_patterns = (
-        re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):" + str(local_port) + r"(?:\D|$)"),
+        return []
+
+    target_pattern = re.compile(
+        r"(?<![A-Za-z0-9_.-])(?:127\.0\.0\.1|localhost|\[::1\]):"
+        + str(int(local_port))
+        + r"(?!\d)",
+        re.IGNORECASE,
     )
+    expected_host = str(dns_name or "").strip().rstrip(".").lower()
+    candidates = []
+
     for listener, config in block.items():
-        host_port = str(listener)
-        if "://" in host_port:
-            host_port = host_port.split("://", 1)[1]
-        host = host_port.rsplit(":", 1)[0].strip("[]").lower()
-        if host != dns_name:
+        raw = str(listener).strip()
+        if raw.startswith("https://"):
+            origin = raw.rstrip("/")
+        elif "://" in raw:
             continue
-        serialized = json.dumps(config, separators=(",", ":"))
-        if any(pattern.search(serialized) for pattern in target_patterns):
-            return "https://" + str(listener).removeprefix("https://").rstrip("/")
-    return ""
+        else:
+            origin = "https://" + raw.rstrip("/")
+
+        try:
+            parsed = urlsplit(origin)
+            host = (parsed.hostname or "").rstrip(".").lower()
+            port = parsed.port or (443 if parsed.scheme == "https" else None)
+        except ValueError:
+            continue
+
+        if (
+            parsed.scheme != "https"
+            or host != expected_host
+            or not port
+            or not 1 <= int(port) <= 65535
+            or parsed.username
+            or parsed.password
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+        ):
+            continue
+
+        serialized = json.dumps(config, separators=(",", ":")).lower()
+        if not target_pattern.search(serialized):
+            continue
+
+        candidates.append({
+            "url": f"https://{parsed.netloc}",
+            "port": int(port),
+            "config": config,
+        })
+
+    return sorted(candidates, key=lambda item: (item["port"], item["url"]))
 
 
-def _tailscale_existing_route_matches_upstream(status: dict, existing_url: str, local_port: int, backend_scheme: str) -> bool:
-    # Verify this exact Serve listener targets the local server with the active transport.
-    existing_listener = existing_url.removeprefix("https://").rstrip("/")
+def _tailscale_existing_route_matches_upstream(
+    status: dict,
+    existing_url: str,
+    local_port: int,
+    backend_scheme: str,
+) -> bool:
+    from urllib.parse import urlsplit
+
+    try:
+        expected = urlsplit(str(existing_url).strip())
+        expected_port = expected.port or 443
+        expected_host = (expected.hostname or "").lower().rstrip(".")
+        expected_local_port = int(local_port)
+    except (TypeError, ValueError):
+        return False
+
+    if (
+        expected.scheme != "https"
+        or not expected_host
+        or expected.username
+        or expected.password
+        or expected.path not in ("", "/")
+        or expected.query
+        or expected.fragment
+        or not 1 <= expected_port <= 65535
+        or not 1 <= expected_local_port <= 65535
+        or backend_scheme not in ("http", "https")
+    ):
+        return False
+
     web = status.get("Web", {}) if isinstance(status, dict) else {}
     if not isinstance(web, dict):
         return False
-    local_targets = (f"127.0.0.1:{local_port}", f"localhost:{local_port}", f"[::1]:{local_port}")
+
+    loopback_hosts = {"127.0.0.1", "localhost", "::1"}
+
     for listener, config in web.items():
-        normalized_listener = str(listener).removeprefix("https://").rstrip("/")
-        if normalized_listener != existing_listener:
+        raw_listener = str(listener).strip()
+        try:
+            listener_url = urlsplit(
+                raw_listener if "://" in raw_listener else "https://" + raw_listener
+            )
+            listener_port = listener_url.port or 443
+        except ValueError:
             continue
-        serialized = json.dumps(config, separators=(",", ":")).lower()
-        if not any(target in serialized for target in local_targets):
+
+        if (
+            listener_url.scheme != "https"
+            or (listener_url.hostname or "").lower().rstrip(".") != expected_host
+            or listener_port != expected_port
+            or listener_url.username
+            or listener_url.password
+            or listener_url.path not in ("", "/")
+            or listener_url.query
+            or listener_url.fragment
+        ):
+            continue
+
+        proxy_targets = []
+
+        def collect_proxies(value):
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    if str(key).casefold() == "proxy":
+                        proxy_targets.append(child if isinstance(child, str) else "")
+                    collect_proxies(child)
+            elif isinstance(value, (list, tuple)):
+                for child in value:
+                    collect_proxies(child)
+
+        collect_proxies(config)
+        if not proxy_targets:
             return False
-        if backend_scheme == "https":
-            return any(scheme + target in serialized for scheme in ("https+insecure://", "https://") for target in local_targets)
-        return any("http://" + target in serialized for target in local_targets)
+
+        # Every configured proxy target must be the exact intended loopback
+        # service. This rejects insecure TLS, extra ports, userinfo and path tricks.
+        for target in proxy_targets:
+            try:
+                upstream = urlsplit(target.strip())
+                upstream_port = upstream.port or (
+                    443 if backend_scheme == "https" else 80
+                )
+                upstream_host = (upstream.hostname or "").lower().rstrip(".")
+            except (AttributeError, TypeError, ValueError):
+                return False
+
+            if (
+                upstream.scheme != backend_scheme
+                or upstream_host not in loopback_hosts
+                or upstream_port != expected_local_port
+                or upstream.username
+                or upstream.password
+                or upstream.path not in ("", "/")
+                or upstream.query
+                or upstream.fragment
+            ):
+                return False
+
+        return True
+
     return False
+
+
+def _tailscale_probe_route_health(origin: str, timeout: float = 2.0) -> dict:
+    from urllib.parse import urlsplit
+
+    started = time.monotonic()
+    limit = max(0.8, min(float(timeout), 2.0))
+
+    def fetch(path):
+        try:
+            parsed = urlsplit(str(origin))
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or not parsed.port
+                or parsed.username
+                or parsed.password
+                or parsed.path not in ("", "/")
+                or parsed.query
+                or parsed.fragment
+            ):
+                return {
+                    "state": "invalid_route", "status": None,
+                    "headers": "", "body": "", "tls_verified": False,
+                }
+
+            response = subprocess.run(
+                [
+                    "/usr/bin/curl",
+                    "--silent", "--show-error", "--noproxy", "*",
+                    "--connect-timeout", str(min(1.0, limit)),
+                    "--max-time", str(limit), "--max-redirs", "0",
+                    "--proto", "=https",
+                    "--dump-header", "-", "--output", "-",
+                    "--write-out", "\n__RDT_HTTP_STATUS__%{http_code}",
+                    str(origin).rstrip("/") + path,
+                ],
+                capture_output=True, text=True,
+                timeout=limit + 0.5, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "state": "timeout", "status": None,
+                "headers": "", "body": "", "tls_verified": False,
+            }
+        except OSError:
+            return {
+                "state": "probe_error", "status": None,
+                "headers": "", "body": "", "tls_verified": False,
+            }
+
+        output = response.stdout or ""
+        headers, separator, remainder = output.partition("\r\n\r\n")
+        if not separator:
+            headers, separator, remainder = output.partition("\n\n")
+        if not separator:
+            headers, remainder = "", output
+
+        body, marker, status_text = remainder.rpartition("\n__RDT_HTTP_STATUS__")
+        status = None
+        if marker:
+            try:
+                parsed_status = int(status_text.strip())
+                if 100 <= parsed_status <= 599:
+                    status = parsed_status
+            except (TypeError, ValueError):
+                pass
+
+        tls_verified = status is not None
+        if response.returncode == 28:
+            state = "timeout"
+        elif response.returncode in (35, 51, 58, 60, 77):
+            state = "tls_error"
+        elif status is None:
+            state = "probe_error"
+        elif status != 200:
+            state = "http_error"
+        else:
+            state = "http_200"
+
+        return {
+            "state": state, "status": status,
+            "headers": headers, "body": body,
+            "tls_verified": tls_verified,
+        }
+
+    health = fetch("/health")
+    health_state = health["state"]
+    if health_state == "http_200":
+        try:
+            value = json.loads(health["body"])
+            if not isinstance(value, dict) or value.get("status") != "ok":
+                health_state = "invalid_health_response"
+        except (TypeError, ValueError):
+            health_state = "invalid_health_response"
+
+    pair = {
+        "state": "not_checked", "status": None,
+        "headers": "", "body": "", "tls_verified": False,
+    }
+    nonce_valid = False
+
+    if health_state == "http_200" and health["tls_verified"]:
+        pair = fetch("/pair")
+        if pair["state"] == "http_200":
+            html = pair["body"]
+            csp_match = re.search(
+                r"(?im)^content-security-policy:\s*(.+)$",
+                pair["headers"],
+            )
+            script_match = re.search(
+                r"<script\b[^>]*\bnonce=[\"']([^\"']+)[\"']",
+                html, re.IGNORECASE,
+            )
+            nonce = script_match.group(1) if script_match else ""
+            csp = csp_match.group(1).strip() if csp_match else ""
+            directive = re.search(
+                r"(?:^|;)\s*script-src\s+([^;]+)", csp, re.IGNORECASE
+            )
+            nonce_valid = bool(
+                nonce and directive and
+                re.search(
+                    r"""['"]nonce-""" + re.escape(nonce) + r"""['"]""",
+                    directive.group(1),
+                )
+            )
+            required = (
+                "requestAccess",
+                "unhandledrejection",
+                "exposeRuntimeFailure",
+            )
+            if not all(item in html for item in required):
+                pair_state = "phone_page_runtime_missing"
+            elif not nonce:
+                pair_state = "phone_page_nonce_missing"
+            elif not nonce_valid:
+                pair_state = "phone_page_csp_mismatch"
+            else:
+                pair_state = "healthy"
+        else:
+            pair_state = pair["state"]
+    elif health_state == "invalid_health_response":
+        pair_state = "not_checked_invalid_health"
+    else:
+        pair_state = "not_checked_health_failed"
+
+    healthy = (
+        health_state == "http_200"
+        and health["tls_verified"]
+        and pair_state == "healthy"
+        and pair["tls_verified"]
+    )
+
+    if healthy:
+        state = "healthy"
+    elif health_state != "http_200":
+        state = health_state
+    else:
+        state = "pair_" + pair_state
+
+    return {
+        "healthy": healthy,
+        "state": state,
+        "http_status": pair["status"] if pair["status"] is not None else health["status"],
+        "health_state": "healthy" if healthy or (
+            health_state == "http_200" and health["tls_verified"]
+        ) else health_state,
+        "health_http_status": health["status"],
+        "pair_page_state": pair_state,
+        "pair_page_http_status": pair["status"],
+        "pair_page_nonce_valid": nonce_valid,
+        "tls_verified": bool(health["tls_verified"] and pair["tls_verified"]),
+        "elapsed_ms": int(max(0.0, time.monotonic() - started) * 1000),
+    }
+
+
+
+def _tailscale_select_healthy_route(
+    status: dict,
+    dns_name: str,
+    local_port: int,
+    backend_scheme: str,
+    preferred_url: str = "",
+    probe_fn=None,
+) -> dict:
+    routes = _tailscale_route_candidates(status, dns_name, local_port)
+    eligible = [
+        route for route in routes
+        if _tailscale_existing_route_matches_upstream(
+            status, route["url"], local_port, backend_scheme
+        )
+    ]
+
+    cache_key = (
+        str(dns_name).rstrip(".").lower(),
+        int(local_port),
+        str(backend_scheme).lower(),
+    )
+    with _TAILSCALE_ROUTE_SELECTION_LOCK:
+        cached_url = _TAILSCALE_ROUTE_SELECTION_CACHE.get(cache_key, "")
+
+    eligible_urls = {route["url"] for route in eligible}
+    if cached_url not in eligible_urls:
+        cached_url = ""
+        with _TAILSCALE_ROUTE_SELECTION_LOCK:
+            _TAILSCALE_ROUTE_SELECTION_CACHE.pop(cache_key, None)
+
+    preferred = preferred_url if preferred_url in eligible_urls else cached_url
+    ordered = list(eligible)
+    if preferred:
+        ordered.sort(key=lambda item: (item["url"] != preferred, item["port"], item["url"]))
+
+    probe = probe_fn or _tailscale_probe_route_health
+    probe_results = []
+    selected_url = ""
+    selected_port = None
+    selected_probe = None
+
+    for candidate in ordered:
+        try:
+            measured = probe(candidate["url"])
+        except Exception:
+            measured = {}
+
+        if not isinstance(measured, dict):
+            measured = {}
+
+        detail = {
+            "port": candidate["port"],
+            "state": str(measured.get("state") or "probe_error"),
+            "http_status": measured.get("http_status"),
+            "health_state": str(measured.get("health_state") or "not_checked"),
+            "health_http_status": measured.get("health_http_status"),
+            "pair_page_state": str(measured.get("pair_page_state") or "not_checked"),
+            "pair_page_http_status": measured.get("pair_page_http_status"),
+            "pair_page_nonce_valid": measured.get("pair_page_nonce_valid") is True,
+            "tls_verified": measured.get("tls_verified") is True,
+            "elapsed_ms": max(0, int(measured.get("elapsed_ms") or 0)),
+        }
+        probe_results.append(detail)
+
+        if measured.get("healthy") is True and detail["tls_verified"]:
+            selected_url = candidate["url"]
+            selected_port = candidate["port"]
+            selected_probe = detail
+            break
+
+    if selected_url:
+        with _TAILSCALE_ROUTE_SELECTION_LOCK:
+            _TAILSCALE_ROUTE_SELECTION_CACHE[cache_key] = selected_url
+        state = "healthy"
+    else:
+        with _TAILSCALE_ROUTE_SELECTION_LOCK:
+            _TAILSCALE_ROUTE_SELECTION_CACHE.pop(cache_key, None)
+        state = "transport_mismatch" if routes and not eligible else (
+            "unhealthy" if eligible else "no_route"
+        )
+
+    return {
+        "url": selected_url,
+        "selected_port": selected_port,
+        "selected_probe": selected_probe,
+        "state": state,
+        "route_count": len(routes),
+        "candidate_count": len(eligible),
+        "probe_results": probe_results,
+    }
+
+
+
+def _tailscale_route_health_public(selection: dict) -> dict:
+    probes = selection.get("probe_results", [])
+    return {
+        "state": selection.get("state", "not_evaluated"),
+        "selected_port": selection.get("selected_port"),
+        "candidate_count": int(selection.get("candidate_count", 0)),
+        "probed_candidate_count": len(probes),
+        "healthy_candidate_count": sum(
+            1 for item in probes if item.get("state") == "healthy"
+        ),
+        "probe_method": "System-trust HTTPS validation of GET /health and GET /pair",
+        "candidates": [
+            {
+                "https_port": item.get("port"),
+                "route_state": item.get("state"),
+                "health_state": item.get("health_state"),
+                "health_http_status": item.get("health_http_status"),
+                "phone_page_state": item.get("pair_page_state"),
+                "phone_page_http_status": item.get("pair_page_http_status"),
+                "phone_page_csp_nonce_valid": item.get("pair_page_nonce_valid") is True,
+                "tls_verified": item.get("tls_verified") is True,
+                "elapsed_ms": item.get("elapsed_ms"),
+            }
+            for item in probes
+        ],
+    }
+
+
+
+
+
+def _tailscale_serve_listener_candidates(
+    status: dict,
+    dns_name: str,
+    serve_port: int,
+) -> list:
+    """Resolve every Web listener matching one normalized Tailscale identity."""
+    from urllib.parse import urlsplit
+
+    try:
+        expected_dns = str(dns_name).strip().rstrip(".").lower()
+        expected_port = int(serve_port)
+    except (TypeError, ValueError):
+        return []
+
+    if (
+        not expected_dns.endswith((".ts.net", ".tailscale.net"))
+        or not 1 <= expected_port <= 65535
+    ):
+        return []
+
+    web = status.get("Web", {}) if isinstance(status, dict) else {}
+    if not isinstance(web, dict):
+        return []
+
+    matches = []
+    for raw_listener, config in web.items():
+        raw = str(raw_listener).strip()
+        try:
+            parsed = urlsplit(raw if "://" in raw else "https://" + raw)
+            host = (parsed.hostname or "").lower().rstrip(".")
+            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        except (TypeError, ValueError):
+            continue
+
+        if host != expected_dns or port != expected_port:
+            continue
+
+        valid = (
+            parsed.scheme.lower() == "https"
+            and not parsed.username
+            and not parsed.password
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+            and isinstance(config, dict)
+        )
+        listener_url = "https://" + host + (
+            ":" + str(port) if port != 443 else ""
+        )
+        matches.append({
+            "listener_url": listener_url,
+            "config": config,
+            "valid": valid,
+        })
+
+    return matches
+
+
+def _tailscale_capture_created_serve_route(
+    status: dict,
+    dns_name: str,
+    serve_port: int,
+    upstream_port: int,
+):
+    """Capture one new HTTPS listener and fingerprint its complete config."""
+    import hashlib
+    import json
+
+    try:
+        expected_dns = str(dns_name).strip().rstrip(".").lower()
+        expected_serve_port = int(serve_port)
+        expected_upstream_port = int(upstream_port)
+    except (TypeError, ValueError):
+        return None
+
+    if (
+        not expected_dns.endswith((".ts.net", ".tailscale.net"))
+        or not 1 <= expected_serve_port <= 65535
+        or not 1 <= expected_upstream_port <= 65535
+    ):
+        return None
+
+    matches = _tailscale_serve_listener_candidates(
+        status, expected_dns, expected_serve_port
+    )
+    if len(matches) != 1 or not matches[0]["valid"]:
+        return None
+
+    config = matches[0]["config"]
+    expected_upstream = "http://127.0.0.1:" + str(expected_upstream_port)
+    proxy_targets = []
+
+    def collect_proxies(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if str(key).casefold() == "proxy":
+                    proxy_targets.append(child if isinstance(child, str) else None)
+                collect_proxies(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                collect_proxies(child)
+
+    collect_proxies(config)
+    if not proxy_targets or any(
+        target != expected_upstream for target in proxy_targets
+    ):
+        return None
+
+    listener_url = matches[0]["listener_url"]
+    try:
+        canonical = json.dumps(
+            {"listenerUrl": listener_url, "config": config},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    return {
+        "listener_url": listener_url,
+        "dns_name": expected_dns,
+        "serve_port": expected_serve_port,
+        "upstream_url": expected_upstream,
+        "upstream_port": expected_upstream_port,
+        "config_sha256": digest,
+    }
+
+
+def _tailscale_disable_new_serve_route(cli: str, expected_route) -> bool:
+    """Disable only when a fresh full-config fingerprint still matches."""
+    import re
+
+    if not isinstance(expected_route, dict):
+        return False
+
+    try:
+        dns_name = str(expected_route["dns_name"]).strip().rstrip(".").lower()
+        serve_port = int(expected_route["serve_port"])
+        upstream_port = int(expected_route["upstream_port"])
+        expected_url = str(expected_route["listener_url"])
+        expected_upstream = "http://127.0.0.1:" + str(upstream_port)
+        expected_digest = str(expected_route["config_sha256"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    normalized_url = "https://" + dns_name + (
+        ":" + str(serve_port) if serve_port != 443 else ""
+    )
+    if (
+        not dns_name.endswith((".ts.net", ".tailscale.net"))
+        or not 1 <= serve_port <= 65535
+        or not 1 <= upstream_port <= 65535
+        or expected_url != normalized_url
+        or expected_route.get("upstream_url") != expected_upstream
+        or not re.fullmatch(r"[0-9a-f]{64}", expected_digest)
+    ):
+        return False
+
+    try:
+        # Fresh status is mandatory; failure, ambiguity or changed config
+        # means preserve the listener.
+        before = _tailscale_serve_status(cli)
+        matches = _tailscale_serve_listener_candidates(
+            before, dns_name, serve_port
+        )
+        if not matches:
+            return True
+        if len(matches) != 1:
+            return False
+
+        current = _tailscale_capture_created_serve_route(
+            before, dns_name, serve_port, upstream_port
+        )
+        if (
+            not current
+            or current["listener_url"] != expected_url
+            or current["upstream_url"] != expected_upstream
+            or current["config_sha256"] != expected_digest
+        ):
+            return False
+
+        result = subprocess.run(
+            [cli, "serve", "--https=" + str(serve_port), "off"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if result.returncode != 0:
+            return False
+
+        # Confirm the exact listener identity disappeared after the command.
+        after = _tailscale_serve_status(cli)
+        return not _tailscale_serve_listener_candidates(
+            after, dns_name, serve_port
+        )
+    except Exception:
+        return False
+
+
+
+def _tailscale_origin_for_local_port(
+    status: dict,
+    dns_name: str,
+    local_port: int,
+    backend_scheme: Optional[str] = None,
+) -> str:
+    upstream = _tailscale_http_upstream_info()
+    if not upstream:
+        return ""
+    selection = _tailscale_select_healthy_route(
+        status, dns_name, upstream["port"], "http"
+    )
+    return str(selection.get("url") or "")
 
 
 def _local_server_port(request: Request) -> int:
@@ -1243,7 +2538,7 @@ def pairing_admin_page(request: Request):
         "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
     })
 
-PAIR_REDEEM_HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect RDT Voice</title><style>
+PAIR_REDEEM_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect RDT Voice</title><style>
 :root{color-scheme:dark;font:16px/1.5 system-ui,-apple-system,sans-serif;background:#101116;color:#f4f5f8;--cyan:#38bdf8;--mint:#10b981}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at 4% 0%,rgba(56,189,248,.10),transparent 40%),#101116}.card{width:min(100%,560px);background:linear-gradient(145deg,#1d222a,#171b21);border:1px solid #343d47;border-radius:18px;padding:28px;text-align:left;box-shadow:0 16px 50px rgba(0,0,0,.2)}.brand-mark{width:54px;height:54px;display:grid;place-items:center;border:0;border-radius:12px;background:transparent;position:relative;overflow:hidden;margin-bottom:14px}.brand-logo{display:block;width:100%;height:100%;object-fit:contain;position:relative;z-index:1}.brand-mark:after{content:"";position:absolute;z-index:2;pointer-events:none;inset:-40%;background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.19) 50%,transparent 65%);transform:translateX(-100%);animation:shine 5s ease-in-out infinite}@keyframes shine{0%,65%,100%{transform:translateX(-100%)}82%{transform:translateX(260%)}}h1{font-size:1.75rem;letter-spacing:-.03em;margin:0 0 8px}p{color:#c5c8d1}.status{white-space:pre-wrap;margin-top:14px;min-height:1.5em}.muted{color:#b0bac5;font-size:.96rem}.detected{display:inline-flex;align-items:center;background:rgba(56,189,248,.10);border:1px solid rgba(56,189,248,.28);color:#b9e9ff;border-radius:999px;padding:8px 12px;font-weight:800;margin:18px 0 16px}label{display:block;font-weight:750;margin-bottom:7px}label span{color:#a8adba;font-weight:400}input{display:block;width:100%;border:1px solid #465360;background:#101419;border-radius:10px;padding:12px 13px;color:#f4f5f8;font:inherit}input:focus-visible,button:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}.privacy-note{font-size:.84rem;margin-top:8px}.browser-note{font-size:.84rem;margin-top:16px}button{width:100%;margin-top:18px;border:0;border-radius:10px;background:var(--cyan);color:#082235;padding:13px 16px;font:inherit;font-weight:850;cursor:pointer}button:disabled{opacity:.55;cursor:wait}.spinner{width:28px;height:28px;border:3px solid #48445f;border-top-color:var(--cyan);border-radius:50%;animation:spin .8s linear infinite;margin:18px 0}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:480px){body{padding:12px}.card{padding:20px}h1{font-size:1.5rem}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 
 .pair-browser-choice{margin-top:16px;padding:12px;border:1px solid rgba(56,189,248,.24);border-radius:12px;background:rgba(7,15,21,.36)}
@@ -1258,6 +2553,27 @@ PAIR_REDEEM_HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8
 <div class="pair-browser-choice"><label for="pair-browser-choice">Browser for this pairing</label><select id="pair-browser-choice" aria-describedby="pair-browser-help"><option value="current">Use this browser</option><option value="chrome">Chrome (experimental)</option><option value="other">Other browser (experimental)</option></select><p id="pair-browser-help" class="pair-browser-help" hidden></p><button id="pair-copy-link" class="pair-copy-link" type="button" hidden>Copy pairing link</button><p class="pair-browser-security">The selected browser requests its own approval. The short-lived pairing code is not your access-token key.</p></div>
 <button id="requestAccess" type="button">Request approval</button><div class="spinner" id="spinner" hidden></div><p id="status" class="status" role="status" aria-live="polite">Ready to request approval.</p><p id="help" class="muted" hidden>Return to the RDT Voice pairing page on the Mac. You may need to generate a fresh QR code.</p><p class="muted browser-note">Choose your phone browser above before requesting approval. Once approved, that browser receives its own secure session automatically—no manual server URL or access-token-key setup.</p></main><script>
 (()=>{
+  const exposeRuntimeFailure = () => {
+    const message = 'The pairing page encountered an internal error. Reload this page or generate a fresh QR code on the Mac.';
+    const statusNode = document.getElementById('status');
+    const helpNode = document.getElementById('help');
+    const spinnerNode = document.getElementById('spinner');
+    if (statusNode) statusNode.textContent = message;
+    if (helpNode) helpNode.hidden = false;
+    if (spinnerNode) spinnerNode.hidden = true;
+    if (!statusNode) {
+      const panel = document.createElement('p');
+      panel.setAttribute('role', 'alert');
+      panel.textContent = message;
+      panel.style.cssText = 'display:block;padding:16px;color:#fff;background:#702d35;border-radius:10px';
+      (document.querySelector('main') || document.body).appendChild(panel);
+    }
+  };
+  window.addEventListener('error', (event) => {
+    if (event.target === window) exposeRuntimeFailure();
+  });
+  window.addEventListener('unhandledrejection', exposeRuntimeFailure);
+
  const $=id=>document.getElementById(id),status=$('status'),help=$('help'),spinner=$('spinner'),button=$('requestAccess'),labelInput=$('deviceName');
  const code=String(window.location.hash||'').slice(1);
  const originalPairUrl=window.location.href;
@@ -1286,13 +2602,13 @@ PAIR_REDEEM_HTML = r"""<!doctype html><html lang="en"><head><meta charset="utf-8
  });
  try{history.replaceState(null,document.title,window.location.pathname+window.location.search)}catch{}
  const showError=message=>{status.textContent=message;help.hidden=false;spinner.hidden=true;button.disabled=false};
- function facts(){const ua=navigator.userAgent||'',platform=navigator.platform||'';let device='Unknown device';if(/iPhone/i.test(ua))device='iPhone';else if(/iPad/i.test(ua)||(/MacIntel/i.test(platform)&&(navigator.maxTouchPoints||0)>1))device='iPad';else if(/Android/i.test(ua))device=/Mobile/i.test(ua)?'Android phone':'Android tablet';else if(/Macintosh|Mac OS X/i.test(ua)||/Mac/i.test(platform))device='Mac';else if(/Windows/i.test(ua)||/Win/i.test(platform))device='Windows PC';else if(/Linux/i.test(ua)||/Linux/i.test(platform))device='Linux device';let browser='Browser';if(navigator.brave&&typeof navigator.brave.isBrave==='function')browser='Brave';else if(/EdgA|EdgiOS|Edg\//i.test(ua))browser='Edge';else if(/SamsungBrowser/i.test(ua))browser='Samsung Internet';else if(/OPR\/|Opera/i.test(ua))browser='Opera';else if(/FxiOS|Firefox/i.test(ua))browser='Firefox';else if(/CriOS|Chrome/i.test(ua))browser='Chrome';else if(/Safari/i.test(ua))browser='Safari';return{device,browser}}
+ function facts(){const ua=navigator.userAgent||'',platform=navigator.platform||'';let device='Unknown device';if(/iPhone/i.test(ua))device='iPhone';else if(/iPad/i.test(ua)||(/MacIntel/i.test(platform)&&(navigator.maxTouchPoints||0)>1))device='iPad';else if(/Android/i.test(ua))device=/Mobile/i.test(ua)?'Android phone':'Android tablet';else if(/Macintosh|Mac OS X/i.test(ua)||/Mac/i.test(platform))device='Mac';else if(/Windows/i.test(ua)||/Win/i.test(platform))device='Windows PC';else if(/Linux/i.test(ua)||/Linux/i.test(platform))device='Linux device';let browser='Browser';if(navigator.brave&&typeof navigator.brave.isBrave==='function')browser='Brave';else if(/EdgA|EdgiOS|Edg\\//i.test(ua))browser='Edge';else if(/SamsungBrowser/i.test(ua))browser='Samsung Internet';else if(/OPR\\/|Opera/i.test(ua))browser='Opera';else if(/FxiOS|Firefox/i.test(ua))browser='Firefox';else if(/CriOS|Chrome/i.test(ua))browser='Chrome';else if(/Safari/i.test(ua))browser='Safari';return{device,browser}}
  const client=facts();$('detected').textContent='Detected: '+client.device+' · '+client.browser;
  if(code.length<32||code.length>160){showError('This pairing link is missing or expired. Generate a fresh QR on the Mac.');button.disabled=true;return}
  let active=false;
  button.addEventListener('click',async()=>{if(active)return;active=true;button.disabled=true;browserChoice.disabled=true;copyPairLink.disabled=true;spinner.hidden=false;status.textContent='Sending your approval request…';help.hidden=true;let requestId='',claimToken='';try{
    if(!crypto||!crypto.getRandomValues)throw new Error('This browser cannot create a secure pairing session. Try a current browser.');
-   const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);claimToken=btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+   const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);claimToken=btoa(String.fromCharCode(...bytes)).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
    const custom=labelInput.value.trim().slice(0,64);const deviceLabel=(custom?custom+' — ':'')+client.device+' · '+client.browser;
    const response=await fetch('/auth/pair/request',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,claim_token:claimToken,device_label:deviceLabel})});
    const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.detail||('Pairing request failed ('+response.status+').'));requestId=payload.request_id;
@@ -1328,28 +2644,71 @@ def auth_tailscale_status(request: Request):
     _require_pairing_admin(request)
     if not _local_direct_request(request):
         raise HTTPException(status_code=403, detail="Open this page on the Mac running RDT Voice to configure private access.")
+
     cli = _tailscale_cli_path()
     if not cli:
-        return JSONResponse({"available": False, "ready": False, "message": "No supported Tailscale CLI candidate returned valid status JSON. Open DEV → Remote Access → Run diagnostics to see which locations failed; no Serve route was changed."}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({
+            "available": False, "ready": False,
+            "message": "No supported Tailscale CLI candidate returned valid status JSON. Open DEV → Remote Access → Run diagnostics to see which locations failed; no Serve route was changed.",
+        }, headers={"Cache-Control": "no-store"})
+
     try:
         status = _tailscale_run_json(cli, ["status", "--json"])
         self_info = status.get("Self") if isinstance(status, dict) else None
         dns_name = str((self_info or {}).get("DNSName", "") or "").strip().rstrip(".").lower()
         if not dns_name.endswith((".ts.net", ".tailscale.net")):
-            return JSONResponse({"available": False, "ready": False, "message": "Tailscale is installed, but this Mac has no active private DNS name. Connect Tailscale and reload."}, headers={"Cache-Control": "no-store"})
-        serve_status = _tailscale_serve_status(cli)
+            return JSONResponse({
+                "available": False, "ready": False,
+                "message": "Tailscale is installed, but this Mac has no active private DNS name. Connect Tailscale and reload.",
+            }, headers={"Cache-Control": "no-store"})
+
         local_port = _local_server_port(request)
-        existing_url = _tailscale_origin_for_local_port(serve_status, dns_name, local_port)
-        backend_scheme = os.getenv("RDT_BACKEND_SCHEME", "http").strip().lower()
-        upstream_matches = bool(existing_url) and _tailscale_existing_route_matches_upstream(serve_status, existing_url, local_port, backend_scheme)
-        mismatch_message = "A Tailscale Serve route exists for this server port, but its local upstream uses a different transport than the active server. RDT Connect left the existing route unchanged; review that specific route before remote use."
-        return JSONResponse({"available": True, "ready": upstream_matches, "dns_name": dns_name, "port": local_port, "public_url": existing_url if upstream_matches else "", "message": "Private HTTPS access is ready." if upstream_matches else (mismatch_message if existing_url else "Tailscale is connected. Set up a separate private HTTPS route for this test server.")}, headers={"Cache-Control": "no-store"})
+        upstream = _tailscale_http_upstream_info()
+        if upstream:
+            selection = _tailscale_select_healthy_route(
+                _tailscale_serve_status(cli), dns_name, upstream["port"], "http"
+            )
+        else:
+            selection = {
+                "url": "", "selected_port": None, "selected_probe": None,
+                "state": "no_route", "route_count": 0,
+                "candidate_count": 0, "probe_results": [],
+            }
+
+        route_health = _tailscale_route_health_public(selection)
+        if selection["url"]:
+            message = "Private HTTPS access is ready. The selected route passed its verified health check."
+        elif not upstream:
+            message = "The private connection is not ready yet. Generate QR to prepare it automatically."
+        elif selection["state"] == "unhealthy":
+            message = "A matching private route exists, but it did not pass verification. Generate QR to retry secure setup."
+        elif selection["state"] == "transport_mismatch":
+            message = "A private route exists with a different upstream. Existing routes were left unchanged."
+        else:
+            message = "Tailscale is connected. Generate QR to prepare private access automatically."
+
+        return JSONResponse({
+            "available": True,
+            "ready": bool(selection["url"]),
+            "dns_name": dns_name,
+            "port": local_port,
+            "upstream_port": upstream["port"] if upstream else None,
+            "upstream_scheme": "http" if upstream else None,
+            "public_url": selection["url"],
+            "route_state": selection["state"],
+            "setup_in_progress": _TAILSCALE_SETUP_LOCK.locked(),
+            "route_health": route_health,
+            "message": message,
+        }, headers={"Cache-Control": "no-store"})
+
     except subprocess.TimeoutExpired:
         detail = "Tailscale did not respond in time. Confirm the Tailscale app is running, then reload."
     except (OSError, RuntimeError) as exc:
         detail = f"Could not read Tailscale status: {str(exc)[:180]}"
-    return JSONResponse({"available": False, "ready": False, "message": detail}, headers={"Cache-Control": "no-store"})
 
+    return JSONResponse({
+        "available": False, "ready": False, "message": detail,
+    }, headers={"Cache-Control": "no-store"})
 
 @app.post("/auth/tailscale/setup")
 def auth_tailscale_setup(request: Request):
@@ -1358,54 +2717,203 @@ def auth_tailscale_setup(request: Request):
     _require_same_origin_admin_mutation(request)
     if not _local_direct_request(request):
         raise HTTPException(status_code=403, detail="For safety, set up private access from the Mac itself at 127.0.0.1.")
+    # Single-flight: a concurrent caller never creates a second route. It gets a
+    # non-error "busy" answer that clients must not count as a failed attempt.
+    if not _TAILSCALE_SETUP_LOCK.acquire(blocking=False):
+        return JSONResponse({"ok": False, "ready": False, "busy": True, "message": "Private access setup is already running."}, headers={"Cache-Control": "no-store"})
+    try:
+        return _tailscale_setup_locked(request)
+    finally:
+        _TAILSCALE_SETUP_LOCK.release()
+
+
+def _tailscale_setup_locked(request: Request):
     cli = _tailscale_cli_path()
     if not cli:
-        raise HTTPException(status_code=503, detail="No supported Tailscale CLI candidate returned valid status JSON. Open DEV → Remote Access → Run diagnostics to inspect CLI candidate results; no Serve route was changed.")
+        raise HTTPException(status_code=503, detail="No supported Tailscale CLI candidate returned valid status JSON. Open DEV → Remote Access → Run diagnostics; no Serve route was changed.")
+
+    created_port = None
+    created_route = None
     try:
         status = _tailscale_run_json(cli, ["status", "--json"])
         self_info = status.get("Self") if isinstance(status, dict) else None
         dns_name = str((self_info or {}).get("DNSName", "") or "").strip().rstrip(".").lower()
         if not dns_name.endswith((".ts.net", ".tailscale.net")):
             raise HTTPException(status_code=503, detail="Tailscale is not connected on this Mac. Connect it and try again.")
-        serve_status = _tailscale_serve_status(cli)
+
         local_port = _local_server_port(request)
-        existing_url = _tailscale_origin_for_local_port(serve_status, dns_name, local_port)
-        if existing_url:
-            # Preserve pre-existing Serve configuration and verify its local upstream.
-            backend_scheme = os.getenv("RDT_BACKEND_SCHEME", "http").strip().lower()
-            if not _tailscale_existing_route_matches_upstream(serve_status, existing_url, local_port, backend_scheme):
-                raise HTTPException(status_code=409, detail="A Tailscale Serve route already targets this local port but its upstream transport does not match the running server. RDT Connect left the existing route unchanged. Review that one route in Tailscale Serve, update it to the server's current HTTPS/HTTP upstream, then refresh status. No other Serve routes were changed.")
-            return JSONResponse({"ok": True, "ready": True, "reused": True, "dns_name": dns_name, "port": local_port, "public_url": existing_url}, headers={"Cache-Control": "no-store"})
+        serve_status = _tailscale_serve_status(cli)
+        upstream_port = _ensure_tailscale_http_upstream(serve_status)
+        selection = _tailscale_select_healthy_route(
+            serve_status, dns_name, upstream_port, "http"
+        )
+
+        if selection["url"]:
+            return JSONResponse({
+                "ok": True, "ready": True, "reused": True,
+                "dns_name": dns_name, "port": local_port,
+                "upstream_port": upstream_port,
+                "public_url": selection["url"],
+                "route_health": _tailscale_route_health_public(selection),
+            }, headers={"Cache-Control": "no-store"})
+
         used_ports = _tailscale_used_serve_ports(serve_status)
-        serve_port = next((p for p in range(8445, 8461) if p not in used_ports), None)
-        if serve_port is None:
-            raise HTTPException(status_code=409, detail="No unused HTTPS port was found between 8445 and 8460. Review Tailscale Serve routes before trying again.")
-        backend_scheme = os.getenv("RDT_BACKEND_SCHEME", "http").strip().lower()
-        if backend_scheme == "https":
-            # Tailscale Serve terminates the trusted tailnet-facing TLS. This local
-            # upstream is loopback-only, so Serve's documented pseudo-protocol is
-            # used for the app-managed localhost certificate.
-            target = f"https+insecure://127.0.0.1:{local_port}"
-        else:
-            target = f"http://127.0.0.1:{local_port}"
-        result = subprocess.run([cli, "serve", f"--https={serve_port}", "--bg", target], capture_output=True, text=True, timeout=20, check=False)
-        if result.returncode != 0:
-            message = (result.stderr or result.stdout or "Tailscale could not create the private route.").strip().splitlines()
-            raise HTTPException(status_code=502, detail=(message[-1][:220] if message else "Tailscale could not create the private route."))
-        public_url = f"https://{dns_name}:{serve_port}"
-        # Re-read status to confirm the exact route, but never reset or rewrite other routes.
+        excluded_ports = {local_port, upstream_port, 443, 8443, 10000}
+        attempted_ports = 0
+        for candidate in _tailscale_serve_candidate_ports(
+            used_ports,
+            excluded_ports=excluded_ports,
+            max_attempts=512,
+        ):
+            attempted_ports += 1
+            if candidate in used_ports:
+                continue
+            result = subprocess.run(
+                [cli, "serve", f"--https={candidate}", "--bg",
+                 f"http://127.0.0.1:{upstream_port}"],
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+            if result.returncode == 0:
+                created_port = candidate
+                created_status = _tailscale_serve_status(cli)
+                created_route = _tailscale_capture_created_serve_route(
+                    created_status, dns_name, created_port, upstream_port
+                )
+                expected_created_url = _canonical_https_origin(
+                    "https://" + dns_name + ":" + str(created_port)
+                )
+                if (
+                    not created_route
+                    or created_route["listener_url"] != expected_created_url
+                ):
+                    raise RuntimeError(
+                        "The new Tailscale listener could not be captured and verified exactly; it was preserved."
+                    )
+                break
+
+            output = (result.stderr or result.stdout or "").strip()
+            latest_used = set()
+            try:
+                latest_used = _tailscale_used_serve_ports(_tailscale_serve_status(cli))
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                pass
+            lower = output.casefold()
+            explicit_collision = any(marker in lower for marker in (
+                "address already in use", "port already in use",
+                "already in use", "listener already exists",
+                "port is already configured", "already serving",
+            ))
+            if candidate in latest_used or explicit_collision:
+                used_ports.update(latest_used)
+                used_ports.add(candidate)
+                continue
+
+            detail = output.splitlines()[-1][:220] if output else "Tailscale could not create the private route."
+            raise HTTPException(status_code=502, detail=detail)
+
+        if created_port is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "No HTTPS Serve listener could be allocated after "
+                    f"{attempted_ports} distinct free-port candidates across the "
+                    "dynamic and fallback ranges. Existing Serve routes were preserved."
+                ),
+            )
+
+        expected_url = f"https://{dns_name}:{created_port}"
         try:
-            verified = _tailscale_serve_status(cli)
-            detected = _tailscale_origin_for_local_port(verified, dns_name, local_port)
-            if detected:
-                public_url = detected
-        except (OSError, RuntimeError, subprocess.TimeoutExpired):
-            pass
-        return JSONResponse({"ok": True, "ready": True, "reused": False, "dns_name": dns_name, "port": local_port, "public_url": public_url, "serve_port": serve_port}, headers={"Cache-Control": "no-store"})
+            verified_status = _tailscale_serve_status(cli)
+            current_route = _tailscale_capture_created_serve_route(
+                verified_status, dns_name, created_port, upstream_port
+            )
+            if (
+                not current_route
+                or current_route["config_sha256"] != created_route["config_sha256"]
+                or current_route["listener_url"] != created_route["listener_url"]
+            ):
+                raise RuntimeError(
+                    "The new Tailscale listener configuration changed before health verification."
+                )
+            verified = _tailscale_select_healthy_route(
+                verified_status, dns_name, upstream_port, "http",
+                preferred_url=expected_url,
+            )
+            if (
+                not verified["url"]
+                or _canonical_https_origin(verified["url"]) != _canonical_https_origin(expected_url)
+            ):
+                raise RuntimeError("The newly created HTTPS route did not pass strict /health and /pair verification.")
+
+            final_status = _tailscale_serve_status(cli)
+            final_route = _tailscale_capture_created_serve_route(
+                final_status, dns_name, created_port, upstream_port
+            )
+            if (
+                not final_route
+                or final_route["config_sha256"] != created_route["config_sha256"]
+                or final_route["listener_url"] != created_route["listener_url"]
+            ):
+                raise RuntimeError(
+                    "The new Tailscale listener configuration changed during public route verification."
+                )
+        except Exception as exc:
+            rolled_back = _tailscale_disable_new_serve_route(cli, created_route)
+            failed_port = created_port
+            created_port = None
+            created_route = None
+            cleanup_note = (
+                " The temporary listener was removed."
+                if rolled_back else
+                " The temporary listener could not be confirmed removed; inspect Tailscale Serve before retrying."
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=f"Private access verification failed for the new listener on port {failed_port}: {str(exc)[:180]}.{cleanup_note}",
+            ) from exc
+
+        return JSONResponse({
+            "ok": True, "ready": True, "reused": False,
+            "dns_name": dns_name, "port": local_port,
+            "upstream_port": upstream_port,
+            "public_url": verified["url"],
+            "serve_port": created_port,
+            "serve_config_sha256": created_route["config_sha256"],
+            "route_health": _tailscale_route_health_public(verified),
+        }, headers={"Cache-Control": "no-store"})
+
+    except HTTPException:
+        raise
     except subprocess.TimeoutExpired as exc:
-        raise HTTPException(status_code=504, detail="Tailscale took too long to configure the route. Check Tailscale status, then refresh this page.") from exc
+        cleanup_note = ""
+        if created_port is not None:
+            rolled_back = _tailscale_disable_new_serve_route(cli, created_route)
+            cleanup_note = (
+                " The exact new listener was removed."
+                if rolled_back else
+                " Cleanup could not be verified; the listener was preserved for inspection."
+            )
+            created_port = None
+            created_route = None
+        raise HTTPException(
+            status_code=504,
+            detail="Tailscale took too long to configure the route. Refresh status and try again." + cleanup_note,
+        ) from exc
     except (OSError, RuntimeError) as exc:
-        raise HTTPException(status_code=503, detail=f"Could not configure private access: {str(exc)[:200]}") from exc
+        cleanup_note = ""
+        if created_port is not None:
+            rolled_back = _tailscale_disable_new_serve_route(cli, created_route)
+            cleanup_note = (
+                " The exact new listener was removed."
+                if rolled_back else
+                " Cleanup could not be verified; the listener was preserved for inspection."
+            )
+            created_port = None
+            created_route = None
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not configure private access: {str(exc)[:200]}." + cleanup_note,
+        ) from exc
 
 @app.get("/auth/tailscale/diagnostics")
 def auth_tailscale_diagnostics(request: Request):
@@ -1420,9 +2928,8 @@ def auth_tailscale_diagnostics(request: Request):
     cli = str(selected_probe["_path"]) if selected_probe else None
     safe_candidate_probes = [{key: value for key, value in item.items() if not key.startswith("_")} for item in candidate_probes]
     local_port = _local_server_port(request)
-    backend_scheme = os.getenv("RDT_BACKEND_SCHEME", "http").strip().lower()
-    if backend_scheme not in ("http", "https"):
-        backend_scheme = "unknown"
+    backend_scheme = _backend_scheme() or "unknown"
+    upstream = _tailscale_http_upstream_info()
     result = {
         "schema_version": 1,
         "read_only": True,
@@ -1433,9 +2940,13 @@ def auth_tailscale_diagnostics(request: Request):
                    "status_json": {"command": "status --json", "state": "skipped", "elapsed_ms": 0, "stdout_bytes": 0, "stderr_bytes": 0, "json_parsed": False},
                    "serve_status_json": {"command": "serve status --json", "state": "skipped", "elapsed_ms": 0, "stdout_bytes": 0, "stderr_bytes": 0, "json_parsed": False}},
         "summary": {"backend_port": local_port, "backend_transport": backend_scheme,
+                    "tailscale_upstream_active": bool(upstream),
+                    "tailscale_upstream_port": upstream["port"] if upstream else None,
+                    "tailscale_upstream_scheme": "http" if upstream else None,
+                    "tailscale_upstream_loopback_only": bool(upstream and upstream["loopback_only"]),
                     "tailscale_online": None, "dns_name_present": None, "dns_suffix_valid": None,
                     "web_listener_count": None, "tcp_listener_count": None,
-                    "matching_route_for_this_backend": None, "route_state": "not evaluated", "route_https_port": None},
+                    "matching_route_for_this_backend": None, "route_state": "not evaluated", "route_https_port": None, "route_health_state": "not evaluated", "route_candidate_count": 0, "route_probed_candidate_count": 0, "route_healthy_candidate_count": 0, "route_probe_elapsed_ms": 0, "route_tls_verified": None, "route_probe_method": "System-trust HTTPS validation of GET /health and GET /pair", "route_candidates": []},
     }
     if not cli:
         result["message"] = "No supported Tailscale CLI candidate returned valid status JSON. Candidate failures are listed without raw output or private hostnames. No Tailscale Serve configuration was changed."
@@ -1461,25 +2972,44 @@ def auth_tailscale_diagnostics(request: Request):
     else:
         web = {}
 
+
     if isinstance(status, dict) and isinstance(serve_status, dict):
         self_info = status.get("Self") if isinstance(status.get("Self"), dict) else {}
         dns_name = str(self_info.get("DNSName", "") or "").strip().rstrip(".").lower()
-        if backend_scheme not in ("http", "https"):
-            result["summary"]["route_state"] = "not evaluated: backend transport setting is invalid"
+
+        if not upstream:
+            result["summary"]["route_state"] = "not evaluated: dedicated loopback HTTP upstream is inactive"
         elif dns_name.endswith((".ts.net", ".tailscale.net")):
-            route_url = _tailscale_origin_for_local_port(serve_status, dns_name, local_port)
-            if route_url:
-                matches = _tailscale_existing_route_matches_upstream(serve_status, route_url, local_port, backend_scheme)
-                result["summary"]["matching_route_for_this_backend"] = bool(matches)
-                result["summary"]["route_state"] = "matching upstream" if matches else "route exists, but upstream transport does not match"
-                try:
-                    from urllib.parse import urlsplit
-                    result["summary"]["route_https_port"] = urlsplit(route_url).port
-                except ValueError:
-                    result["summary"]["route_https_port"] = None
+            selection = _tailscale_select_healthy_route(
+                serve_status, dns_name, upstream["port"], "http"
+            )
+            public_health = _tailscale_route_health_public(selection)
+            summary = result["summary"]
+
+            summary["matching_route_for_this_backend"] = bool(selection["candidate_count"])
+            summary["route_health_state"] = selection["state"]
+            summary["route_candidate_count"] = selection["candidate_count"]
+            summary["route_probed_candidate_count"] = len(selection["probe_results"])
+            summary["route_healthy_candidate_count"] = public_health["healthy_candidate_count"]
+            summary["route_probe_elapsed_ms"] = sum(
+                item["elapsed_ms"] for item in selection["probe_results"]
+            )
+            summary["route_tls_verified"] = (
+                selection["selected_probe"]["tls_verified"]
+                if selection["selected_probe"] else None
+            )
+            summary["route_candidates"] = public_health["candidates"]
+            summary["route_https_port"] = selection["selected_port"]
+
+            if selection["url"]:
+                summary["route_state"] = "healthy matching upstream"
+            elif selection["state"] == "unhealthy":
+                summary["route_state"] = "matching upstream, but health probe failed"
+            elif selection["state"] == "transport_mismatch":
+                summary["route_state"] = "route exists, but upstream transport does not match"
             else:
-                result["summary"]["matching_route_for_this_backend"] = False
-                result["summary"]["route_state"] = "no route found for the active backend port"
+                summary["matching_route_for_this_backend"] = False
+                summary["route_state"] = "no route found for the active backend port"
         else:
             result["summary"]["route_state"] = "not evaluated: Tailscale DNS name unavailable or invalid"
     else:
@@ -1489,6 +3019,30 @@ def auth_tailscale_diagnostics(request: Request):
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+def _require_verified_tailscale_origin(public_origin: str, request: Request) -> None:
+    """Refuse to mint a pairing secret for a Tailscale origin that is not the
+    currently health-qualified route. Custom RDT_PUBLIC_URL origins are untouched."""
+    from urllib.parse import urlsplit
+    host = (urlsplit(public_origin).hostname or "").lower().rstrip(".")
+    if not (host.endswith(".ts.net") or host.endswith(".tailscale.net")):
+        return
+    expected = _canonical_https_origin(public_origin)
+    upstream = _tailscale_http_upstream_info()
+    cli = _tailscale_cli_path()
+    if not expected or not upstream or not cli:
+        raise HTTPException(status_code=409, detail="Private access is not verified. No pairing code was created.")
+    try:
+        status = _tailscale_run_json(cli, ["status", "--json"])
+        dns_name = str(((status or {}).get("Self") or {}).get("DNSName", "") or "").strip().rstrip(".").lower()
+        selection = _tailscale_select_healthy_route(
+            _tailscale_serve_status(cli), dns_name, upstream["port"], "http"
+        )
+    except (subprocess.TimeoutExpired, OSError, RuntimeError, AttributeError):
+        raise HTTPException(status_code=409, detail="Private access could not be verified. No pairing code was created.")
+    if _canonical_https_origin(str(selection.get("url") or "")) != expected:
+        raise HTTPException(status_code=409, detail="This private address is not currently healthy. No pairing code was created.")
+
+
 @app.post("/auth/pair/start")
 def auth_pair_start(request: Request, payload: dict):
     if not AUTH_ENABLED:
@@ -1496,6 +3050,7 @@ def auth_pair_start(request: Request, payload: dict):
     _require_pairing_admin(request)
     _require_same_origin_admin_mutation(request)
     public_origin = _allowed_pair_origin(str(payload.get("public_origin", "")), request)
+    _require_verified_tailscale_origin(public_origin, request)
     code = secrets.token_urlsafe(32)
     now = time.time()
     with _auth_db() as conn:
@@ -1521,6 +3076,34 @@ def auth_pair_start(request: Request, payload: dict):
     return JSONResponse({"ok": True, "pairing_url": pairing_url, "qr_svg": qr_svg, "expires_at": now + PAIRING_TTL_SECONDS}, headers={"Cache-Control":"no-store"})
 
 
+@app.post("/auth/pair/retire")
+def auth_pair_retire(request: Request, payload: dict):
+    """Retire one QR code and any approval request created by scanning that code."""
+    if not AUTH_ENABLED:
+        raise HTTPException(status_code=503, detail="Pairing is unavailable because backend authentication is disabled.")
+    _require_pairing_admin(request)
+    _require_same_origin_admin_mutation(request)
+    code = str(payload.get("code", "")).strip()
+    if not 32 <= len(code) <= 160:
+        raise HTTPException(status_code=400, detail="The pairing code to retire is invalid.")
+    code_hash = _secret_hash(code)
+    now = time.time()
+    with _auth_db() as conn:
+        retired = conn.execute(
+            "UPDATE pair_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?",
+            (now, code_hash, now),
+        ).rowcount
+        expired_requests = conn.execute(
+            "UPDATE pair_requests SET status='expired' WHERE code_hash=? AND status='pending'",
+            (code_hash,),
+        ).rowcount
+    try:
+        AUTH_DB_PATH.chmod(0o600)
+    except OSError:
+        pass
+    return JSONResponse({"ok": True, "retired": bool(retired or expired_requests), "expired_requests": expired_requests}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/auth/pair/request")
 def auth_pair_request(request: Request, payload: dict):
     if not AUTH_ENABLED:
@@ -1528,34 +3111,63 @@ def auth_pair_request(request: Request, payload: dict):
     check_host(_request_host(request))
     if not _same_origin_mutation(request):
         raise HTTPException(status_code=403, detail="Pairing must be requested from the HTTPS origin shown in the QR code.")
+
     code = str(payload.get("code", "")).strip()
     claim_token = str(payload.get("claim_token", "")).strip()
     if not 32 <= len(code) <= 160 or not 40 <= len(claim_token) <= 100:
         raise HTTPException(status_code=400, detail="Pairing code is invalid. Generate a fresh QR code.")
-    now = time.time()
+
     code_hash = _secret_hash(code)
     claim_hash = _secret_hash(claim_token)
     request_id = str(uuid.uuid4())
     user_agent = (request.headers.get("user-agent", "") or "Unknown browser")[:240]
     label = str(payload.get("device_label", "Browser")).strip()[:120] or "Browser"
+
     with _auth_db() as conn:
-        row = conn.execute("SELECT expires_at, used_at, public_origin FROM pair_codes WHERE code_hash=?", (code_hash,)).fetchone()
+        # Acquire the writer lock before reading or consuming the single-use QR.
+        conn.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        row = conn.execute(
+            "SELECT expires_at, used_at, public_origin FROM pair_codes WHERE code_hash=?",
+            (code_hash,),
+        ).fetchone()
+
         if not row or row["used_at"] is not None or float(row["expires_at"]) <= now:
             raise HTTPException(status_code=400, detail="This pairing QR expired or was already used. Generate a fresh QR code.")
+
         request_origin = _request_origin(request)
         expected_origin = str(row["public_origin"] or "")
-        if not expected_origin or not hmac.compare_digest(expected_origin.encode("utf-8"), request_origin.encode("utf-8")):
+        if not expected_origin or not hmac.compare_digest(
+            expected_origin.encode("utf-8"), request_origin.encode("utf-8")
+        ):
             raise HTTPException(status_code=403, detail="This QR was created for a different HTTPS address. Generate a fresh QR code from the correct backend.")
-        updated = conn.execute("UPDATE pair_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?", (now, code_hash, now)).rowcount
+
+        updated = conn.execute(
+            "UPDATE pair_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?",
+            (now, code_hash, now),
+        ).rowcount
         if updated != 1:
             raise HTTPException(status_code=409, detail="This QR has already been used. Generate a fresh QR code.")
-        conn.execute("INSERT INTO pair_requests (id, code_hash, claim_hash, device_label, user_agent, created_at, expires_at, status, approved_at, denied_at, session_id) VALUES (?,?,?,?,?,?,?,'pending',NULL,NULL,NULL)",
-                     (request_id, code_hash, claim_hash, label, user_agent, now, now + PAIR_REQUEST_TTL_SECONDS))
+
+        expires_at = now + PAIR_REQUEST_TTL_SECONDS
+        conn.execute(
+            "INSERT INTO pair_requests "
+            "(id, code_hash, claim_hash, device_label, user_agent, created_at, expires_at, "
+            "status, approved_at, denied_at, session_id) "
+            "VALUES (?,?,?,?,?,?,?,'pending',NULL,NULL,NULL)",
+            (request_id, code_hash, claim_hash, label, user_agent, now, expires_at),
+        )
+
     try:
         AUTH_DB_PATH.chmod(0o600)
     except OSError:
         pass
-    return JSONResponse({"ok": True, "request_id": request_id, "expires_at": now + PAIR_REQUEST_TTL_SECONDS, "status": "pending"}, headers={"Cache-Control":"no-store"})
+
+    return JSONResponse(
+        {"ok": True, "request_id": request_id, "expires_at": expires_at, "status": "pending"},
+        headers={"Cache-Control": "no-store"},
+    )
+
 
 
 @app.post("/auth/pair/status")
@@ -1614,27 +3226,76 @@ def auth_approve_pair_request(request_id: str, request: Request):
         request_id = str(uuid.UUID(request_id))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid pairing request identifier.") from exc
-    now = time.time()
+
     session_id = str(uuid.uuid4())
-    absolute = now + SESSION_ABSOLUTE_SECONDS
+    expired = False
+
     with _auth_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT claim_hash, device_label, user_agent, expires_at, status FROM pair_requests WHERE id=?", (request_id,)).fetchone()
+        # Sample time only after the write lock is acquired. Waiting for
+        # another SQLite writer must not allow an already-expired request.
+        now = time.time()
+        absolute = now + SESSION_ABSOLUTE_SECONDS
+
+        row = conn.execute(
+            "SELECT claim_hash, device_label, user_agent, expires_at, status "
+            "FROM pair_requests WHERE id=?",
+            (request_id,),
+        ).fetchone()
+
         if not row:
             raise HTTPException(status_code=404, detail="Pairing request no longer exists.")
         if row["status"] != "pending":
             raise HTTPException(status_code=409, detail=f"This pairing request is {row['status']}.")
+
         if float(row["expires_at"]) <= now:
-            conn.execute("UPDATE pair_requests SET status='expired' WHERE id=? AND status='pending'", (request_id,))
-            raise HTTPException(status_code=410, detail="This pairing request expired. Ask the browser to scan a fresh QR code.")
-        conn.execute("INSERT INTO browser_sessions (id, token_hash, device_label, user_agent, created_at, last_seen, idle_expires_at, absolute_expires_at, revoked_at) VALUES (?,?,?,?,?,?,?,?,NULL)",
-            (session_id, row["claim_hash"], row["device_label"], row["user_agent"], now, now, min(now + SESSION_IDLE_SECONDS, absolute), absolute))
-        conn.execute("UPDATE pair_requests SET status='approved', approved_at=?, session_id=? WHERE id=? AND status='pending'", (now, session_id, request_id))
+            changed = conn.execute(
+                "UPDATE pair_requests SET status='expired' "
+                "WHERE id=? AND status='pending' AND expires_at<=?",
+                (request_id, now),
+            ).rowcount
+            if changed != 1:
+                raise HTTPException(status_code=409, detail="This pairing request is no longer pending.")
+            expired = True
+        else:
+            conn.execute(
+                "INSERT INTO browser_sessions "
+                "(id, token_hash, device_label, user_agent, created_at, last_seen, "
+                "idle_expires_at, absolute_expires_at, revoked_at) "
+                "VALUES (?,?,?,?,?,?,?,?,NULL)",
+                (
+                    session_id,
+                    row["claim_hash"],
+                    row["device_label"],
+                    row["user_agent"],
+                    now,
+                    now,
+                    min(now + SESSION_IDLE_SECONDS, absolute),
+                    absolute,
+                ),
+            )
+            changed = conn.execute(
+                "UPDATE pair_requests SET status='approved', approved_at=?, session_id=? "
+                "WHERE id=? AND status='pending' AND expires_at>?",
+                (now, session_id, request_id, now),
+            ).rowcount
+            if changed != 1:
+                raise HTTPException(status_code=409, detail="This pairing request is no longer pending.")
+
+    # Leave the database context first so the expired state is committed.
+    if expired:
+        raise HTTPException(
+            status_code=410,
+            detail="This pairing request expired. Ask the browser to scan a fresh QR code.",
+        )
+
     try:
         AUTH_DB_PATH.chmod(0o600)
     except OSError:
         pass
+
     return JSONResponse({"ok": True, "approved": True}, headers={"Cache-Control":"no-store"})
+
 
 
 @app.post("/auth/pair/requests/{request_id}/deny")
@@ -2565,6 +4226,7 @@ if __name__ == "__main__":
         print("[RDT] WARNING: listening on ALL network interfaces. Set TAILSCALE_IP to your Tailscale address to limit access, and keep auth ON.")
     print(f"[RDT] binding {_bind_host}:{_args.port}")
     kwargs={}
+    _BACKEND_TLS_ACTIVE = bool(_args.ssl_keyfile and _args.ssl_certfile)
     if _args.ssl_keyfile and _args.ssl_certfile:
         kwargs["ssl_keyfile"]=_args.ssl_keyfile
         kwargs["ssl_certfile"]=_args.ssl_certfile

@@ -1,0 +1,261 @@
+name: RDT Connect Linux native build check
+
+on:
+  workflow_dispatch:
+    inputs:
+      reuse_run_id:
+        description: "Optional exact source run override; leave blank to automatically discover the newest verified artifact for this commit."
+        required: false
+        type: string
+        default: ""
+  push:
+    branches: ["windows-port-*", "main"]
+    paths:
+      - "rdt_connect/**"
+      - "backend/whisper_cpp/**"
+      - "backend/windows/**"
+      - "backend/linux/requirements-test.txt"
+      - ".github/workflows/linux-port-check.yml"
+      - ".github/scripts/ubuntu-apt.sh"
+      - ".github/workflows/native-ggml-cpu-smoke.yml"
+  pull_request:
+    paths:
+      - "rdt_connect/**"
+      - "backend/whisper_cpp/**"
+      - "backend/windows/**"
+      - "backend/linux/requirements-test.txt"
+      - ".github/workflows/linux-port-check.yml"
+      - ".github/scripts/ubuntu-apt.sh"
+      - ".github/workflows/native-ggml-cpu-smoke.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  linux-app-build:
+    name: Ubuntu 24.04 ${{ matrix.arch }} native app build (no bundle)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            build-marker: 5L001
+            runner: ubuntu-24.04
+            rust-target: x86_64-unknown-linux-gnu
+            python-architecture: x64
+          - arch: ARM64
+            build-marker: 4L001
+            runner: ubuntu-24.04-arm
+            rust-target: aarch64-unknown-linux-gnu
+            python-architecture: arm64
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7.0.1
+      - name: Set up Python 3.12 for native build scripts
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python-architecture }}
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo bash .github/scripts/ubuntu-apt.sh update
+          sudo bash .github/scripts/ubuntu-apt.sh install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev cmake ninja-build
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: rdt_connect/.nvmrc
+          cache: npm
+          cache-dependency-path: rdt_connect/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: rdt_connect/src-tauri -> target
+
+
+      - name: Remove stale Linux compile output after cache restore
+        working-directory: rdt_connect
+        run: |
+          set -euo pipefail
+          artifact_dir="src-tauri/target/release"
+          reuse_dir="src-tauri/target/reuse-candidate"
+          rm -rf "$reuse_dir"
+          test ! -e "$reuse_dir"
+          mkdir -p "$artifact_dir"
+          marker="$artifact_dir/rdt-connect-ci-cleanup-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.marker"
+          rm -f "$marker"
+          test ! -e "$marker"
+          rm -f "$artifact_dir/rdt-connect-desktop" "$artifact_dir/rdt-connect-desktop.manifest.json"
+          test ! -e "$artifact_dir/rdt-connect-desktop"
+          test ! -e "$artifact_dir/rdt-connect-desktop.manifest.json"
+          printf '%s/%s' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$marker"
+          test -s "$marker"
+      - name: Install frontend dependencies
+        working-directory: rdt_connect
+        run: npm ci
+
+      - name: Stamp isolated Linux build version (platform-specific namespace)
+        working-directory: rdt_connect
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/stamp-platform-build.cjs linux "${{ matrix.build-marker }}"
+          node scripts/test-platform-build-stamping.cjs
+
+      - name: Generate and verify embedded RDT Voice Dev13/R99 resources
+        working-directory: rdt_connect
+        run: python3 scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
+
+      - name: Build frontend
+        working-directory: rdt_connect
+        run: npm run build
+
+      - name: Test build versioning
+        working-directory: rdt_connect
+        run: npm run test:versioning
+
+      - name: Stage backend placeholder for compile-only resources
+        run: |
+          set -euo pipefail
+          mkdir -p rdt_connect/src-tauri/resources/rdt_voice_backend
+          printf 'CI-only placeholder; not a runtime bundle.\n' > rdt_connect/src-tauri/resources/rdt_voice_backend/.ci-placeholder
+
+      - name: Collect and merge real Linux notices for compile-only Tauri validation
+        run: |
+          set -euo pipefail
+          RESOURCE_ROOT="$GITHUB_WORKSPACE/rdt_connect/src-tauri/resources"
+          LINUX_NOTICES="$RESOURCE_ROOT/linux-third-party-notices"
+          if [[ -e "$LINUX_NOTICES" || -L "$LINUX_NOTICES" ]]; then
+            echo "STOP: Linux notice destination already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          python3 backend/linux/scripts/collect_third_party_notices.py \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --destination "$LINUX_NOTICES"
+          python3 rdt_connect/scripts/merge-platform-third-party-notices.py \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --platform linux
+          test -s "$LINUX_NOTICES/NOTICE-MANIFEST.json"
+          test -s "$LINUX_NOTICES/BUILD-NOTICES.md"
+          test -s "$LINUX_NOTICES/RDT-CONNECT-SHARED-NOTICES-MANIFEST.json"
+          test -s "$LINUX_NOTICES/opencc-js/LICENSE"
+          test -s "$LINUX_NOTICES/rdt-offline-runtime/bundle-runtime-manifest.json"
+
+      - name: Snapshot prepared Linux native build inputs
+        run: |
+          set -euo pipefail
+          snapshot="$RUNNER_TEMP/rdt-native-source-${{ matrix.arch }}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          python3 rdt_connect/scripts/native_build_artifact.py snapshot \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --output "$snapshot"
+          printf 'RDT_NATIVE_SOURCE_SNAPSHOT=%s\n' "$snapshot" >> "$GITHUB_ENV"
+
+      - name: Find reusable Linux compile artifact from prior run
+        id: reuse_candidate
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_SOURCE_RUN_ID: ${{ inputs.reuse_run_id }}
+        run: |
+          python3 rdt_connect/scripts/validate_native_artifact_run.py select \
+            --source-run-id "$REQUESTED_SOURCE_RUN_ID" \
+            --platform linux \
+            --architecture "${{ matrix.arch }}" \
+            --workflow-file ".github/workflows/linux-port-check.yml" \
+            --job-name "Ubuntu 24.04 ${{ matrix.arch }} native app build (no bundle)"
+
+      - name: Download selected Linux compile artifact
+        id: download_reuse
+        if: ${{ steps.reuse_candidate.outputs.artifact_id != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v7.0.0
+        with:
+          artifact-ids: ${{ steps.reuse_candidate.outputs.artifact_id }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.reuse_candidate.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: rdt_connect/src-tauri/target/reuse-candidate
+
+      - name: Verify and stage reusable Linux executable
+        id: reuse
+        if: ${{ steps.reuse_candidate.outputs.artifact_id != '' && steps.download_reuse.outcome == 'success' }}
+        env:
+          SOURCE_RUN_ID: ${{ steps.reuse_candidate.outputs.run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.reuse_candidate.outputs.attempt }}
+        run: |
+          python3 rdt_connect/scripts/validate_native_artifact_run.py stage \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --download-directory "rdt_connect/src-tauri/target/reuse-candidate" \
+            --destination-artifact "rdt_connect/src-tauri/target/release/rdt-connect-desktop" \
+            --platform linux --architecture "${{ matrix.arch }}" \
+            --rust-target "${{ matrix.rust-target }}" --build-marker "${{ matrix.build-marker }}" \
+            --workflow-file ".github/workflows/linux-port-check.yml" \
+            --workflow-name "RDT Connect Linux native build check" \
+            --expected-run-id "$SOURCE_RUN_ID" \
+            --expected-run-attempt "$SOURCE_RUN_ATTEMPT" \
+            --expected-ref "$GITHUB_REF" \
+            --expected-job-id "linux-app-build" \
+            --expected-artifact-id "${{ steps.reuse_candidate.outputs.artifact_id }}" \
+            --expected-artifact-name "${{ steps.reuse_candidate.outputs.artifact_name }}"
+
+      - name: Compile Linux desktop application (not a runtime test)
+        if: ${{ steps.reuse.outputs.reused != 'true' }}
+        working-directory: rdt_connect
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release
+
+      - name: Test Linux trusted local HTTPS (real OpenSSL; never modifies system trust)
+        working-directory: rdt_connect
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml linux_tls
+
+      - name: Verify prepared Linux inputs remain unchanged after build or reuse
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_artifact.py verify-snapshot \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --snapshot "$RDT_NATIVE_SOURCE_SNAPSHOT"
+
+      - name: Write native Linux compile artifact provenance
+        env:
+          REUSED_FROM_RUN_ID: ${{ steps.reuse.outputs.reuse_from_run_id }}
+          REUSED_FROM_RUN_ATTEMPT: ${{ steps.reuse.outputs.reuse_from_run_attempt }}
+          REUSED_FROM_ARTIFACT_ID: ${{ steps.reuse.outputs.reuse_from_artifact_id }}
+          REUSED_FROM_ARTIFACT_NAME: ${{ steps.reuse.outputs.reuse_from_artifact_name }}
+          REUSED_FROM_MANIFEST_SHA256: ${{ steps.reuse.outputs.reuse_from_manifest_sha256 }}
+          REUSED_FROM_ARTIFACT_SHA256: ${{ steps.reuse.outputs.reuse_from_artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 rdt_connect/scripts/native_build_artifact.py create \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --artifact "rdt_connect/src-tauri/target/release/rdt-connect-desktop" \
+            --output "rdt_connect/src-tauri/target/release/rdt-connect-desktop.manifest.json" \
+            --platform linux \
+            --architecture "${{ matrix.arch }}" \
+            --rust-target "${{ matrix.rust-target }}" \
+            --build-marker "${{ matrix.build-marker }}" \
+            --workflow-file ".github/workflows/linux-port-check.yml" \
+            --source-fingerprint-snapshot "$RDT_NATIVE_SOURCE_SNAPSHOT" \
+            --reused-from-run-id "$REUSED_FROM_RUN_ID" \
+            --reused-from-run-attempt "$REUSED_FROM_RUN_ATTEMPT" \
+            --reused-from-artifact-id "$REUSED_FROM_ARTIFACT_ID" \
+            --reused-from-artifact-name "$REUSED_FROM_ARTIFACT_NAME" \
+            --reused-from-manifest-sha256 "$REUSED_FROM_MANIFEST_SHA256" \
+            --reused-from-artifact-sha256 "$REUSED_FROM_ARTIFACT_SHA256"
+
+      - name: Upload native Linux build and provenance evidence
+        if: ${{ !cancelled() && hashFiles(format('rdt_connect/src-tauri/target/release/rdt-connect-ci-cleanup-run-{0}-{1}.marker', github.run_id, github.run_attempt)) != '' && hashFiles('rdt_connect/src-tauri/target/release/rdt-connect-desktop') != '' && hashFiles('rdt_connect/src-tauri/target/release/rdt-connect-desktop.manifest.json') != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-connect-linux-${{ matrix.arch }}-compile-check-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            rdt_connect/src-tauri/target/release/rdt-connect-desktop
+            rdt_connect/src-tauri/target/release/rdt-connect-desktop.manifest.json
+          if-no-files-found: error
+          retention-days: 7

@@ -90,16 +90,45 @@ class LinuxAppImageCudaRuntimeWorkflowTests(unittest.TestCase):
         self.assertIn('"$ORIGIN"', app_block)
         self.assertNotIn('CUDA AppImage runtime manifest hash/size mismatch', app_block)
 
-    def test_legacy_helper_workflow_pins_match_current_workflow_bytes(self):
+    def test_legacy_helper_workflow_pin_remains_stale_and_fails_closed(self):
         import hashlib
+        import re
+
         helper = ARTIFACT_HELPER_PATH.read_text(encoding="utf-8")
-        workflow_bytes = (WORKFLOW_PATH.read_bytes()).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        workflow_bytes = (
+            WORKFLOW_PATH.read_bytes()
+            .replace(b"\\r\\n", b"\\n")
+            .replace(b"\\r", b"\\n")
+        )
         current_hash = hashlib.sha256(workflow_bytes).hexdigest()
         current_size = len(workflow_bytes)
-        self.assertIn(current_hash, helper)
-        self.assertRegex(
+
+        pinned_hash_match = re.search(
+            r'(?m)^LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256 = "([0-9a-f]{64})"$',
             helper,
-            rf"(?m)^.*WORKFLOW.*SIZE.*=\s*{current_size}\b.*$",
+        )
+        pinned_size_match = re.search(
+            r"(?m)^LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE = ([0-9]+)$",
+            helper,
+        )
+        self.assertIsNotNone(pinned_hash_match)
+        self.assertIsNotNone(pinned_size_match)
+
+        pinned_identity = (
+            pinned_hash_match.group(1),
+            int(pinned_size_match.group(1)),
+        )
+        self.assertEqual(
+            pinned_identity,
+            (
+                "f5b57535a5a3061c45f4e57810fe3d7b019d5c34ba04b601302bdd760f24d505",
+                126219,
+            ),
+        )
+        self.assertNotEqual(
+            (current_hash, current_size),
+            pinned_identity,
+            "Workflow drift must leave the one-time Linux migration fail-closed.",
         )
 
     def test_legacy_helper_self_digest_is_stable_across_windows_crlf_checkout(self):

@@ -373,7 +373,23 @@ def test_package_only_stages_before_worker_toolchain_setup():
     assert positions == sorted(positions)
 
     for name in order[5:9]:
-        assert "if: ${{ steps.backend-bundle-stage.outcome != 'success' }}" in step(name)
+        conditions = [
+            line.strip()
+            for line in step(name).splitlines()
+            if line.strip().startswith("if:")
+        ]
+        assert len(conditions) == 1, (name, conditions)
+        assert "steps.backend-bundle-stage.outcome != 'success'" in conditions[0], (
+            name, conditions
+        )
+
+    fetch_conditions = [
+        line.strip()
+        for line in step(order[5]).splitlines()
+        if line.strip().startswith("if:")
+    ]
+    assert len(fetch_conditions) == 1, fetch_conditions
+    assert "inputs.reuse_only != true" in fetch_conditions[0]
 
     assert "prepare-package-only" in step("Prepare exact Linux package-only reuse inputs")
     assert '--inputs "$RUNNER_TEMP/rdt-backend-bundle/reuse-inputs.json"' in step(

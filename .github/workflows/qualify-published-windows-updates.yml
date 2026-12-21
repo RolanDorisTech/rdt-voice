@@ -1,0 +1,91 @@
+name: RDT Connect — qualify published Windows and Linux updater paths
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  published-windows-update:
+    name: Public Dev.11 to Dev.12 update (${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: ARM64
+            runner: windows-11-arm
+          - architecture: X64
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out qualification script only
+        uses: actions/checkout@v7.0.1
+
+      - name: Install public Dev.11 and apply public Dev.12 through the app updater
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP "rdt-published-updater-${{ matrix.architecture }}-${{ github.run_id }}"
+          & "$env:GITHUB_WORKSPACE/rdt_connect/scripts/qualify-windows-published-updater.ps1" `
+            -TargetArch "${{ matrix.architecture }}" `
+            -EvidenceDirectory $evidence
+
+      - name: Upload public updater qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-published-windows-updater-${{ matrix.architecture }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-published-updater-${{ matrix.architecture }}-${{ github.run_id }}/
+          if-no-files-found: warn
+          retention-days: 90
+
+  published-linux-appimage:
+    name: Public Dev.12 AppImage qualification (${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out qualification source and bundle guard
+        uses: actions/checkout@v7.0.1
+
+      - name: Install AppImage runtime and display dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            curl jq minisign xvfb xauth \
+            libfuse2t64 libwebkit2gtk-4.1-0 \
+            libayatana-appindicator3-1 librsvg2-2
+
+      - name: Verify published feed, signature, checksums and native AppImage launch
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/rdt-published-linux-appimage-${{ matrix.architecture }}"
+          mkdir -p "$evidence"
+          bash rdt_connect/scripts/qualify-linux-published-appimage.sh \
+            "${{ matrix.architecture }}" "$evidence"
+
+      - name: Upload Linux AppImage qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rdt-published-linux-appimage-${{ matrix.architecture }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rdt-published-linux-appimage-${{ matrix.architecture }}/
+          if-no-files-found: warn
+          retention-days: 90

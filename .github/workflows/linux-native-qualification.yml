@@ -725,8 +725,17 @@ jobs:
           echo "RDT_REFRESHED_BACKEND_EXECUTABLE_SHA256=$(sha256sum "$BACKEND_DIR/rdt_voice_backend" | cut -d ' ' -f 1)"
           COMMITTED=1
 
+      - name: Enforce Linux package-only reuse before component compilation
+        if: ${{ !cancelled() && inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "STOP: reuse_only=true requires a successfully verified and staged Linux backend bundle." >&2
+          echo "No whisper.cpp fetch, CUDA/Vulkan toolchain setup, or worker component compilation will run." >&2
+          exit 1
+
       - name: Fetch and validate pinned whisper.cpp source
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
         run: |
           set -euo pipefail
           SRC="$RUNNER_TEMP/whisper.cpp"
@@ -762,8 +771,7 @@ jobs:
           } | tee "$RUNNER_TEMP/rdt-linux-qualification/whisper-source-pin.txt"
 
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -785,8 +793,7 @@ jobs:
           /usr/local/cuda-13.5/bin/nvcc --version
 
       - name: Install Linux Vulkan build dependencies
-        if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         run: |
           set -euo pipefail
           sudo bash .github/scripts/ubuntu-apt.sh update
@@ -1832,6 +1839,9 @@ jobs:
           APPIMAGE_DIR="rdt_connect/src-tauri/target/release/bundle/appimage"
           APPIMAGE="$(find "$APPIMAGE_DIR" -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
           test -n "$APPIMAGE"
+          python3 rdt_connect/scripts/normalize_updater_asset_names.py "$APPIMAGE_DIR" --platform linux
+          APPIMAGE="$(find "$APPIMAGE_DIR" -maxdepth 1 -type f -name 'RDT.Connect_*.AppImage' -print -quit)"
+          test -n "$APPIMAGE"
           # Tauri 2.10.6 follows symlinks while serializing Debian data.tar.
           # Rebuild only the .deb so the four private FFmpeg aliases are real links.
           DEB_SYMLINK_REBUILD_ROOT="$RUNNER_TEMP/rdt-linux-deb-rebuild"
@@ -2044,6 +2054,7 @@ jobs:
             "$RUNNER_TEMP/rdt-linux-qualification/packaged-worker-inventory.txt"
           mkdir -p "$RUNNER_TEMP/rdt-linux-qualification/package"
           cp "$DEB" "$APPIMAGE" "$APPIMAGE.sig" "$APPIMAGE.sha256" "$APPIMAGE.sig.sha256" "$RUNNER_TEMP/rdt-linux-qualification/package/"
+          python3 rdt_connect/scripts/normalize_updater_checksum_sidecars.py "$RUNNER_TEMP/rdt-linux-qualification/package"
 
       - name: Upload Linux CUDA worker runtime-path overlay provenance
         if: ${{ always() && !cancelled() && steps.linux_cuda_worker_rpath.outcome == 'success' }}

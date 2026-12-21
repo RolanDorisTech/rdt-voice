@@ -4,7 +4,10 @@ fn marker_family(marker: &str) -> Option<u8> {
     let b = marker.as_bytes();
     match b {
         [platform @ b'1'..=b'3', series, d1, d2]
-            if series.is_ascii_uppercase() && d1.is_ascii_digit() && d2.is_ascii_digit() =>
+            if series.is_ascii_uppercase()
+                && *series != b'L'
+                && d1.is_ascii_digit()
+                && d2.is_ascii_digit() =>
         {
             Some(*platform)
         }
@@ -119,5 +122,10 @@ mod tests {
         ));
         assert!(!matches("0.2.0-dev.11.1D01", "1D01", "0.2.0-dev.11.4L001"));
         assert!(!matches("0.2.0-dev.11.1D02", "1D01", "0.2.0-dev.11.1D03"));
+        // L is reserved for Linux, never a macOS or Windows series.
+        assert!(!matches("0.2.0-dev.11.1D01", "1D01", "0.2.0-dev.11.1L02"));
+        assert!(!matches("0.2.0-dev.11.2A01", "2A01", "0.2.0-dev.11.2L02"));
+        assert!(!matches("0.2.0-dev.11.3A01", "3A01", "0.2.0-dev.11.3L02"));
+        assert!(!matches("0.2.0-dev.11.2L01", "2L01", "0.2.0-dev.11.2A02"));
     }
 }

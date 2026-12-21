@@ -1509,6 +1509,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $bundle = Join-Path $env:GITHUB_WORKSPACE 'rdt_connect/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          & python "$env:GITHUB_WORKSPACE/rdt_connect/scripts/normalize_updater_asset_names.py" "$bundle" --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 updater asset filename normalization failed.' }
           $installers = @(Get-ChildItem $bundle -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue)
 
           if ($installers.Count -lt 1) {
@@ -1566,6 +1568,8 @@ jobs:
               Write-Host "Verified updater artifact: $(Split-Path $file -Leaf)"
             }
           }
+          & python "$env:GITHUB_WORKSPACE/rdt_connect/scripts/normalize_updater_checksum_sidecars.py" "$bundle"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 updater checksum-sidecar normalization failed.' }
 
       - name: Package Windows pre-install guide
         shell: pwsh

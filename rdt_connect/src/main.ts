@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getBundleType } from "@tauri-apps/api/app";
 import { emit, listen as listenRaw } from "@tauri-apps/api/event";
 function listenNative<T>(
   ...args: Parameters<typeof listenRaw<T>>
@@ -5263,7 +5264,46 @@ function canRunAutomaticUpdateCheck(): boolean {
     !updateInstalledAwaitingRelaunch;
 }
 
+let linuxUpdaterBundleTypePromise: ReturnType<typeof getBundleType> | null = null;
+
 function checkForApplicationUpdates(manual = false): Promise<void> {
+  if (!isTauri() || !isLinuxRuntime()) {
+    return checkForApplicationUpdatesWithSupportedBundle(manual);
+  }
+
+  if (!linuxUpdaterBundleTypePromise) {
+    linuxUpdaterBundleTypePromise = getBundleType().catch((error) => {
+      linuxUpdaterBundleTypePromise = null;
+      throw error;
+    });
+  }
+
+  return linuxUpdaterBundleTypePromise.then((bundleType) => {
+    // The current generic Linux feed publishes an AppImage. Never let a
+    // Debian, RPM, or unknown package consume that AppImage update.
+    if (bundleType === "appimage") {
+      return checkForApplicationUpdatesWithSupportedBundle(manual);
+    }
+
+    setApplicationUpdateStatus("error");
+    setApplicationUpdateMessage("updater.checkFailed", {
+      ERROR: "Automatic updates are not supported for this Linux package. Install the matching package from the RDT Connect releases page.",
+    });
+    if (!manual) setApplicationUpdatePanelOpen(false);
+  }).catch((error) => {
+    console.warn(
+      "Could not identify the Linux bundle type; blocking updater fallback for safety.",
+      error,
+    );
+    setApplicationUpdateStatus("error");
+    setApplicationUpdateMessage("updater.checkFailed", {
+      ERROR: "The installed Linux package type could not be verified, so the update was blocked.",
+    });
+    if (!manual) setApplicationUpdatePanelOpen(false);
+  });
+}
+
+function checkForApplicationUpdatesWithSupportedBundle(manual = false): Promise<void> {
   if (updateInstallInProgress || updateInstalledAwaitingRelaunch) return Promise.resolve();
   if (!manual && offlineOnlyModeEnabled) return Promise.resolve();
   if (!manual && pendingTauriUpdate) return Promise.resolve();

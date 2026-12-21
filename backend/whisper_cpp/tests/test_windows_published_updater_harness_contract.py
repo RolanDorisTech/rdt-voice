@@ -136,6 +136,49 @@ class WindowsPublishedUpdaterHarnessContractTests(unittest.TestCase):
         self.assertIn("$depthById", helper)
         self.assertIn("RDT_CONNECT_OWNED_PROCESS_TREE_DID_NOT_EXIT", helper)
 
+    def test_cdp_runtime_evaluate_accepts_nested_and_direct_remote_objects(self):
+        start = SOURCE.index("function Invoke-AppJavaScript")
+        end = SOURCE.index("function Get-AppUiState", start)
+        function = SOURCE[start:end]
+        self.assertIn(
+            'Get-OptionalObjectProperty -InputObject $reply -Name "result"',
+            function,
+        )
+        self.assertIn(
+            'Get-OptionalObjectProperty -InputObject $reply -Name "type"',
+            function,
+        )
+        self.assertIn("$remoteObject = $reply", function)
+        self.assertIn('$remoteObject.PSObject.Properties["value"]', function)
+        self.assertIn("WEBVIEW2_CDP_EVALUATE_RESULT_MISSING", function)
+        self.assertIn("WEBVIEW2_CDP_REMOTE_OBJECT_VALUE_MISSING", function)
+
+    def test_webview2_debug_policy_is_per_app_and_restored(self):
+        set_start = SOURCE.index("function Set-WebViewDebugRegistryPolicy")
+        set_end = SOURCE.index("function Restore-WebViewDebugRegistryPolicy", set_start)
+        setter = SOURCE[set_start:set_end]
+        self.assertIn(
+            "Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
+            SOURCE,
+        )
+        self.assertIn("[Microsoft.Win32.Registry]::CurrentUser", setter)
+        self.assertIn("[System.IO.Path]::GetFileName($script:AppExe)", setter)
+        self.assertIn("$script:WebViewPolicyOriginalValue", setter)
+        self.assertIn("$script:WebViewPolicyOriginalKind", setter)
+        self.assertIn("$script:WebViewPolicyValueChanged = $true", setter)
+
+        restore_start = SOURCE.index("function Restore-WebViewDebugRegistryPolicy")
+        restore_end = SOURCE.index("function Get-WebView2DebugArgumentEvidence", restore_start)
+        restore = SOURCE[restore_start:restore_end]
+        self.assertIn("$key.SetValue(", restore)
+        self.assertIn("$key.DeleteValue(", restore)
+        self.assertIn("$registryRoot.DeleteSubKey(", restore)
+        self.assertIn("Restore-WebViewDebugRegistryPolicy", SOURCE)
+        self.assertIn("registry_policy_applied = $false", SOURCE)
+        self.assertIn("Set-WebViewDebugRegistryPolicy -Arguments $debugArguments", SOURCE)
+        self.assertIn("--remote-allow-origins=http://localhost", SOURCE)
+        self.assertNotIn("--remote-allow-origins=*", SOURCE)
+
     def test_updater_acceptance_gates_remain_mandatory(self):
         required = (
             "Wait-AppUiState -ExpectedMarker $config.BaselineMarker",

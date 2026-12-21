@@ -116,6 +116,7 @@ $report = [ordered]@{
         process_snapshot = @()
         app_process_id = $null
         debug_argument_evidence = @()
+        registry_policy_applied = $false
     }
     cleanup_completed = $false
     failure = $null
@@ -136,6 +137,14 @@ $script:OldWebViewUserDataFolder = [Environment]::GetEnvironmentVariable(
     "WEBVIEW2_USER_DATA_FOLDER",
     "Process"
 )
+$script:WebViewPolicySubKey = "Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+$script:WebViewPolicyValueName = $null
+$script:WebViewPolicyKeyCreated = $false
+$script:WebViewPolicyValueChanged = $false
+$script:WebViewPolicyApplied = $false
+$script:WebViewPolicyOriginalExists = $false
+$script:WebViewPolicyOriginalValue = $null
+$script:WebViewPolicyOriginalKind = $null
 $script:SelectedCdpTarget = $null
 $script:LastCdpTargetSummaries = @()
 $script:LastCdpProbeErrors = @()
@@ -589,11 +598,28 @@ function Invoke-AppJavaScript {
         $exceptionText = Get-OptionalObjectProperty -InputObject $exceptionDetails -Name "text"
         throw "APP_JAVASCRIPT_EXCEPTION: $exceptionText"
     }
-    $result = Get-OptionalObjectProperty -InputObject $reply -Name "result"
-    if ($null -eq $result) {
-        throw "WEBVIEW2_CDP_EVALUATE_RESULT_MISSING"
+    $remoteObject = Get-OptionalObjectProperty -InputObject $reply -Name "result"
+    if ($null -eq $remoteObject) {
+        $remoteType = Get-OptionalObjectProperty -InputObject $reply -Name "type"
+        if ([string]::IsNullOrWhiteSpace([string]$remoteType)) {
+            $replyFields = @(
+                $reply.PSObject.Properties | ForEach-Object { $_.Name }
+            ) -join ","
+            throw "WEBVIEW2_CDP_EVALUATE_RESULT_MISSING: fields=$replyFields"
+        }
+        # Some WebView2/CDP builds expose the RemoteObject directly.
+        $remoteObject = $reply
     }
-    return (Get-OptionalObjectProperty -InputObject $result -Name "value")
+
+    $remoteValueProperty = $remoteObject.PSObject.Properties["value"]
+    if ($null -eq $remoteValueProperty) {
+        $remoteType = Get-OptionalObjectProperty -InputObject $remoteObject -Name "type"
+        if ([string]$remoteType -eq "undefined") {
+            return $null
+        }
+        throw "WEBVIEW2_CDP_REMOTE_OBJECT_VALUE_MISSING: type=$remoteType"
+    }
+    return $remoteValueProperty.Value
 }
 
 function Get-AppUiState {
@@ -693,6 +719,98 @@ function Find-AppProcesses {
             )
         }
     )
+}
+
+function Set-WebViewDebugRegistryPolicy {
+    param([Parameter(Mandatory = $true)][string]$Arguments)
+
+    $script:WebViewPolicyValueName = [System.IO.Path]::GetFileName($script:AppExe)
+    if ([string]::IsNullOrWhiteSpace($script:WebViewPolicyValueName)) {
+        throw "WEBVIEW2_DEBUG_POLICY_APP_NAME_MISSING"
+    }
+
+    $registryRoot = [Microsoft.Win32.Registry]::CurrentUser
+    $key = $registryRoot.OpenSubKey($script:WebViewPolicySubKey, $true)
+    if ($null -eq $key) {
+        $key = $registryRoot.CreateSubKey($script:WebViewPolicySubKey)
+        $script:WebViewPolicyKeyCreated = $true
+    }
+    if ($null -eq $key) {
+        throw "WEBVIEW2_DEBUG_POLICY_KEY_CREATE_FAILED"
+    }
+
+    try {
+        $existingNames = @($key.GetValueNames())
+        if ($existingNames -contains $script:WebViewPolicyValueName) {
+            $script:WebViewPolicyOriginalExists = $true
+            $script:WebViewPolicyOriginalValue = $key.GetValue(
+                $script:WebViewPolicyValueName,
+                $null,
+                [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+            )
+            $script:WebViewPolicyOriginalKind = $key.GetValueKind(
+                $script:WebViewPolicyValueName
+            )
+        }
+
+        $key.SetValue(
+            $script:WebViewPolicyValueName,
+            $Arguments,
+            [Microsoft.Win32.RegistryValueKind]::String
+        )
+        $script:WebViewPolicyValueChanged = $true
+        $script:WebViewPolicyApplied = $true
+    } finally {
+        $key.Dispose()
+    }
+}
+
+function Restore-WebViewDebugRegistryPolicy {
+    if (
+        -not $script:WebViewPolicyValueChanged -and
+        -not $script:WebViewPolicyKeyCreated
+    ) {
+        return
+    }
+
+    $registryRoot = [Microsoft.Win32.Registry]::CurrentUser
+    $key = $registryRoot.OpenSubKey($script:WebViewPolicySubKey, $true)
+    if ($null -eq $key) {
+        $script:WebViewPolicyValueChanged = $false
+        $script:WebViewPolicyApplied = $false
+        $script:WebViewPolicyKeyCreated = $false
+        return
+    }
+
+    $keyIsEmpty = $false
+    try {
+        if ($script:WebViewPolicyValueChanged) {
+            if ($script:WebViewPolicyOriginalExists) {
+                $key.SetValue(
+                    $script:WebViewPolicyValueName,
+                    $script:WebViewPolicyOriginalValue,
+                    $script:WebViewPolicyOriginalKind
+                )
+            } else {
+                $key.DeleteValue($script:WebViewPolicyValueName, $false)
+            }
+        }
+
+        $keyIsEmpty = (
+            @($key.GetValueNames()).Count -eq 0 -and
+            @($key.GetSubKeyNames()).Count -eq 0
+        )
+    } finally {
+        $key.Dispose()
+    }
+
+    if ($script:WebViewPolicyKeyCreated -and $keyIsEmpty) {
+        $registryRoot.DeleteSubKey($script:WebViewPolicySubKey, $false)
+    }
+
+    $script:WebViewPolicyValueChanged = $false
+    $script:WebViewPolicyApplied = $false
+    $script:WebViewPolicyKeyCreated = $false
 }
 
 function Get-WebView2DebugArgumentEvidence {
@@ -1048,11 +1166,17 @@ try {
         $script:WebViewUserDataFolder,
         "Process"
     )
+    $debugArguments = (
+        "--remote-debugging-port=$script:DebugPort " +
+        "--remote-allow-origins=http://localhost"
+    )
     [Environment]::SetEnvironmentVariable(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-        "--remote-debugging-port=$script:DebugPort --remote-allow-origins=*",
+        $debugArguments,
         "Process"
     )
+    Set-WebViewDebugRegistryPolicy -Arguments $debugArguments
+    $report.webview2.registry_policy_applied = $true
 
     $report.webview2.debug_port = [int]$script:DebugPort
     $report.webview2.isolated_user_data_folder = $true
@@ -1212,6 +1336,11 @@ try {
         }
     }
 
+    try {
+        Restore-WebViewDebugRegistryPolicy
+    } catch {
+        $cleanupErrors += "WEBVIEW2_DEBUG_REGISTRY_POLICY_RESTORE_FAILED: $($_.Exception.Message)"
+    }
     if (Test-Path -LiteralPath $installRoot) {
         $uninstaller = Join-Path $installRoot "uninstall.exe"
         if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {

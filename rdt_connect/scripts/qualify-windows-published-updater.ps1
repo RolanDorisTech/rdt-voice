@@ -1242,12 +1242,52 @@ try {
     $report.webview2.process_snapshot = @(Get-AppProcessSnapshot)
     Connect-Cdp -ExpectedMarker $config.BaselineMarker
     $baselineUi = Wait-AppUiState -ExpectedMarker $config.BaselineMarker
-    if ($baselineUi.version -notmatch [regex]::Escape($config.BaselineVersion) -or
-        $baselineUi.buildId -notmatch [regex]::Escape($config.BaselineMarker)) {
-        throw "BASELINE_APP_VERSION_OR_MARKER_MISMATCH"
+
+    # The application UI displays the stable Dev.11 version separately
+    # from its architecture-specific build marker. Validate both fields:
+    # 0.2.0-dev.11 + 2A07, or 0.2.0-dev.11 + 3A03.
+    $baselineVersionCore = [string]$config.BaselineVersion -replace '\.[^.]+$', ''
+    $observedBaselineVersion = [string]$baselineUi.version
+    $observedBaselineMarker = [string]$baselineUi.buildId
+
+    # Record observations before validation so failed evidence is useful.
+    $report.baseline.installed_version = $observedBaselineVersion
+    $report.baseline.installed_marker = $observedBaselineMarker
+
+    $baselineVersionMatches = (
+        -not [string]::IsNullOrWhiteSpace($observedBaselineVersion) -and
+        $observedBaselineVersion.Contains(
+            $baselineVersionCore,
+            [System.StringComparison]::OrdinalIgnoreCase
+        )
+    )
+    $baselineMarkerMatches = (
+        -not [string]::IsNullOrWhiteSpace($observedBaselineMarker) -and
+        $observedBaselineMarker.Contains(
+            [string]$config.BaselineMarker,
+            [System.StringComparison]::OrdinalIgnoreCase
+        )
+    )
+
+    if (-not $baselineVersionMatches -or -not $baselineMarkerMatches) {
+        $safeObservedVersion = $observedBaselineVersion
+        $safeObservedMarker = $observedBaselineMarker
+        if ($safeObservedVersion.Length -gt 100) {
+            $safeObservedVersion = $safeObservedVersion.Substring(0, 100)
+        }
+        if ($safeObservedMarker.Length -gt 40) {
+            $safeObservedMarker = $safeObservedMarker.Substring(0, 40)
+        }
+        throw (
+            "BASELINE_APP_VERSION_OR_MARKER_MISMATCH: " +
+            "expected_version_core=$baselineVersionCore; " +
+            "expected_marker=$($config.BaselineMarker); " +
+            "version_matches=$baselineVersionMatches; " +
+            "marker_matches=$baselineMarkerMatches; " +
+            "observed_version=$safeObservedVersion; " +
+            "observed_marker=$safeObservedMarker"
+        )
     }
-    $report.baseline.installed_version = $baselineUi.version
-    $report.baseline.installed_marker = $baselineUi.buildId
 
     Write-Host "Triggering the real in-app update check."
     $clickCheck = Invoke-AppJavaScript -Expression @'

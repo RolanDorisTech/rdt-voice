@@ -232,6 +232,51 @@ class WindowsPublishedUpdaterHarnessContractTests(unittest.TestCase):
             cdp_function,
         )
 
+    def test_baseline_version_and_architecture_marker_are_validated_separately(self):
+        start = SOURCE.index(
+            "    Connect-Cdp -ExpectedMarker $config.BaselineMarker"
+        )
+        end = SOURCE.index(
+            '    Write-Host "Triggering the real in-app update check."',
+            start,
+        )
+        block = SOURCE[start:end]
+
+        self.assertIn(
+            r"$baselineVersionCore = [string]$config.BaselineVersion -replace '\.[^.]+$', ''",
+            block,
+        )
+        self.assertIn(
+            "$observedBaselineVersion = [string]$baselineUi.version",
+            block,
+        )
+        self.assertIn(
+            "$observedBaselineMarker = [string]$baselineUi.buildId",
+            block,
+        )
+        self.assertIn(
+            "$report.baseline.installed_version = $observedBaselineVersion",
+            block,
+        )
+        self.assertIn(
+            "$report.baseline.installed_marker = $observedBaselineMarker",
+            block,
+        )
+        self.assertIn(
+            "[System.StringComparison]::OrdinalIgnoreCase",
+            block,
+        )
+        self.assertIn("expected_version_core=$baselineVersionCore", block)
+        self.assertIn("expected_marker=$($config.BaselineMarker)", block)
+        self.assertIn(
+            "BASELINE_APP_VERSION_OR_MARKER_MISMATCH",
+            block,
+        )
+
+        # Never accept a marker without validating the stable version,
+        # or a version without validating the architecture-specific marker.
+        self.assertIn("if (-not $baselineVersionMatches -or -not $baselineMarkerMatches)", block)
+
     def test_updater_acceptance_gates_remain_mandatory(self):
         required = (
             "Wait-AppUiState -ExpectedMarker $config.BaselineMarker",

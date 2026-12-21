@@ -244,7 +244,7 @@ class WindowsPackagingContractTests(unittest.TestCase):
 class WindowsVersionStampContractTests(unittest.TestCase):
     def test_platform_marker_files_use_reserved_namespaces(self) -> None:
         connect = ROOT / "rdt_connect" / "scripts"
-        self.assertEqual((connect / "build-id-sequence-windows.txt").read_text(encoding="utf-8").strip(), "2A06")
+        self.assertEqual((connect / "build-id-sequence-windows.txt").read_text(encoding="utf-8").strip(), "2A09")
         arm64_workflow = (ROOT / ".github" / "workflows" / "windows-arm64-installer.yml").read_text(encoding="utf-8")
         self.assertRegex(
             arm64_workflow,
@@ -270,6 +270,32 @@ class WindowsVersionStampContractTests(unittest.TestCase):
         self.assertIn("build-id-sequence-windows.txt", build_script)
         self.assertIn("build-id-sequence-linux.txt", build_script)
         self.assertIn("verify_package_version_marker", build_script)
+
+
+    def test_dev11_compatibility_bridge_uses_unique_windows_markers(self):
+        connect = ROOT / "rdt_connect"
+        package = json.loads((connect / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(package["version"], "0.2.0-dev.11.1D54")
+
+        arm64 = (ROOT / ".github/workflows/windows-arm64-installer.yml").read_text(encoding="utf-8")
+        x64 = (ROOT / ".github/workflows/windows-x64-installer.yml").read_text(encoding="utf-8")
+
+        self.assertIn("node scripts/stamp-platform-build.cjs windows 2A09", arm64)
+        self.assertIn("'--marker', '2A09'", arm64)
+        self.assertIn("node scripts/stamp-platform-build.cjs windows 3A05", x64)
+        self.assertIn("'--marker', '3A05'", x64)
+
+        self.assertEqual(
+            (connect / "scripts/build-id-sequence-windows.txt").read_text(encoding="utf-8").strip(),
+            "2A09",
+        )
+
+        # Existing Dev.12 release identities must remain unchanged.
+        published_contract = (
+            connect / "scripts/test_published_windows_updater_contract.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("0.2.0-dev.12.2A08", published_contract)
+        self.assertIn("0.2.0-dev.12.3A04", published_contract)
 
 
 if __name__ == "__main__":

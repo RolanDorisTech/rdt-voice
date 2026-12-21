@@ -349,7 +349,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Vulkan shader compiler verification failed.' }
 
       - name: Install CUDA 13.5 toolkit (no NVIDIA driver)
-        if: ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

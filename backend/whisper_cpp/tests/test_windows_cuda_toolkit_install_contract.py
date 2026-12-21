@@ -53,18 +53,45 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
 
     def test_x64_toolchains_remain_available_for_prebuilt_component_packaging(self):
         workflow = (ROOT / ".github/workflows/windows-x64-installer.yml").read_text(encoding="utf-8")
-        for name in (
-            "Install pinned Windows x64 Vulkan SDK",
-            "Install CUDA 13.5 toolkit (no NVIDIA driver)",
-        ):
-            step = workflow.split(f"- name: {name}", 1)[1].split("\n      - name:", 1)[0]
-            self.assertIn("steps.backend-bundle-stage.outcome != 'success'", step, name)
-            self.assertIn("inputs.reuse_only != true", step, name)
-            self.assertNotIn("inputs.require_worker_component_cache_hits != true", step, name)
+
+        def extract_step(step_name):
+            marker = f"- name: {step_name}"
+            self.assertIn(marker, workflow, f"workflow step missing: {step_name}")
+            start = workflow.index(marker) + len(marker)
+            end = workflow.find("\n      - name:", start)
+            if end < 0:
+                end = len(workflow)
+            return workflow[start:end]
+
+        vulkan_step = extract_step("Install pinned Windows x64 Vulkan SDK")
+        self.assertIn("steps.backend-bundle-stage.outcome != 'success'", vulkan_step)
+        self.assertIn("inputs.reuse_only != true", vulkan_step)
+        self.assertNotIn("inputs.require_worker_component_cache_hits != true", vulkan_step)
+        self.assertNotIn("Install CUDA 13.5 toolkit", vulkan_step)
+
+        cuda_step = extract_step("Install CUDA 13.5 toolkit (no NVIDIA driver)")
+        self.assertIn("steps.backend-bundle-stage.outcome != 'success'", cuda_step)
+        self.assertNotIn("inputs.reuse_only != true", cuda_step)
+        self.assertNotIn("inputs.require_worker_component_cache_hits != true", cuda_step)
+        for component in ("nvcc_13.5", "nvvm_13.5", "cudart_13.5", "cublas_13.5"):
+            self.assertIn(f"'{component}'", cuda_step)
+
         for component in ("cpu", "cuda", "vulkan"):
             name = f"Build Windows x64 {component} worker only when cache is unavailable"
-            step = workflow.split(f"- name: {name}", 1)[1].split("\n      - name:", 1)[0]
-            self.assertIn("inputs.require_worker_component_cache_hits != true", step, name)
+            step = extract_step(name)
+            self.assertIn("inputs.require_worker_component_cache_hits != true", step)
+            self.assertIn("inputs.reuse_only != true", step)
+            self.assertNotIn("Install CUDA 13.5 toolkit", step)
+
+    def test_x64_cuda_runtime_dll_staging_remains_mandatory(self):
+        packager = (
+            ROOT / "rdt_connect/scripts/prepare-windows-bundle.ps1"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if (-not $env:CUDA_PATH", packager)
+        self.assertIn("stage_cuda_runtime.py", packager)
+        self.assertIn("--cuda-root $env:CUDA_PATH", packager)
+        self.assertIn("CUDA runtime DLL dependency staging failed.", packager)
+        self.assertIn("attach-notices", packager)
 
     def test_arm64_package_requires_runtime_not_compiler(self):
         workflow = (

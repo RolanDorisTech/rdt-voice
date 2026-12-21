@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "rdt_connect/scripts/qualify-windows-published-updater.ps1"
+SOURCE = SCRIPT.read_text(encoding="utf-8")
+
+
+class WindowsPublishedUpdaterHarnessContractTests(unittest.TestCase):
+    def test_webview2_profile_isolated_and_restored(self):
+        self.assertIn(
+            '$script:WebViewUserDataFolder = Join-Path $runnerTemp '
+            '"rdt-published-update-webview2-$TargetArch-$runTag"',
+            SOURCE,
+        )
+        self.assertIn('"WEBVIEW2_USER_DATA_FOLDER"', SOURCE)
+        self.assertIn('$script:OldWebViewUserDataFolder', SOURCE)
+        self.assertIn('$report.webview2.isolated_user_data_folder = $true', SOURCE)
+        self.assertIn(
+            "foreach ($ownedPath in @($installRoot, $downloadRoot, $script:WebViewUserDataFolder))",
+            SOURCE,
+        )
+
+    def test_cdp_checks_every_page_for_the_expected_build_marker(self):
+        start = SOURCE.index("function Wait-CdpTarget")
+        end = SOURCE.index("function Connect-Cdp", start)
+        function = SOURCE[start:end]
+        self.assertIn("foreach ($target in $pages)", function)
+        self.assertIn("$ExpectedMarker", function)
+        self.assertIn("hasBuildIdElement", function)
+        self.assertIn("expected_marker_visible", function)
+        self.assertIn("OrdinalIgnoreCase", function)
+        self.assertIn("originIsTauri", function)
+        self.assertIn("titleMatchesApp", function)
+        self.assertNotIn("Select-Object -First 1", function)
+        self.assertNotIn("if ([bool]$probe.originIsTauri", function)
+        self.assertIn("WEBVIEW2_EXPECTED_RDT_CONNECT_BUILD_TARGET_NOT_FOUND", function)
+
+    def test_baseline_and_relaunch_target_selection_use_their_own_markers(self):
+        self.assertIn(
+            "Connect-Cdp -ExpectedMarker $config.BaselineMarker",
+            SOURCE,
+        )
+        self.assertIn(
+            "Connect-Cdp -ExpectedMarker $config.TargetMarker",
+            SOURCE,
+        )
+        start = SOURCE.index("function Connect-Cdp")
+        end = SOURCE.index("function Invoke-CdpCommand", start)
+        function = SOURCE[start:end]
+        self.assertIn("[string]$ExpectedMarker", function)
+        self.assertIn("Wait-CdpTarget -ExpectedMarker $ExpectedMarker", function)
+
+    def test_target_evidence_omits_full_urls_and_titles(self):
+        start = SOURCE.index("function Get-SafeCdpTargetSummary")
+        end = SOURCE.index("function Wait-CdpTarget", start)
+        function = SOURCE[start:end]
+        self.assertIn("DnsSafeHost", function)
+        self.assertIn("title_matches_app", function)
+        self.assertNotIn("url = [string]$Target.url", function)
+        self.assertNotIn("title = [string]$Target.title", function)
+
+    def test_cdp_read_has_a_timeout(self):
+        self.assertIn("WEBVIEW2_CDP_RESPONSE_TIMEOUT", SOURCE)
+        self.assertIn("$receiveTask.Wait([TimeSpan]::FromSeconds(15))", SOURCE)
+
+    def test_ui_timeout_retains_exception_and_process_snapshot(self):
+        start = SOURCE.index("function Wait-AppUiState")
+        end = SOURCE.index("function Find-AppProcesses", start)
+        function = SOURCE[start:end]
+        self.assertIn("$lastError =", function)
+        self.assertIn("$report.webview2.last_ui_error = $lastError", function)
+        self.assertIn("selected_target=", function)
+        self.assertIn("processes=", function)
+
+    def test_process_tree_snapshot_omits_command_lines_and_paths(self):
+        start = SOURCE.index("function Get-AppProcessSnapshot")
+        end = SOURCE.index("function Start-AppIfNotRunning", start)
+        function = SOURCE[start:end]
+        self.assertIn("ParentProcessId", function)
+        self.assertIn("parent_pid", function)
+        self.assertNotIn(".CommandLine", function)
+        self.assertNotIn("ExecutablePath", function)
+
+    def test_app_process_is_restarted_with_debug_environment(self):
+        start = SOURCE.index("function Start-AppIfNotRunning")
+        end = SOURCE.index("\ntry {\n    New-Item -ItemType Directory -Path $downloadRoot", start)
+        function = SOURCE[start:end]
+        self.assertIn("Find-AppProcesses", function)
+        self.assertIn("Stop-Process -Id", function)
+        self.assertIn("Start-Process -FilePath $script:AppExe", function)
+        self.assertIn("RDT_CONNECT_PROCESS_STARTUP_FAILED", function)
+
+    def test_updater_acceptance_gates_remain_mandatory(self):
+        required = (
+            "Wait-AppUiState -ExpectedMarker $config.BaselineMarker",
+            "$report.update.discovered = $true",
+            "$report.update.install_button_activated = $true",
+            "$report.update.baseline_process_exited = $true",
+            "$report.update.installed_executable_changed = $true",
+            "Wait-AppUiState -ExpectedMarker $config.TargetMarker",
+            '$report.update.tauri_signature_verification = "PASS:',
+            '$report.outcome = "PASS_PUBLISHED_DEV11_TO_DEV12_UPDATE"',
+        )
+        for gate in required:
+            with self.subTest(gate=gate):
+                self.assertIn(gate, SOURCE)
+
+
+if __name__ == "__main__":
+    unittest.main()

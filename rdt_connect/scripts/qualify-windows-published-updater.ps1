@@ -105,6 +105,17 @@ $report = [ordered]@{
         version = $null
         marker = $null
     }
+    webview2 = [ordered]@{
+        debug_port = $null
+        isolated_user_data_folder = $false
+        target_candidates = @()
+        selected_target = $null
+        last_probe_errors = @()
+        last_endpoint_error = $null
+        last_ui_error = $null
+        process_snapshot = @()
+        app_process_id = $null
+    }
     cleanup_completed = $false
     failure = $null
     started_utc = [DateTime]::UtcNow.ToString("o")
@@ -115,10 +126,20 @@ $script:CdpSequence = 0
 $script:AppProcess = $null
 $script:AppExe = $null
 $script:DebugPort = 0
+$script:WebViewUserDataFolder = Join-Path $runnerTemp "rdt-published-update-webview2-$TargetArch-$runTag"
 $script:OldWebViewArgs = [Environment]::GetEnvironmentVariable(
     "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
     "Process"
 )
+$script:OldWebViewUserDataFolder = [Environment]::GetEnvironmentVariable(
+    "WEBVIEW2_USER_DATA_FOLDER",
+    "Process"
+)
+$script:SelectedCdpTarget = $null
+$script:LastCdpTargetSummaries = @()
+$script:LastCdpProbeErrors = @()
+$script:LastCdpEndpointError = $null
+$script:LastUiError = $null
 
 function Save-Evidence {
     $report.completed_utc = [DateTime]::UtcNow.ToString("o")
@@ -246,43 +267,223 @@ function Get-AppExecutable {
     throw "COULD_NOT_IDENTIFY_EXACTLY_ONE_RDT_CONNECT_EXECUTABLE: product_matches=$($byProduct.Count) name_matches=$($byName.Count)"
 }
 
+function Get-SafeCdpTargetSummary {
+    param([Parameter(Mandatory = $true)][object]$Target)
+
+    $scheme = "unknown"
+    $urlHost = "unavailable"
+    try {
+        $uri = [Uri]([string]$Target.url)
+        $scheme = $uri.Scheme
+        $urlHost = if ($uri.IsFile) { "file" } else { $uri.DnsSafeHost }
+    } catch {
+        # Never persist a full or malformed target URL.
+    }
+
+    return [ordered]@{
+        id = [string]$Target.id
+        type = [string]$Target.type
+        scheme = $scheme
+        host = $urlHost
+        title_matches_app = ([string]$Target.title -match '(?i)RDT\s*Connect')
+        has_websocket = (-not [string]::IsNullOrWhiteSpace([string]$Target.webSocketDebuggerUrl))
+    }
+}
+
 function Wait-CdpTarget {
-    param([int]$TimeoutSeconds = 90)
+    param(
+        [Parameter(Mandatory = $true)][string]$ExpectedMarker,
+        [int]$TimeoutSeconds = 90
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ExpectedMarker)) {
+        throw "WEBVIEW2_EXPECTED_BUILD_MARKER_MISSING"
+    }
+
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $endpoint = "http://127.0.0.1:$script:DebugPort/json/list"
+    $probeExpression = @'
+(() => {
+  const get = (id) => document.getElementById(id)?.textContent?.trim() || "";
+  const buildElement = document.getElementById("header-build-id");
+  const versionElement =
+    document.getElementById("header-version-label") ||
+    document.getElementById("about-version-label");
+  const host = String(location.hostname || "").toLowerCase();
+  const ids = [
+    "header-version-label",
+    "about-version-label",
+    "header-build-id",
+    "application-update-message",
+    "application-update-action-button",
+    "header-check-updates-button",
+    "about-check-updates-button"
+  ];
+  return JSON.stringify({
+    readyState: document.readyState || "",
+    originIsTauri:
+      location.protocol === "tauri:" ||
+      host === "tauri.localhost" ||
+      host.endsWith(".tauri.localhost"),
+    titleMatchesApp: /RDT\s*Connect/i.test(document.title || ""),
+    hasBuildIdElement: !!buildElement,
+    hasVersionElement: !!versionElement,
+    buildId: get("header-build-id"),
+    version:
+      get("header-version-label") + " " + get("about-version-label"),
+    appUiMarkerCount: ids.filter((id) => !!document.getElementById(id)).length
+  });
+})()
+'@
+
     while ([DateTime]::UtcNow -lt $deadline) {
+        $pages = @()
         try {
             $targets = @(Invoke-RestMethod -Uri $endpoint -TimeoutSec 3)
-            $page = @(
+            $pages = @(
                 $targets | Where-Object {
                     $_.type -eq "page" -and
-                    -not [string]::IsNullOrWhiteSpace($_.webSocketDebuggerUrl)
+                    -not [string]::IsNullOrWhiteSpace([string]$_.webSocketDebuggerUrl)
                 }
-            ) | Select-Object -First 1
-            if ($null -ne $page) {
-                return $page
-            }
+            )
+            $script:LastCdpEndpointError = $null
         } catch {
-            Start-Sleep -Milliseconds 750
+            $script:LastCdpEndpointError = (
+                "$($_.Exception.GetType().Name): $($_.Exception.Message)"
+            )
         }
-        Start-Sleep -Milliseconds 500
+
+        $summaries = @(
+            $pages | ForEach-Object { Get-SafeCdpTargetSummary -Target $_ }
+        )
+        $script:LastCdpTargetSummaries = $summaries
+        $report.webview2.target_candidates = $summaries
+
+        foreach ($target in $pages) {
+            $socket = [System.Net.WebSockets.ClientWebSocket]::new()
+            $accepted = $false
+            $probeError = $null
+
+            try {
+                $socket.Options.SetRequestHeader("Origin", "http://localhost")
+                $socket.ConnectAsync(
+                    [Uri]$target.webSocketDebuggerUrl,
+                    [Threading.CancellationToken]::None
+                ).GetAwaiter().GetResult()
+
+                $script:CdpSocket = $socket
+                $script:CdpSequence = 0
+
+                $probeRaw = Invoke-AppJavaScript -Expression $probeExpression
+                if ([string]::IsNullOrWhiteSpace([string]$probeRaw)) {
+                    throw "WEBVIEW2_RDT_CONNECT_PROBE_EMPTY"
+                }
+
+                $probe = $probeRaw | ConvertFrom-Json
+                $summary = Get-SafeCdpTargetSummary -Target $target
+                $markerVisible = (
+                    [bool]$probe.hasBuildIdElement -and
+                    -not [string]::IsNullOrWhiteSpace([string]$probe.buildId) -and
+                    ([string]$probe.buildId).Contains(
+                        $ExpectedMarker,
+                        [System.StringComparison]::OrdinalIgnoreCase
+                    )
+                )
+                $summary["expected_marker_visible"] = $markerVisible
+
+                if ($markerVisible) {
+                    $accepted = $true
+                    $script:SelectedCdpTarget = $summary
+                    $report.webview2.selected_target = $summary
+
+                    Write-Host (
+                        "Attached to the expected RDT Connect build: " +
+                        "target=$($summary.id); marker=$ExpectedMarker; " +
+                        "scheme=$($summary.scheme); host=$($summary.host); " +
+                        "ui_markers=$($probe.appUiMarkerCount); ready=$($probe.readyState)"
+                    )
+                    return $target
+                }
+
+                $observedBuildId = [string]$probe.buildId
+                if ($observedBuildId.Length -gt 80) {
+                    $observedBuildId = $observedBuildId.Substring(0, 80)
+                }
+
+                $probeError = (
+                    "target=$($summary.id): expected_marker=$ExpectedMarker; " +
+                    "observed_build_id=$observedBuildId; " +
+                    "build_element=$($probe.hasBuildIdElement); " +
+                    "version_element=$($probe.hasVersionElement); " +
+                    "tauri_origin=$($probe.originIsTauri); " +
+                    "title_match=$($probe.titleMatchesApp); " +
+                    "ui_marker_count=$($probe.appUiMarkerCount)"
+                )
+            } catch {
+                $probeError = (
+                    "target=$([string]$target.id): " +
+                    "$($_.Exception.GetType().Name): $($_.Exception.Message)"
+                )
+            } finally {
+                if (-not $accepted) {
+                    try { $socket.Dispose() } catch {}
+                    $script:CdpSocket = $null
+                }
+            }
+
+            if (-not [string]::IsNullOrWhiteSpace([string]$probeError)) {
+                $script:LastCdpProbeErrors += $probeError
+                if ($script:LastCdpProbeErrors.Count -gt 8) {
+                    $script:LastCdpProbeErrors = @(
+                        $script:LastCdpProbeErrors | Select-Object -Last 8
+                    )
+                }
+            }
+        }
+
+        Start-Sleep -Milliseconds 750
     }
-    throw "WEBVIEW2_REMOTE_DEBUGGING_TARGET_NOT_FOUND"
+
+    $processSnapshot = @(Get-AppProcessSnapshot)
+    $report.webview2.last_probe_errors = @($script:LastCdpProbeErrors)
+    $report.webview2.last_endpoint_error = $script:LastCdpEndpointError
+    $report.webview2.process_snapshot = $processSnapshot
+
+    $candidateJson = ConvertTo-Json -InputObject @($script:LastCdpTargetSummaries) -Compress -Depth 8
+    $probeJson = ConvertTo-Json -InputObject @($script:LastCdpProbeErrors) -Compress -Depth 8
+    $processJson = ConvertTo-Json -InputObject @($processSnapshot) -Compress -Depth 8
+    if ($candidateJson.Length -gt 1200) { $candidateJson = $candidateJson.Substring(0, 1200) }
+    if ($probeJson.Length -gt 1200) { $probeJson = $probeJson.Substring(0, 1200) }
+    if ($processJson.Length -gt 1200) { $processJson = $processJson.Substring(0, 1200) }
+
+    throw (
+        "WEBVIEW2_EXPECTED_RDT_CONNECT_BUILD_TARGET_NOT_FOUND: " +
+        "expected_marker=$ExpectedMarker; port=$script:DebugPort; " +
+        "page_count=$($script:LastCdpTargetSummaries.Count); " +
+        "targets=$candidateJson; probe_errors=$probeJson; " +
+        "processes=$processJson; endpoint_error=$script:LastCdpEndpointError"
+    )
 }
 
 function Connect-Cdp {
+    param(
+        [Parameter(Mandatory = $true)][string]$ExpectedMarker
+    )
+
     if ($null -ne $script:CdpSocket) {
         try { $script:CdpSocket.Dispose() } catch {}
         $script:CdpSocket = $null
     }
-    $target = Wait-CdpTarget
-    $socket = [System.Net.WebSockets.ClientWebSocket]::new()
-    $socket.Options.SetRequestHeader("Origin", "http://localhost")
-    $socket.ConnectAsync(
-        [Uri]$target.webSocketDebuggerUrl,
-        [Threading.CancellationToken]::None
-    ).GetAwaiter().GetResult()
-    $script:CdpSocket = $socket
+
+    $script:SelectedCdpTarget = $null
+    $null = Wait-CdpTarget -ExpectedMarker $ExpectedMarker
+
+    if (
+        $null -eq $script:CdpSocket -or
+        $script:CdpSocket.State -ne [System.Net.WebSockets.WebSocketState]::Open
+    ) {
+        throw "WEBVIEW2_EXPECTED_TARGET_SELECTED_WITHOUT_OPEN_SOCKET"
+    }
 }
 
 function Invoke-CdpCommand {
@@ -316,10 +517,14 @@ function Invoke-CdpCommand {
         $receiveSegment = [System.ArraySegment[byte]]::new($buffer)
         $stream = [System.IO.MemoryStream]::new()
         do {
-            $received = $script:CdpSocket.ReceiveAsync(
+            $receiveTask = $script:CdpSocket.ReceiveAsync(
                 $receiveSegment,
                 [Threading.CancellationToken]::None
-            ).GetAwaiter().GetResult()
+            )
+            if (-not $receiveTask.Wait([TimeSpan]::FromSeconds(15))) {
+                throw "WEBVIEW2_CDP_RESPONSE_TIMEOUT"
+            }
+            $received = $receiveTask.GetAwaiter().GetResult()
             if ($received.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) {
                 throw "WEBVIEW2_CDP_SOCKET_CLOSED"
             }
@@ -356,13 +561,29 @@ function Get-AppUiState {
 (() => {
   const get = (id) => document.getElementById(id)?.textContent?.trim() || "";
   const action = document.getElementById("application-update-action-button");
+  const ids = [
+    "header-version-label",
+    "about-version-label",
+    "header-build-id",
+    "application-update-message",
+    "application-update-action-button",
+    "header-check-updates-button",
+    "about-check-updates-button"
+  ];
+  const host = String(location.hostname || "").toLowerCase();
   return JSON.stringify({
     version: get("header-version-label") + " " + get("about-version-label"),
     buildId: get("header-build-id"),
     message: get("application-update-message"),
     actionHidden: !action || action.hidden,
     actionDisabled: !action || action.disabled,
-    actionText: action?.textContent?.trim() || ""
+    actionText: action?.textContent?.trim() || "",
+    readyState: document.readyState || "",
+    originIsTauri:
+      location.protocol === "tauri:" ||
+      host === "tauri.localhost" ||
+      host.endsWith(".tauri.localhost"),
+    appUiElementsPresent: ids.filter((id) => !!document.getElementById(id))
   });
 })()
 '@
@@ -380,6 +601,8 @@ function Wait-AppUiState {
     )
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $lastState = $null
+    $lastError = $null
+
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
             $lastState = Get-AppUiState
@@ -388,14 +611,34 @@ function Wait-AppUiState {
                 return $lastState
             }
         } catch {
-            # The app may still be initializing its WebView and build metadata.
+            $lastError = "$($_.Exception.GetType().Name): $($_.Exception.Message)"
+            $script:LastUiError = $lastError
         }
         Start-Sleep -Seconds 2
     }
-    $lastText = if ($null -eq $lastState) { "no UI state" } else {
-        "version=$($lastState.version); build=$($lastState.buildId); message=$($lastState.message)"
+
+    $lastText = if ($null -eq $lastState) {
+        "no UI state"
+    } else {
+        "version=$($lastState.version); build=$($lastState.buildId); " +
+        "message=$($lastState.message); ready=$($lastState.readyState); " +
+        "tauri_origin=$($lastState.originIsTauri); " +
+        "ui_elements=$(@($lastState.appUiElementsPresent) -join ',')"
     }
-    throw "EXPECTED_BUILD_MARKER_NOT_VISIBLE: expected=$ExpectedMarker; last=$lastText"
+
+    $processSnapshot = @(Get-AppProcessSnapshot)
+    $report.webview2.last_ui_error = $lastError
+    $report.webview2.process_snapshot = $processSnapshot
+
+    $targetJson = ConvertTo-Json -InputObject $script:SelectedCdpTarget -Compress -Depth 6
+    $processJson = ConvertTo-Json -InputObject @($processSnapshot) -Compress -Depth 8
+    if ($processJson.Length -gt 1200) { $processJson = $processJson.Substring(0, 1200) }
+
+    throw (
+        "EXPECTED_BUILD_MARKER_NOT_VISIBLE: expected=$ExpectedMarker; " +
+        "last=$lastText; last_error=$lastError; " +
+        "selected_target=$targetJson; processes=$processJson"
+    )
 }
 
 function Find-AppProcesses {
@@ -412,15 +655,119 @@ function Find-AppProcesses {
     )
 }
 
-function Start-AppIfNotRunning {
-    $existing = @(Find-AppProcesses)
-    if ($existing.Count -eq 0) {
-        $script:AppProcess = Start-Process -FilePath $script:AppExe `
-            -WorkingDirectory (Split-Path -Parent $script:AppExe) `
-            -PassThru
-    } else {
-        $script:AppProcess = Get-Process -Id ([int]$existing[0].ProcessId) -ErrorAction Stop
+function Get-AppProcessSnapshot {
+    $snapshot = @()
+    try {
+        $roots = @(Find-AppProcesses)
+        if ($roots.Count -eq 0) {
+            $report.webview2.process_snapshot = @()
+            return @()
+        }
+
+        $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+        $ownedIds = @{}
+        foreach ($root in $roots) {
+            $ownedIds[[int]$root.ProcessId] = $true
+        }
+
+        $changed = $true
+        while ($changed) {
+            $changed = $false
+            foreach ($process in $allProcesses) {
+                $processId = [int]$process.ProcessId
+                $parentId = [int]$process.ParentProcessId
+                if (
+                    -not $ownedIds.ContainsKey($processId) -and
+                    $ownedIds.ContainsKey($parentId)
+                ) {
+                    $ownedIds[$processId] = $true
+                    $changed = $true
+                }
+            }
+        }
+
+        $snapshot = @(
+            $allProcesses |
+            Where-Object { $ownedIds.ContainsKey([int]$_.ProcessId) } |
+            Sort-Object ProcessId |
+            ForEach-Object {
+                [ordered]@{
+                    name = [string]$_.Name
+                    pid = [int]$_.ProcessId
+                    parent_pid = [int]$_.ParentProcessId
+                }
+            }
+        )
+    } catch {
+        $snapshot = @(
+            [ordered]@{
+                diagnostic_error = $_.Exception.GetType().Name
+            }
+        )
     }
+
+    $report.webview2.process_snapshot = $snapshot
+    return $snapshot
+}
+
+function Start-AppIfNotRunning {
+    # The NSIS baseline installer may start the app before WebView2 debug
+    # arguments are configured. Stop only this run's exact installed binary,
+    # then launch a fresh process that inherits the debugger environment.
+    $existing = @(Find-AppProcesses)
+    if ($existing.Count -gt 0) {
+        Write-Host (
+            "Stopping $($existing.Count) process(es) from this isolated install " +
+            "before launching with the debugger environment."
+        )
+        foreach ($process in $existing) {
+            Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
+        }
+
+        $stopDeadline = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $stopDeadline) {
+            if (@(Find-AppProcesses).Count -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if (@(Find-AppProcesses).Count -gt 0) {
+            throw "RDT_CONNECT_OWNED_PROCESS_DID_NOT_EXIT_BEFORE_DEBUG_LAUNCH"
+        }
+    }
+
+    $script:AppProcess = Start-Process -FilePath $script:AppExe `
+        -WorkingDirectory (Split-Path -Parent $script:AppExe) `
+        -PassThru
+
+    $startDeadline = [DateTime]::UtcNow.AddSeconds(30)
+    $startExitCode = $null
+    while ([DateTime]::UtcNow -lt $startDeadline) {
+        $running = @(Find-AppProcesses)
+        if ($running.Count -gt 0) {
+            $primary = $running | Sort-Object ProcessId | Select-Object -First 1
+            $script:AppProcess = Get-Process -Id ([int]$primary.ProcessId) -ErrorAction Stop
+            $report.webview2.app_process_id = [int]$primary.ProcessId
+            $report.webview2.process_snapshot = @(Get-AppProcessSnapshot)
+            Write-Host "RDT Connect process started: pid=$($primary.ProcessId)."
+            return
+        }
+
+        if ($script:AppProcess.HasExited) {
+            $startExitCode = $script:AppProcess.ExitCode
+            break
+        }
+        Start-Sleep -Milliseconds 500
+    }
+
+    $processSnapshot = @(Get-AppProcessSnapshot)
+    $report.webview2.process_snapshot = $processSnapshot
+    $processJson = ConvertTo-Json -InputObject @($processSnapshot) -Compress -Depth 8
+    if ($processJson.Length -gt 1200) { $processJson = $processJson.Substring(0, 1200) }
+
+    throw (
+        "RDT_CONNECT_PROCESS_STARTUP_FAILED: " +
+        "start_pid=$($script:AppProcess.Id); exit_code=$startExitCode; " +
+        "processes=$processJson"
+    )
 }
 
 try {
@@ -538,15 +885,32 @@ try {
     $script:DebugPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
     $listener.Stop()
 
+    if (Test-Path -LiteralPath $script:WebViewUserDataFolder) {
+        throw "WEBVIEW2_USER_DATA_DIRECTORY_ALREADY_EXISTS"
+    }
+    New-Item -ItemType Directory -Path $script:WebViewUserDataFolder -Force | Out-Null
+
+    [Environment]::SetEnvironmentVariable(
+        "WEBVIEW2_USER_DATA_FOLDER",
+        $script:WebViewUserDataFolder,
+        "Process"
+    )
     [Environment]::SetEnvironmentVariable(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
         "--remote-debugging-port=$script:DebugPort --remote-allow-origins=*",
         "Process"
     )
 
-    Write-Host "Launching installed Dev.11 app with loopback-only WebView2 debugging."
+    $report.webview2.debug_port = [int]$script:DebugPort
+    $report.webview2.isolated_user_data_folder = $true
+
+    Write-Host (
+        "Launching installed Dev.11 app with loopback-only WebView2 debugging; " +
+        "port=$script:DebugPort; isolated_user_data_folder=true."
+    )
     Start-AppIfNotRunning
-    Connect-Cdp
+    $report.webview2.process_snapshot = @(Get-AppProcessSnapshot)
+    Connect-Cdp -ExpectedMarker $config.BaselineMarker
     $baselineUi = Wait-AppUiState -ExpectedMarker $config.BaselineMarker
     if ($baselineUi.version -notmatch [regex]::Escape($config.BaselineVersion) -or
         $baselineUi.buildId -notmatch [regex]::Escape($config.BaselineMarker)) {
@@ -650,7 +1014,7 @@ try {
 
     Write-Host "Relaunching the installed app and verifying the public Dev.12 marker."
     Start-AppIfNotRunning
-    Connect-Cdp
+    Connect-Cdp -ExpectedMarker $config.TargetMarker
     $finalUi = Wait-AppUiState -ExpectedMarker $config.TargetMarker
     if ($finalUi.version -notmatch [regex]::Escape($config.TargetVersion) -or
         $finalUi.buildId -notmatch [regex]::Escape($config.TargetMarker)) {
@@ -676,6 +1040,11 @@ try {
     [Environment]::SetEnvironmentVariable(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
         $script:OldWebViewArgs,
+        "Process"
+    )
+    [Environment]::SetEnvironmentVariable(
+        "WEBVIEW2_USER_DATA_FOLDER",
+        $script:OldWebViewUserDataFolder,
         "Process"
     )
 
@@ -708,7 +1077,7 @@ try {
         }
     }
 
-    foreach ($ownedPath in @($installRoot, $downloadRoot)) {
+    foreach ($ownedPath in @($installRoot, $downloadRoot, $script:WebViewUserDataFolder)) {
         if (-not (Test-Path -LiteralPath $ownedPath)) {
             continue
         }

@@ -1530,5 +1530,7 @@
   "TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.": "TL;DR: Når den valgte inaktivitetsperioden er over, slettes RDT Voice-data i denne nettleseren; andre åpne faner setter tilbakestillingen på pause.",
   "TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.": "TL;DR: Sletter RDT Voice-data i denne nettleseren; nedlastede modeller og det lokale Connect-arkivet kan slettes separat hvis du velger det.",
   "TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again.": "TL;DR: Fjerner nedlastede EasyWhisper-modeller og Transformers-hurtigbufferen; du kan laste dem ned på nytt.",
-  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Sletter bare det valgte lokale Connect-opptaksarkivet."
+  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Sletter bare det valgte lokale Connect-opptaksarkivet.",
+  "The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device.": "Alternativet for høyytelses-GPU mislyktes, så RDT Voice byttet til et mer strømgjerrig alternativ. Ytelsen varierer fra enhet til enhet.",
+  "Your browser is using an alternate graphics option. Transcription may take a little longer.": "Nettleseren bruker et alternativt grafikkvalg. Transkriberingen kan ta litt lengre tid."
 }

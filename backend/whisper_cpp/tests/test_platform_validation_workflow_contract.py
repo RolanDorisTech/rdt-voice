@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -56,13 +57,19 @@ class PlatformValidationWorkflowContractTests(unittest.TestCase):
         for action in (
             "actions/checkout@v7.0.1",
             "actions/setup-python@v7.1.0",
-            "actions/setup-node@v7.1.0",
         ):
             self.assertIn(action, workflow)
         self.assertIn("cache: pip", workflow)
         self.assertIn("cache-dependency-path: |", workflow)
         self.assertIn("backend/linux/requirements-linux.txt", workflow)
         self.assertIn("backend/linux/requirements-test.txt", workflow)
+        setup_node_actions = re.findall(
+            r"(?m)^\s*uses:\s*(actions/setup-node@\S+)\s*$", workflow
+        )
+        self.assertTrue(setup_node_actions)
+        lock = (ROOT / ".github/workflows/actions.lock").read_text(encoding="utf-8")
+        for action in set(setup_node_actions):
+            self.assertIn(action, lock)
         self.assertIn("timeout-minutes: 60", workflow)
         self.assertIn("contents: read", workflow)
         self.assertIn(".github/scripts/validate-platform-contracts.sh", workflow)

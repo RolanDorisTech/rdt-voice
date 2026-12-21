@@ -19,3 +19,4 @@
 /.github/workflows/linux-native-qualification.yml text eol=lf
 /rdt_connect/scripts/native_backend_bundle_artifact.py text eol=lf
 backend/whisper_cpp/model_registry.py text eol=lf
+/rdt_connect/vendor/rdt-voice-embedded-source/** -text

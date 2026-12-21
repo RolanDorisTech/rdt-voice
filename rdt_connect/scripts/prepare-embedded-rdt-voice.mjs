@@ -9,17 +9,16 @@ const connectRoot = path.resolve(scriptDir, "..");
 const resourceRoot = path.join(connectRoot, "src-tauri/resources/rdt_voice_web");
 const manifestPath = path.join(connectRoot, "src-tauri/resources/rdt_voice_web_manifest.json");
 const sourceRoot = path.resolve(
-  process.env.RDT_VOICE_WEB_SOURCE || path.join(connectRoot, "..", "site")
+  process.env.RDT_VOICE_WEB_SOURCE ||
+    path.join(connectRoot, "vendor/rdt-voice-embedded-source")
+);
+const provenancePath = path.join(
+  connectRoot,
+  "vendor/rdt-voice-embedded-source.provenance.json"
 );
 
-const expectedIdentity = {
-  manifest_schema: "rdt-connect-alpha-offline-v3",
-  product_version: "0.2.0-dev.13",
-  source_build_label: "dev13-alpha-r99-v63-settings-privacy-i18n-20261207-041340-0b9940a492",
-  bundle_version: "alpha-testing-current",
-  alpha_locale_file_count: 52,
-  connect_support_file_count: 7,
-};
+const expectedManifestSchema = "rdt-connect-alpha-offline-v3";
+const expectedBundleVersion = "alpha-testing-current";
 
 const expectedIndexTransforms = [
   "rdt-connect-offline-easywhisper-v3-native-oom-bridge-v1",
@@ -71,6 +70,59 @@ function requireHash(value, label) {
   }
 }
 
+function countLocaleFiles(records) {
+  return Object.keys(records).filter(
+    name => name.startsWith("locales/") && name.toLowerCase().endsWith(".json")
+  ).length;
+}
+
+function sourceInventoryFingerprint(records) {
+  const payload = Object.keys(records).sort().map(
+    name => `${name}\0${records[name]}\n`
+  ).join("");
+  return createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+function validateSourceProvenance(manifest, alpha, localeCount) {
+  if (
+    !fs.existsSync(provenancePath) ||
+    fs.lstatSync(provenancePath).isSymbolicLink()
+  ) {
+    fail("embedded RDT Voice source provenance is missing or unsafe");
+  }
+
+  let provenance;
+  try {
+    provenance = JSON.parse(fs.readFileSync(provenancePath, "utf8"));
+  } catch (error) {
+    fail(`embedded RDT Voice source provenance is unreadable: ${error.message}`);
+  }
+
+  if (
+    provenance.schema !== "rdt-voice-embedded-source-provenance-v1" ||
+    provenance.source_repository !== "RolanDorisTech/rdt-voice" ||
+    !/^[0-9a-f]{40,64}$/.test(provenance.source_commit || "") ||
+    !/^[0-9a-f]{40,64}$/.test(provenance.source_site_tree || "") ||
+    provenance.snapshot_path !==
+      "rdt_connect/vendor/rdt-voice-embedded-source"
+  ) {
+    fail("embedded RDT Voice source provenance identity is invalid");
+  }
+
+  const expected = {
+    source_build_label: manifest.source_build_label,
+    product_version: manifest.product_version,
+    file_count: Object.keys(alpha).length,
+    locale_file_count: localeCount,
+    source_inventory_sha256: sourceInventoryFingerprint(alpha)
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    if (provenance[key] !== value) {
+      fail(`embedded RDT Voice source provenance ${key} mismatch`);
+    }
+  }
+}
+
 if (fs.existsSync(sourceRoot) && fs.lstatSync(sourceRoot).isSymbolicLink()) {
   fail(`configured RDT_VOICE_WEB_SOURCE is a symlink: ${sourceRoot}`);
 }
@@ -89,8 +141,23 @@ if (!fs.existsSync(manifestPath) || fs.lstatSync(manifestPath).isSymbolicLink())
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 
-for (const [key, expected] of Object.entries(expectedIdentity)) {
-  if (manifest[key] !== expected) fail(`R99 manifest ${key} mismatch`);
+if (
+  manifest.manifest_schema !== expectedManifestSchema ||
+  manifest.bundle_version !== expectedBundleVersion
+) {
+  fail("embedded manifest schema or Connect bundle version is unsupported");
+}
+if (
+  typeof manifest.product_version !== "string" ||
+  !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(manifest.product_version)
+) {
+  fail("embedded manifest source product version is missing or invalid");
+}
+if (
+  typeof manifest.source_build_label !== "string" ||
+  !manifest.source_build_label.trim()
+) {
+  fail("embedded manifest source build identity is missing");
 }
 
 const alpha = manifest.alpha_source_files;
@@ -98,18 +165,29 @@ const support = manifest.connect_support_files;
 const transformed = manifest.transformed_files;
 const files = manifest.files;
 
-if (!alpha || typeof alpha !== "object" || Object.keys(alpha).length !== 65) {
-  fail("R99 manifest must contain exactly 65 Alpha source records");
+if (!alpha || typeof alpha !== "object" || Array.isArray(alpha) ||
+    Object.keys(alpha).length === 0) {
+  fail("embedded manifest Alpha source inventory is missing");
 }
-if (!support || typeof support !== "object" || Object.keys(support).length !== 7) {
-  fail("R99 manifest must contain exactly seven Connect support records");
+if (!support || typeof support !== "object" || Array.isArray(support) ||
+    Object.keys(support).length === 0) {
+  fail("embedded manifest Connect support inventory is missing");
 }
 if (!transformed || !sameKeys(transformed, { "index.html": true, "worker.js": true })) {
   fail("R99 transformation inventory must contain index.html and worker.js only");
 }
-if (!files || typeof files !== "object" || Object.keys(files).length !== 82 ||
-    manifest.file_count !== 82) {
-  fail("R99 embedded manifest must contain exactly 82 files");
+if (!files || typeof files !== "object" || Array.isArray(files) ||
+    Object.keys(files).length === 0 ||
+    manifest.file_count !== Object.keys(files).length) {
+  fail("embedded manifest file count does not match its recorded inventory");
+}
+
+const sourceLocaleCount = countLocaleFiles(alpha);
+if (manifest.alpha_locale_file_count !== sourceLocaleCount) {
+  fail("embedded manifest locale count does not match its source inventory");
+}
+if (manifest.connect_support_file_count !== Object.keys(support).length) {
+  fail("embedded manifest support count does not match its support inventory");
 }
 
 const indexRecord = transformed["index.html"];
@@ -137,20 +215,27 @@ const sourceInventory = collectInventory(sourceRoot, "R99 source");
 if (!sameKeys(sourceInventory, alpha)) {
   fail("tracked R99 source path inventory differs from the 65-entry manifest");
 }
-const sourceLocaleCount = Object.keys(sourceInventory).filter(
-  name => name.startsWith("locales/") && name.toLowerCase().endsWith(".json")
-).length;
-if (sourceLocaleCount !== 52) {
-  fail(`R99 source must contain exactly 52 locale JSON files; found ${sourceLocaleCount}`);
+if (!sameKeys(sourceInventory, alpha)) {
+  fail("vendored RDT Voice source paths differ from the manifest inventory");
+}
+if (sourceLocaleCount !== manifest.alpha_locale_file_count) {
+  fail(
+    `RDT Voice source locale count differs from its manifest: ` +
+    `${sourceLocaleCount} versus ${manifest.alpha_locale_file_count}`
+  );
 }
 for (const [name, expected] of Object.entries(alpha)) {
   requireHash(expected, `R99 source ${name}`);
   if (sourceInventory[name] !== expected) fail(`R99 source hash mismatch: ${name}`);
 }
+validateSourceProvenance(manifest, alpha, sourceLocaleCount);
 
 const embeddedInventory = collectInventory(resourceRoot, "embedded resource");
-if (Object.keys(embeddedInventory).length !== 82 || !sameKeys(embeddedInventory, files)) {
-  fail("embedded resource inventory does not match the exact 82-file manifest");
+if (
+  Object.keys(embeddedInventory).length !== Object.keys(files).length ||
+  !sameKeys(embeddedInventory, files)
+) {
+  fail("embedded resource inventory does not match the recorded manifest paths");
 }
 for (const [name, expected] of Object.entries(files)) {
   requireHash(expected, `embedded file ${name}`);
@@ -160,8 +245,11 @@ for (const [name, expected] of Object.entries(files)) {
 const embeddedLocales = Object.keys(embeddedInventory).filter(
   name => name.startsWith("locales/") && name.toLowerCase().endsWith(".json")
 ).length;
-if (embeddedLocales !== 52) {
-  fail(`embedded bundle must contain 52 locale JSON files; found ${embeddedLocales}`);
+if (embeddedLocales !== sourceLocaleCount) {
+  fail(
+    `embedded bundle locale count differs from the source inventory: ` +
+    `${embeddedLocales} versus ${sourceLocaleCount}`
+  );
 }
 
 const htmlPath = path.join(resourceRoot, "index.html");

@@ -1530,5 +1530,7 @@
   "TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.": "TL;DR: Pagkatapos ng napiling idle period, buburahin ang data ng RDT Voice sa browser na ito; ihihinto muna ng ibang bukas na tab ang reset.",
   "TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.": "TL;DR: Binubura ang data ng RDT Voice sa browser na ito; opsyonal na burahin nang hiwalay ang mga na-download na modelo at lokal na Connect archive.",
   "TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again.": "TL;DR: Tinatanggal ang mga na-download na EasyWhisper model at ang Transformers cache ng mga ito; maaari mong i-download muli ang mga ito.",
-  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Ang napiling lokal na Connect recording archive lang ang buburahin."
+  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Ang napiling lokal na Connect recording archive lang ang buburahin.",
+  "The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device.": "Hindi gumana ang high-performance na GPU option, kaya lumipat ang RDT Voice sa mas matipid sa kuryenteng option. Nag-iiba ang performance depende sa device.",
+  "Your browser is using an alternate graphics option. Transcription may take a little longer.": "Gumagamit ang browser mo ng alternatibong graphics option. Maaaring mas tumagal nang kaunti ang transcription."
 }

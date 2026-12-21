@@ -3997,11 +3997,29 @@ fn save_local_tls_config(state: &BackendState, config: &LocalTlsConfig) -> Resul
     Ok(())
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod sha256_hex_compatibility_tests {
+    #[test]
+    fn emits_lowercase_fixed_width_sha256() {
+        assert_eq!(
+            super::sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 fn sha256_file_hex(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path)
         .map_err(|error| format!("Could not read a file for integrity verification: {error}"))?;
-    Ok(format!("{:x}", Sha256::digest(&bytes)))
+    Ok(sha256_hex(&bytes))
 }
 
 #[cfg(windows)]
@@ -6084,7 +6102,7 @@ fn append_model_download_process_snapshot(
         .filter(|item| item.pid == identity.pid || item.pgid == identity.pgid)
         .take(12)
     {
-        let command_hash = format!("{:x}", Sha256::digest(item.command.as_bytes()));
+        let command_hash = sha256_hex(item.command.as_bytes());
         let expected = command_is_expected_backend(&item.command, expected_exe);
         let _ = writeln!(
             file,
@@ -6172,7 +6190,7 @@ fn model_download_diagnostics_report(state: &BackendState) -> Vec<String> {
     lines.push(format!("Last status message: {}", status.message));
 
     if let Some(identity) = identity.as_ref() {
-        let command_hash = format!("{:x}", Sha256::digest(identity.command.as_bytes()));
+        let command_hash = sha256_hex(identity.command.as_bytes());
         lines.push(format!(
             "Captured downloader identity: PID={} PGID={} start={} state={} command_sha256={}",
             identity.pid, identity.pgid, identity.started, identity.stat, command_hash
@@ -12351,7 +12369,7 @@ fn tailscale_config_fingerprint(listener_url: &str, config: &Value) -> Result<St
     let bytes = serde_json::to_vec(&canonical).map_err(|error| {
         format!("Could not canonicalize Tailscale listener configuration: {error}")
     })?;
-    Ok(format!("{:x}", Sha256::digest(&bytes)))
+    Ok(sha256_hex(&bytes))
 }
 
 fn verify_tailscale_config_fingerprint(
@@ -16286,7 +16304,7 @@ fn run_hardware_native_benchmark_blocking(
         return Err("The bundled benchmark WAV is missing, oversized, or invalid.".into());
     }
 
-    let actual_sha256 = format!("{:x}", Sha256::digest(&audio_bytes));
+    let actual_sha256 = sha256_hex(&audio_bytes);
     let metadata_sha256 = fixture
         .get("sha256")
         .and_then(Value::as_str)
@@ -16324,7 +16342,7 @@ fn run_hardware_native_benchmark_blocking(
         let reference_bytes = fs::read(fixture_dir.join(reference_filename)).map_err(|error| {
             format!("Could not read the first-run reference transcript: {error}")
         })?;
-        let actual_reference_sha256 = format!("{:x}", Sha256::digest(&reference_bytes));
+        let actual_reference_sha256 = sha256_hex(&reference_bytes);
         let bundled_reference = String::from_utf8(reference_bytes)
             .map_err(|error| format!("The first-run reference transcript is not UTF-8: {error}"))?;
         if actual_reference_sha256 != expected_reference_sha256

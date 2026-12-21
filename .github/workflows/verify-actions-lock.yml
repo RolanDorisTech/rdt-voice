@@ -8,6 +8,7 @@ on:
       - ".github/dependabot.yml"
       - "backend/whisper_cpp/tests/test_windows_public_release_workflow_contract.py"
       - ".github/scripts/check-linux-public-release-workflow-contract.py"
+      - ".github/scripts/test-actions-lock-workflow-contract.py"
       - "**/action.yml"
       - "**/action.yaml"
   push:
@@ -18,6 +19,7 @@ on:
       - ".github/dependabot.yml"
       - "backend/whisper_cpp/tests/test_windows_public_release_workflow_contract.py"
       - ".github/scripts/check-linux-public-release-workflow-contract.py"
+      - ".github/scripts/test-actions-lock-workflow-contract.py"
       - "**/action.yml"
       - "**/action.yaml"
   workflow_dispatch:
@@ -39,6 +41,8 @@ jobs:
     steps:
       - name: Check out workflow sources
         uses: actions/checkout@v7.0.1
+      - name: Test Actions lock coverage and drift triggers
+        run: python3 .github/scripts/test-actions-lock-workflow-contract.py
       - name: Run release and workflow reliability contract tests
         run: python3 -m unittest discover -s backend/whisper_cpp/tests -p test_windows_public_release_workflow_contract.py -v
       - name: Check Linux public-release workflow contract

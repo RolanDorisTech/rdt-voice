@@ -1530,5 +1530,7 @@
   "TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.": "TL;DR: चुनी गई निष्क्रियता अवधि के बाद इस ब्राउज़र का RDT Voice डेटा मिट जाता है; अन्य खुले टैब रीसेट को रोककर रखते हैं।",
   "TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.": "TL;DR: इस ब्राउज़र का RDT Voice डेटा मिटाता है; डाउनलोड किए गए मॉडल और स्थानीय Connect संग्रह को अलग से वैकल्पिक रूप से हटाया जा सकता है।",
   "TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again.": "TL;DR: डाउनलोड किए गए EasyWhisper मॉडल और उनका Transformers कैश हटाता है; आप उन्हें फिर से डाउनलोड कर सकते हैं।",
-  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: केवल चुना गया स्थानीय Connect रिकॉर्डिंग संग्रह हटाता है।"
+  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: केवल चुना गया स्थानीय Connect रिकॉर्डिंग संग्रह हटाता है।",
+  "The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device.": "उच्च-प्रदर्शन GPU विकल्प विफल हो गया, इसलिए RDT Voice कम बिजली वाले विकल्प पर चला गया। प्रदर्शन डिवाइस के अनुसार बदलता है।",
+  "Your browser is using an alternate graphics option. Transcription may take a little longer.": "आपका ब्राउज़र एक वैकल्पिक ग्राफ़िक्स विकल्प का उपयोग कर रहा है। ट्रांसक्रिप्शन में थोड़ा अधिक समय लग सकता है।"
 }

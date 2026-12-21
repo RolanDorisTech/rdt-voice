@@ -7,8 +7,9 @@ a version bump or release of the other.
 ## RDT Voice — Build R99 (2026-12-06)
 
 - Product version: `0.2.0-dev.13`. Browser build: **Build R99**.
-- Canonical Alpha HTML source identity: `dev13-alpha-r99-v63-settings-privacy-i18n-20261206-222358-9fd1c324a5`.
-- Canonical Alpha `index.html` SHA-256: `41b6cf57ddada6bac5d8ddc9ca977a7868783889b4872a682c529516701c1da4`.
+- Canonical Alpha HTML source identity: `dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d`.
+- Model-download worker revision: `2026-12-21-v64-r99-local-origin-download-guard` (remote Hugging Face download-origin guard; isolated remote decoder diagnostic probe skipped on untrusted origins).
+- Canonical Alpha `index.html` SHA-256: `f924cfdaa2606f9e6a2d9839124307e127fb64b704c596a55755dcb9b3270e88`.
 - Intended GitHub tag: `rdt-voice-v0.2.0-dev.13`. This is a development prerelease, not a stable release.
 - RDT Voice and RDT Connect remain independent release streams. This release does not update or qualify the RDT Connect desktop application.
 

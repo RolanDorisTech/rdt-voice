@@ -84,6 +84,8 @@ jobs:
           gh extension install github/gh-actions-lock --pin v0.5.1
           gh actions-lock --help >/dev/null
 
+      - name: Verify version-independent embedded RDT Voice source provenance
+        run: python3 rdt_connect/scripts/test_embedded_rdt_voice_source_contract.py
       - name: Generate and verify canonical Dev13/R99 resources before saved validation
         run: python3 rdt_connect/scripts/generate-embedded-rdt-voice.py --repo-root "$GITHUB_WORKSPACE"
       - name: Run saved cross-platform validation

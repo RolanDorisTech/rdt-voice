@@ -1,0 +1,14 @@
+# Local operating-system metadata
+.DS_Store
+**/.DS_Store
+
+# Local tests and repair material are never public site assets
+.assetsignore
+scripts/
+**/scripts/
+.private-browsing-i18n-backup-*/
+**/.private-browsing-i18n-backup-*/
+*.md
+**/*.md
+*.backup*
+**/*.backup*

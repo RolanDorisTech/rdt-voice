@@ -1,0 +1,81 @@
+{
+  "schema": "rdt-easywhisper-runtime-assets-v1",
+  "application": "RDT Voice Dev13 / Build R99",
+  "generatedAt": "2026-12-19",
+  "integrity": "SHA-256",
+  "note": "Pinned local runtime inventory. Verify and retain upstream license notices before public promotion.",
+  "publicPromotion": {
+    "status": "not-yet-qualified",
+    "outstanding": [
+      "Diagnostics v2 failure-lifecycle qualification",
+      "Production legacy WASM end-to-end compatibility test",
+      "Third-party license and notice verification",
+      "Physical Intel Arc validation remains post-release"
+    ]
+  },
+  "assets": [
+    {
+      "path": "assets/rdt-offline-runtime/modern/transformers.min.js",
+      "package": "@huggingface/transformers",
+      "version": "3.7.1",
+      "role": "required-modern-transformers-entry",
+      "required": true,
+      "bytes": 870663,
+      "sha256": "4471bfd47260bea37a61733f6ef385b79087e120e6b61d70ffab6b6bb58de067"
+    },
+    {
+      "path": "assets/rdt-offline-runtime/modern/ort-wasm-simd-threaded.jsep.mjs",
+      "package": "onnxruntime-web",
+      "version": "1.22.0-dev.20250409-89f8206ba4",
+      "role": "required-modern-jsep-loader-and-pthread-worker",
+      "required": true,
+      "bytes": 44484,
+      "sha256": "08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9"
+    },
+    {
+      "path": "assets/rdt-offline-runtime/modern/ort-wasm-simd-threaded.jsep.wasm",
+      "package": "onnxruntime-web",
+      "version": "1.22.0-dev.20250409-89f8206ba4",
+      "role": "required-modern-jsep-wasm",
+      "required": true,
+      "bytes": 21596019,
+      "sha256": "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39"
+    },
+    {
+      "path": "assets/rdt-offline-runtime/modern/ort.bundle.min.mjs",
+      "package": "onnxruntime-web",
+      "version": "1.22.0-dev.20250409-89f8206ba4",
+      "role": "optional-file-protocol-fallback",
+      "required": false,
+      "bytes": 398170,
+      "sha256": "96e80b413dda387fbcefbd2bb0015f6708323767cc0dd5383260106582e77781"
+    },
+    {
+      "path": "assets/rdt-offline-runtime/legacy/ort.wasm.min.js",
+      "package": "onnxruntime-web",
+      "version": "1.17.3",
+      "role": "required-production-legacy-wasm-loader",
+      "required": true,
+      "bytes": 145004,
+      "sha256": "7164cd2f49f85bb09673f7e4a255f0a71bc2af8f9a88f65bbd096b1ad834d8f8"
+    },
+    {
+      "path": "assets/rdt-offline-runtime/legacy/ort-wasm.wasm",
+      "package": "onnxruntime-web",
+      "version": "1.17.3",
+      "role": "required-production-legacy-wasm-binary",
+      "required": true,
+      "bytes": 9726745,
+      "sha256": "969afd00c79afead28a90b6acd01bd64abe4b5ac8bc9650c3dee3aefc6e0cea6"
+    },
+    {
+      "path": "rdt-easywhisper-compat-sequential-r71.min.js",
+      "package": "RDT internal compatibility module",
+      "version": "R71",
+      "role": "required-legacy-sequential-compatibility",
+      "required": true,
+      "bytes": 872515,
+      "sha256": "fa4920ab9a38da96ace2e08d2c0e36d9bf936787c4782308237ff1f6b79f3b3c"
+    }
+  ]
+}

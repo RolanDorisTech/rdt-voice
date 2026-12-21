@@ -43,7 +43,9 @@ Click either image below to try the live browser demo:
 
 No account is required. No RDT-operated audio-transcription service is required. The browser UI has no build step. The included Python backend is an optional, separate process for Apple Silicon Macs.
 
-> **Current published browser build:** **Build R99** (product version `0.2.0-dev.13`; canonical Alpha HTML source identity `dev13-alpha-r99-v63-settings-privacy-i18n-20261206-222358-9fd1c324a5`). **Release:** [RDT Voice v0.2.0-dev.13 — Build R99](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-voice-v0.2.0-dev.13) · [Release notes](docs/RELEASES.md). This is a development prerelease, not a stable release.
+> **Current published browser build:** **Build R99** (product version `0.2.0-dev.13`; canonical Alpha HTML source identity `dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d`; model-download worker revision `2026-12-21-v64-r99-local-origin-download-guard`). **Release:** [RDT Voice v0.2.0-dev.13 — Build R99](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-voice-v0.2.0-dev.13) · [Release notes](docs/RELEASES.md). This is a development prerelease, not a stable release.
+
+> **Model-download behavior:** The v64 worker applies the remote Hugging Face download-origin policy and skips the isolated remote decoder diagnostic probe on untrusted origins. Cached local inference, supported local-backend transports, and supported HTTPS Tailscale access remain available.
 
 > **Which page is current?** The public app at `https://rolandoristech.github.io/rdt-voice/` is published from the tracked `site/` directory by GitHub Actions. The repository root contains project documentation and supporting files; it is not the Pages publishing source. The older `rdt-voice.html` file is deliberately preserved as a historical version and is not the current app.
 

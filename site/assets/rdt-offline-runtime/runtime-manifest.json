@@ -1,0 +1,94 @@
+{
+  "schema": "rdt-easywhisper-local-runtime-v1",
+  "runtimePackages": {
+    "transformers": "3.7.1",
+    "onnxruntimeModern": "1.22.0-dev.20250409-89f8206ba4",
+    "onnxruntimeLegacyWasmOnly": "1.17.3"
+  },
+  "sourceRuntimeManifestSha256": "b583e330487c1c3a87918579c7eb7c3c04c02196620685a69d7902fe634509c7",
+  "npmArchiveIntegritySha512Base64": {
+    "huggingface-transformers-3.7.1.tgz": "z14yXkm7G/FKGM8Y24NLDbrSP/kbn62byKNYF04pZ6pidTVpucqRSderQgpfQWoMVrhOKmrZs29G3yQ1R28sIA==",
+    "onnxruntime-web-1.22.0-dev.20250409-89f8206ba4.tgz": "0uS76OPgH0hWCPrFKlL8kYVV7ckM7t/36HfbgoFw6Nd0CZVVbQC4PkrR8mBX8LtNUFZO25IQBqV2Hx2ho3FlbQ==",
+    "onnxruntime-web-1.17.3.tgz": "MSDrNUWgc1biP0YzY488OJ9n/jTMS9EXysgm9Aw4CUj2A836ALbO2J1sgzguWJeVUHTlM6p7tRzo8IGAgaXWKw=="
+  },
+  "assets": [
+    {
+      "path": "modern/transformers.min.js",
+      "bytes": 870663,
+      "sha256": "4471bfd47260bea37a61733f6ef385b79087e120e6b61d70ffab6b6bb58de067",
+      "package": "@huggingface/transformers@3.7.1",
+      "role": "production-transformers-module",
+      "requiredForHttps": true
+    },
+    {
+      "path": "modern/ort-wasm-simd-threaded.jsep.mjs",
+      "bytes": 44484,
+      "sha256": "08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9",
+      "package": "onnxruntime-web@1.22.0-dev.20250409-89f8206ba4",
+      "role": "modern-simd-jsep-module-and-pthread-worker",
+      "requiredForHttps": true
+    },
+    {
+      "path": "modern/ort-wasm-simd-threaded.jsep.wasm",
+      "bytes": 21596019,
+      "sha256": "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39",
+      "package": "onnxruntime-web@1.22.0-dev.20250409-89f8206ba4",
+      "role": "modern-simd-jsep-wasm-binary",
+      "requiredForHttps": true
+    },
+    {
+      "path": "modern/ort.bundle.min.mjs",
+      "bytes": 398170,
+      "sha256": "96e80b413dda387fbcefbd2bb0015f6708323767cc0dd5383260106582e77781",
+      "package": "onnxruntime-web@1.22.0-dev.20250409-89f8206ba4",
+      "role": "fallback-only-bundle-not-used-by-normal-https-path",
+      "requiredForHttps": false,
+      "fallbackOnly": true
+    },
+    {
+      "path": "legacy/ort.wasm.min.js",
+      "bytes": 145004,
+      "sha256": "7164cd2f49f85bb09673f7e4a255f0a71bc2af8f9a88f65bbd096b1ad834d8f8",
+      "package": "onnxruntime-web@1.17.3",
+      "role": "targeted-legacy-non-simd-esm-runtime",
+      "requiredForHttps": true
+    },
+    {
+      "path": "legacy/ort-wasm.wasm",
+      "bytes": 9726745,
+      "sha256": "969afd00c79afead28a90b6acd01bd64abe4b5ac8bc9650c3dee3aefc6e0cea6",
+      "package": "onnxruntime-web@1.17.3",
+      "role": "targeted-legacy-non-simd-wasm-binary",
+      "requiredForHttps": true
+    }
+  ],
+  "licenseFiles": [
+    {
+      "path": "licenses/ONNXRUNTIME-MIT.txt",
+      "bytes": 1073,
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+    },
+    {
+      "path": "licenses/TRANSFORMERS-3.7.1-LICENSE.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  ],
+  "existingCompatibilityModule": {
+    "path": "rdt-easywhisper-compat-sequential-r71.min.js",
+    "bytes": 872515,
+    "sha256": "fa4920ab9a38da96ace2e08d2c0e36d9bf936787c4782308237ff1f6b79f3b3c",
+    "stagedSeparately": false
+  },
+  "modelSelection": {
+    "changed": false,
+    "modelId": "onnx-community/whisper-tiny",
+    "revision": "ff4177021cc41f7db950912b73ea4fdf7d01d8e7"
+  },
+  "delivery": {
+    "productionRuntimeModulesSameOrigin": true,
+    "normalHttpsUsesModernJsepRuntime": true,
+    "legacyNonSimdCompatibilityPathPreserved": true,
+    "modelFilesRemainOnTheirExistingPinnedModelHost": true
+  }
+}

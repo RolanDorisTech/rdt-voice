@@ -119,6 +119,10 @@ $script:OldWebViewArgs = [Environment]::GetEnvironmentVariable(
     "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
     "Process"
 )
+$script:OldWebViewUserDataFolder = [Environment]::GetEnvironmentVariable(
+    "WEBVIEW2_USER_DATA_FOLDER",
+    "Process"
+)
 
 function Save-Evidence {
     $report.completed_utc = [DateTime]::UtcNow.ToString("o")
@@ -250,24 +254,81 @@ function Wait-CdpTarget {
     param([int]$TimeoutSeconds = 90)
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $endpoint = "http://127.0.0.1:$script:DebugPort/json/list"
+    $lastEndpointError = $null
+    $lastSelectionError = $null
+    $lastTargetSummary = "(no targets returned)"
+
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
-            $targets = @(Invoke-RestMethod -Uri $endpoint -TimeoutSec 3)
-            $page = @(
+            $response = Invoke-WebRequest -Uri $endpoint -TimeoutSec 3
+            $targets = @($response.Content | ConvertFrom-Json -Depth 20)
+            $summary = @(
+                $targets | ForEach-Object {
+                    [ordered]@{
+                        type = [string]$_.type
+                        title = [string]$_.title
+                        url = [string]$_.url
+                        id = [string]$_.id
+                    }
+                }
+            )
+            $lastTargetSummary = ConvertTo-Json -InputObject $summary -Compress -Depth 8
+            if ($lastTargetSummary.Length -gt 1800) {
+                $lastTargetSummary = $lastTargetSummary.Substring(0, 1800) + "..."
+            }
+
+            $pages = @(
                 $targets | Where-Object {
                     $_.type -eq "page" -and
-                    -not [string]::IsNullOrWhiteSpace($_.webSocketDebuggerUrl)
+                    -not [string]::IsNullOrWhiteSpace([string]$_.webSocketDebuggerUrl)
                 }
-            ) | Select-Object -First 1
-            if ($null -ne $page) {
-                return $page
+            )
+            $usable = @(
+                $pages | Where-Object {
+                    $url = [string]$_.url
+                    -not [string]::IsNullOrWhiteSpace($url) -and
+                    $url -notmatch '^(?i:about:blank|devtools://|chrome-extension://|edge://|chrome://)'
+                }
+            )
+            $preferred = @(
+                $usable | Where-Object {
+                    ([string]$_.url -match '(?i)tauri\.localhost|rdt[\.\-]?connect') -or
+                    ([string]$_.title -match '(?i)RDT\s*Connect')
+                }
+            )
+
+            if ($preferred.Count -eq 1) {
+                return $preferred[0]
+            }
+            if ($preferred.Count -gt 1) {
+                $tauriPages = @(
+                    $preferred | Where-Object {
+                        [string]$_.url -match '(?i)tauri\.localhost'
+                    }
+                )
+                if ($tauriPages.Count -eq 1) {
+                    return $tauriPages[0]
+                }
+                $lastSelectionError = "MULTIPLE_RDT_CONNECT_PAGE_TARGETS: count=$($preferred.Count)"
+            } elseif ($usable.Count -eq 1) {
+                return $usable[0]
+            } elseif ($usable.Count -gt 1) {
+                $lastSelectionError = "MULTIPLE_UNCLASSIFIED_PAGE_TARGETS: count=$($usable.Count)"
+            } else {
+                $lastSelectionError = "NO_NONBLANK_PAGE_TARGET"
             }
         } catch {
-            Start-Sleep -Milliseconds 750
+            $lastEndpointError = $_.Exception.Message
         }
-        Start-Sleep -Milliseconds 500
+
+        Start-Sleep -Milliseconds 750
     }
-    throw "WEBVIEW2_REMOTE_DEBUGGING_TARGET_NOT_FOUND"
+
+    throw (
+        "WEBVIEW2_REMOTE_DEBUGGING_TARGET_NOT_FOUND: " +
+        "port=$script:DebugPort; endpoint_error=$lastEndpointError; " +
+        "selection=$lastSelectionError; targets=$lastTargetSummary"
+    )
 }
 
 function Connect-Cdp {
@@ -357,9 +418,16 @@ function Get-AppUiState {
   const get = (id) => document.getElementById(id)?.textContent?.trim() || "";
   const action = document.getElementById("application-update-action-button");
   return JSON.stringify({
+    url: String(location.href || ""),
+    title: String(document.title || ""),
+    readyState: String(document.readyState || ""),
     version: get("header-version-label") + " " + get("about-version-label"),
     buildId: get("header-build-id"),
     message: get("application-update-message"),
+    hasHeaderVersion: !!document.getElementById("header-version-label"),
+    hasAboutVersion: !!document.getElementById("about-version-label"),
+    hasBuildId: !!document.getElementById("header-build-id"),
+    hasUpdateMessage: !!document.getElementById("application-update-message"),
     actionHidden: !action || action.hidden,
     actionDisabled: !action || action.disabled,
     actionText: action?.textContent?.trim() || ""
@@ -370,7 +438,7 @@ function Get-AppUiState {
     if ([string]::IsNullOrWhiteSpace([string]$raw)) {
         throw "APP_UI_STATE_EMPTY"
     }
-    return ($raw | ConvertFrom-Json)
+    return ($raw | ConvertFrom-Json -Depth 12)
 }
 
 function Wait-AppUiState {
@@ -380,6 +448,8 @@ function Wait-AppUiState {
     )
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $lastState = $null
+    $lastError = $null
+
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
             $lastState = Get-AppUiState
@@ -388,14 +458,28 @@ function Wait-AppUiState {
                 return $lastState
             }
         } catch {
-            # The app may still be initializing its WebView and build metadata.
+            $lastError = $_.Exception.Message
         }
         Start-Sleep -Seconds 2
     }
-    $lastText = if ($null -eq $lastState) { "no UI state" } else {
-        "version=$($lastState.version); build=$($lastState.buildId); message=$($lastState.message)"
+
+    $lastText = if ($null -eq $lastState) {
+        "no UI state"
+    } else {
+        "url=$($lastState.url); title=$($lastState.title); " +
+        "readyState=$($lastState.readyState); version=$($lastState.version); " +
+        "build=$($lastState.buildId); message=$($lastState.message); " +
+        "hasBuildId=$($lastState.hasBuildId)"
     }
-    throw "EXPECTED_BUILD_MARKER_NOT_VISIBLE: expected=$ExpectedMarker; last=$lastText"
+    $errorText = if ([string]::IsNullOrWhiteSpace([string]$lastError)) {
+        "(none)"
+    } else {
+        $lastError
+    }
+    throw (
+        "EXPECTED_BUILD_MARKER_NOT_VISIBLE: expected=$ExpectedMarker; " +
+        "last=$lastText; last_error=$errorText"
+    )
 }
 
 function Find-AppProcesses {
@@ -410,6 +494,27 @@ function Find-AppProcesses {
             )
         }
     )
+}
+
+function Stop-AppProcessesForFreshWebView2Session {
+    # The NSIS baseline installer may have launched the app before the
+    # WebView2 debugging environment was configured. Stop only the exact
+    # executable installed into this run's isolated directory.
+    foreach ($process in @(Find-AppProcesses)) {
+        Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
+    }
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $remaining = @(Find-AppProcesses)
+        if ($remaining.Count -eq 0) {
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+
+    $pids = (@(Find-AppProcesses) | ForEach-Object { [string]$_.ProcessId }) -join ","
+    throw "BASELINE_APP_PROCESSES_DID_NOT_EXIT_BEFORE_DEBUG_LAUNCH: pids=$pids"
 }
 
 function Start-AppIfNotRunning {
@@ -530,6 +635,8 @@ try {
     $baselineExeHash = (Get-FileHash -LiteralPath $script:AppExe -Algorithm SHA256).Hash
     $report.baseline.installed_executable = $script:AppExe
 
+    Stop-AppProcessesForFreshWebView2Session
+
     $listener = [System.Net.Sockets.TcpListener]::new(
         [System.Net.IPAddress]::Loopback,
         0
@@ -538,13 +645,24 @@ try {
     $script:DebugPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
     $listener.Stop()
 
+    # Isolate the WebView2 profile and force a fresh environment. This avoids
+    # attaching to a browser process created by the NSIS installer's optional
+    # post-install launch, before the remote-debugging arguments were set.
+    $webViewUserData = Join-Path $installRoot ".rdt-webview2-user-data"
+    New-Item -ItemType Directory -Path $webViewUserData -Force | Out-Null
+    [Environment]::SetEnvironmentVariable(
+        "WEBVIEW2_USER_DATA_FOLDER",
+        $webViewUserData,
+        "Process"
+    )
     [Environment]::SetEnvironmentVariable(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
         "--remote-debugging-port=$script:DebugPort --remote-allow-origins=*",
         "Process"
     )
 
-    Write-Host "Launching installed Dev.11 app with loopback-only WebView2 debugging."
+    Write-Host "Launching fresh installed Dev.11 process with isolated WebView2 debugging."
+    Write-Host "WebView2 debug endpoint: http://127.0.0.1:$script:DebugPort/json/list"
     Start-AppIfNotRunning
     Connect-Cdp
     $baselineUi = Wait-AppUiState -ExpectedMarker $config.BaselineMarker
@@ -676,6 +794,11 @@ try {
     [Environment]::SetEnvironmentVariable(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
         $script:OldWebViewArgs,
+        "Process"
+    )
+    [Environment]::SetEnvironmentVariable(
+        "WEBVIEW2_USER_DATA_FOLDER",
+        $script:OldWebViewUserDataFolder,
         "Process"
     )
 

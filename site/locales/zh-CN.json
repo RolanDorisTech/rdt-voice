@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "正在恢复默认设置…",
   "Settings were not reset": "设置未重置",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "请先结束录音或转录，并保存或清空当前文本，然后再重置设置。",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "本地优先 • 注重隐私 • 源代码开放 • 非商业用途",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "本地优先 • 注重隐私 • 源代码开放 • 非商业用途",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "无法完全重置设置。请检查浏览器存储权限，然后重试。",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "附件用于方便地将文本和文件复制粘贴到 AI 聊天框。（实验功能）",
   "Automatically delete draft after inactivity": "在一段时间无活动后自动删除草稿",
@@ -1530,5 +1530,7 @@
   "TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.": "TL;DR：达到所选闲置时限后，此浏览器中的 RDT Voice 数据会被清除；其他打开的标签页会暂停重置。",
   "TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.": "TL;DR：删除此浏览器中的 RDT Voice 数据；下载的模型和本机 Connect 存档可单独选择删除。",
   "TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again.": "TL;DR：删除已下载的 EasyWhisper 模型及其 Transformers 缓存；之后可以重新下载。",
-  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR：仅删除你选择的本机 Connect 录音存档。"
+  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR：仅删除你选择的本机 Connect 录音存档。",
+  "The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device.": "高性能 GPU 选项无法运行，因此 RDT Voice 已切换到低功耗选项。性能因设备而异。",
+  "Your browser is using an alternate graphics option. Transcription may take a little longer.": "您的浏览器正在使用备用图形选项。语音转写可能会稍微花费更长时间。"
 }

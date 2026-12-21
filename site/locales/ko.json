@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "기본값 복원 중…",
   "Settings were not reset": "설정이 초기화되지 않았습니다",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "설정을 초기화하기 전에 녹음 또는 받아쓰기를 완료하고 현재 텍스트를 저장하거나 지우세요.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "로컬 우선 • 개인정보 보호 중시 • 소스 공개 • 비상업적",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "로컬 우선 • 개인정보 보호 중시 • 소스 공개 • 비상업적",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "설정을 완전히 재설정하지 못했습니다. 브라우저 저장소 권한을 확인한 후 다시 시도하세요.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "첨부 파일은 텍스트와 파일을 AI 채팅창에 쉽게 복사하여 붙여넣기 위한 것입니다. (실험적)",
   "Automatically delete draft after inactivity": "비활성 상태가 지속되면 초안을 자동 삭제",
@@ -1530,5 +1530,7 @@
   "TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.": "TL;DR: 선택한 비활성 시간이 지나면 이 브라우저의 RDT Voice 데이터가 삭제됩니다. 다른 열린 탭이 있으면 초기화가 일시 중지됩니다.",
   "TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.": "TL;DR: 이 브라우저의 RDT Voice 데이터를 삭제합니다. 다운로드한 모델과 로컬 Connect 보관 파일은 선택적으로 삭제할 수 있습니다.",
   "TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again.": "TL;DR: 다운로드한 EasyWhisper 모델과 Transformers 캐시를 삭제합니다. 모델은 다시 다운로드할 수 있습니다.",
-  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: 선택한 로컬 Connect 녹음 보관 파일만 삭제합니다."
+  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: 선택한 로컬 Connect 녹음 보관 파일만 삭제합니다.",
+  "The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device.": "고성능 GPU 옵션을 사용할 수 없어 RDT Voice가 저전력 옵션으로 전환했습니다. 성능은 기기에 따라 다릅니다.",
+  "Your browser is using an alternate graphics option. Transcription may take a little longer.": "브라우저가 대체 그래픽 옵션을 사용하고 있습니다. 받아쓰기에 시간이 조금 더 걸릴 수 있습니다."
 }

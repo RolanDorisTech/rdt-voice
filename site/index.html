@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.13</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-uPvo0nJxyORi0W70u36AznTq/zfVcNkNwFisYccQ36k=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-THTZDHyVu8p5Hz6z6fgmnUrtchULTsPC0KY18EEVCdI=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -4919,7 +4919,7 @@ img,video{max-width:100%;height:auto}
       @media (prefers-reduced-motion: reduce){.rdt-hidden-count span{animation:none !important}}
 
       .rdt-footer-tag{display:flex;align-items:center;justify-content:center;gap:clamp(6px,1.5vw,12px);width:100%;box-sizing:border-box;white-space:nowrap;color:#91B8C5!important;opacity:.68!important}
-      .rdt-footer-tag::before,.rdt-footer-tag::after{content:"";display:block;flex:1 1 18px;min-width:8px;height:1px;background:currentColor;opacity:.72}
+
       .rdt-footer-tag-text{display:block;flex:0 1 auto;min-width:0;text-align:center;white-space:nowrap}
       @media (prefers-color-scheme:light){.rdt-footer-tag{color:#416E7B!important}}
       @media (max-width:640px){.rdt-footer-tag{font-size:clamp(7.5px,2.2vw,9px) !important;letter-spacing:.03em !important;white-space:nowrap !important}}
@@ -7705,7 +7705,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev13-alpha-r99-v63-settings-privacy-i18n-20261206-222358-9fd1c324a5");
+console.info("[RDT Voice] HTML build: dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -8511,6 +8511,27 @@ function rdtFirefoxSlowNote(extraClass){
   if(!RDT_IS_FIREFOX) return null;
   return React.createElement(RdtFirefoxNote,{extraClass});
 }
+
+let rdtLowPowerGpuNoteDismissed=false; // resets on page refresh
+function RdtLowPowerGpuNote({extraClass}={}){
+  const [gone,setGone]=React.useState(rdtLowPowerGpuNoteDismissed);
+  if(gone) return null;
+  const dismiss=()=>{ rdtLowPowerGpuNoteDismissed=true; setGone(true); };
+  return React.createElement("div",{
+    className:"rdt-firefox-note"+(extraClass?" "+extraClass:""),
+    role:"note",
+    onClick:dismiss,
+    title:tr("The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device."),
+    style:{cursor:"pointer"}
+  },
+    React.createElement("svg",{width:"13",height:"13",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:"2",strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":"true"},
+      React.createElement("circle",{cx:"12",cy:"12",r:"9"}),
+      React.createElement("path",{d:"M12 8v5"}),
+      React.createElement("path",{d:"M12 16.5h.01"})),
+    React.createElement("span",{style:{flex:1}},tr("Your browser is using an alternate graphics option. Transcription may take a little longer.")),
+    React.createElement("button",{type:"button","aria-label":tr("Dismiss"),title:tr("Click to dismiss"),onClick:(e)=>{e.stopPropagation();dismiss();},style:{background:"none",border:0,color:"inherit",cursor:"pointer",fontSize:"14px",lineHeight:1,padding:"0 2px",opacity:.8}},"\u00d7"));
+}
+
 const RDT_IS_MOBILE_CLIENT = (()=>{
   const ua = String(navigator.userAgent || "");
   let narrow = false;
@@ -8816,6 +8837,64 @@ function highlightText(text, search){
     function rdtGpuBadRead(modelId){ try{ const r=JSON.parse(localStorage.getItem("rdt_gpu_bad:"+modelId)||"null"); return !!(r&&r.build===RDT_GUARD_BUILD); }catch(e){ return false; } }
     function rdtGpuBadSet(modelId){ try{ localStorage.setItem("rdt_gpu_bad:"+modelId,JSON.stringify({build:RDT_GUARD_BUILD,at:new Date().toISOString(),ua:(navigator.userAgent||"").slice(0,120)})); }catch(e){} }
     function rdtGpuBadSummary(){ const o=[]; try{ for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k&&k.indexOf("rdt_gpu_bad:")===0) o.push({modelId:k.slice(12),record:JSON.parse(localStorage.getItem(k)||"null")}); } }catch(e){} return o; }
+    // Extended setup inference allowance is restricted to the exact
+    // legacy Android ARM32 / Whisper Tiny / WASM / <=2-GiB profile.
+    // COI/SAB is intentionally excluded: both isolation states must match.
+    // testEnvironment is injectable for deterministic local regression tests.
+    function rdtShouldUseExtendedTinyValidationTimeout(modelId, selectedDevice, testEnvironment){
+      const nav = testEnvironment && typeof testEnvironment === "object"
+        ? testEnvironment
+        : (typeof navigator !== "undefined" ? navigator : null);
+      if(!nav || selectedDevice !== "wasm" ||
+         String(modelId || "").toLowerCase() !== "onnx-community/whisper-tiny") return false;
+
+      const ua = String(nav.userAgent || "");
+      const platform = String(nav.platform || "");
+      if(!/Android/i.test(ua)) return false;
+
+      const version = ua.match(/Android\s+(\d+)(?:\.\d+)?/i);
+      const major = version ? Number(version[1]) : NaN;
+      const architecture = platform + " " + ua;
+      const arm32 = /(?:armv7l|armeabi-v7a)/i.test(architecture) &&
+        !/(?:arm64|aarch64)/i.test(architecture);
+      const memoryGiB = Number(nav.deviceMemory);
+
+      return Number.isFinite(major) && major >= 1 && major <= 12 &&
+        arm32 && Number.isFinite(memoryGiB) &&
+        memoryGiB > 0 && memoryGiB <= 2;
+    }
+
+    // Resolve inactivity and absolute deadlines independently.
+    function rdtResolveWorkerTimeouts(type,timeoutMs,timeoutPolicy){
+      const ms = type === "cache-status"
+        ? 8000
+        : (timeoutMs || (type === "run" ? 600000 : (type === "load" ? 120000 : 300000)));
+
+      let inactivityMs = type === "cache-status" ? Math.max(ms,30000) : ms;
+      let overallTimeoutMs = 0;
+
+      if(type === "run" && timeoutPolicy && typeof timeoutPolicy === "object"){
+        const purpose = String(timeoutPolicy.purpose || "");
+        const requestedOverall = Number(timeoutPolicy.overallTimeoutMs);
+
+        if(
+          purpose === "android-arm32-tiny-setup-validation" &&
+          requestedOverall === 600000
+        ){
+          overallTimeoutMs = 600000;
+        }else if(
+          purpose === "android-arm32-tiny-transcription" &&
+          Number(timeoutPolicy.inactivityTimeoutMs) === 600000 &&
+          requestedOverall === 900000
+        ){
+          inactivityMs = 600000;
+          overallTimeoutMs = 900000;
+        }
+      }
+
+      return {ms,inactivityMs,overallTimeoutMs};
+    }
+
     function easyWhisperDeviceForModel(modelId){
       if(rdtGpuBadRead(modelId)) return "wasm";
       // r91: iPhone tests crashed the tab on every Base/Small GPU load (q4 and fp32), while CPU is stable. Tiny: see the r93 rule below.
@@ -8916,8 +8995,7 @@ function highlightText(text, search){
       const android=/Android\s+(?:[0-9]|1[0-2])(?:[.;\s)]|$)/i.test(ua);
       const arm32=/(?:armv7l|armeabi-v7a)/i.test(arch) && !/(?:arm64|aarch64)/i.test(arch);
       const mem=Number(navigator.deviceMemory);
-      const noSharedMemory=typeof SharedArrayBuffer === "undefined" || window.crossOriginIsolated !== true;
-      return !!(android && arm32 && mem > 0 && mem <= 2 && noSharedMemory);
+      return !!(android && arm32 && mem > 0 && mem <= 2); /* RDT_ARM32_TINY_ROUTE_V56 */
     }
     function pickDtypeSuffixes(device, modelId, variant){
       if(device !== "webgpu") {
@@ -9066,6 +9144,24 @@ function highlightText(text, search){
         const [easyDownloadStalled,setEasyDownloadStalled]=useState(false);
         const [showEasyDownloadModal,setShowEasyDownloadModal]=useState(false);
         const [showEasyCacheModal,setShowEasyCacheModal]=useState(false);
+        const easyDownloadUiStartedAtRef=useRef(0);
+        const [easyDownloadElapsedSeconds,setEasyDownloadElapsedSeconds]=useState(0);
+        useEffect(()=>{
+          if(easyDownloadStatus!=="downloading" && easyDownloadStatus!=="loading-cached") return;
+          const tick=()=>{
+            let startedAt=easyDownloadUiStartedAtRef.current;
+            if(!startedAt){
+              startedAt=Date.now();
+              easyDownloadUiStartedAtRef.current=startedAt;
+            }
+            setEasyDownloadElapsedSeconds(
+              Math.max(0,Math.floor((Date.now()-startedAt)/1000))
+            );
+          };
+          tick();
+          const timer=window.setInterval(tick,1000);
+          return ()=>window.clearInterval(timer);
+        },[easyDownloadStatus]);
 // RDT_CONNECT_EASYWHISPER_MANAGER_DEEPLINK
 useEffect(()=>{
   let params;
@@ -9090,6 +9186,7 @@ useEffect(()=>{
         const [settingsBackendDraftList,setSettingsBackendDraftList]=useState(null)
         const [gpuName,setGpuName]=useState("");
         const [gpuProbeStatus,setGpuProbeStatus]=useState(()=>{try{return window.__rdtGPUProbeStatus||"checking";}catch(e){return "checking";}});
+          const [rdtLowPowerGpuActive,setRdtLowPowerGpuActive]=useState(false);
         const [activeModelName,setActiveModelName]=useState("");
         const [isWarming,setIsWarming]=useState(false);
         const easyWarmupCacheRef=useRef(new Set());
@@ -9543,6 +9640,11 @@ useEffect(()=>{
   // transcriptionBackend: "server" (existing 8090 backend) | "easywhisper"
   // easyWhisperModel: HF repo id (see EASYWHISPER_MODELS below)
   const workerRef=useRef(null);
+  const easyWhisperDiagnosticTimelineRef=useRef([]);
+  const easyWhisperDiagnosticSequenceRef=useRef(0);
+  const easyWhisperDiagnosticStartedAtRef=useRef(0);
+  const easyWhisperDiagnosticGenerationStartedAtRef=useRef(new Map());
+  const easyWhisperDiagnosticWorkerGenerationRef=useRef(new WeakMap());
   const workerReadyRef=useRef(new WeakSet());
   const manifestRef=useRef(null);
   const workerJobRef=useRef(0);
@@ -10328,10 +10430,9 @@ if (easyLoadHistoryRef.current === null) {
     const arch=ua+" "+platform;
     const memory=nav?Number(nav.deviceMemory):NaN;
     const arm32=/armv7l|armeabi-v7a/i.test(arch)&&!/arm64|aarch64|armv8/i.test(arch);
-    const noSharedMemory=typeof SharedArrayBuffer==="undefined"||!(typeof self!=="undefined"&&self.crossOriginIsolated===true);
     const simdSupported=(()=>{try{return typeof WebAssembly!=="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})();
-    const strictMatch=transcriptionBackend==="easywhisper"&&String(modelId||"").toLowerCase()==="onnx-community/whisper-tiny"&&easyWhisperDeviceForModel(modelId)==="wasm"&&/Android/i.test(ua)&&arm32&&Number.isFinite(memory)&&memory>0&&memory<=2&&noSharedMemory&&simdSupported===true;
-    const out={decision:strictMatch?"skip-synthetic-warmup":"run-existing-warmup",reason:strictMatch?"android-arm32-tiny-wasm-low-memory-no-shared-memory-simd":"outside-strict-low-memory-android-tiny-profile",capturedAt:new Date().toISOString(),reportedMemoryGiB:Number.isFinite(memory)&&memory>0?memory:null,architectureHint:arm32?"android-arm32-likely":"not-confirmed-arm32",modelId:String(modelId||"").slice(0,120),device:easyWhisperDeviceForModel(modelId),simdSupported};
+    const strictMatch=transcriptionBackend==="easywhisper"&&rdtShouldUseExtendedTinyValidationTimeout(modelId,easyWhisperDeviceForModel(modelId));
+    const out={decision:strictMatch?"skip-synthetic-warmup":"run-existing-warmup",reason:strictMatch?"android-arm32-tiny-wasm-low-memory-profile":"outside-strict-low-memory-android-tiny-profile",capturedAt:new Date().toISOString(),reportedMemoryGiB:Number.isFinite(memory)&&memory>0?memory:null,architectureHint:arm32?"android-arm32-likely":"not-confirmed-arm32",modelId:String(modelId||"").slice(0,120),device:easyWhisperDeviceForModel(modelId),simdSupported};
     micWarmupPolicyRef.current=out;
     return out;
   }
@@ -12789,6 +12890,78 @@ if (easyLoadHistoryRef.current === null) {
     }
     return String(value).slice(0,300);
   }
+  function beginEasyWhisperDiagnosticGeneration(generation){
+    const now=(typeof performance!=="undefined" && performance && typeof performance.now==="function")?performance.now():Date.now();
+    const starts=easyWhisperDiagnosticGenerationStartedAtRef.current;
+    starts.set(Number(generation),now);
+    while(starts.size>64) starts.delete(starts.keys().next().value);
+    easyWhisperDiagnosticStartedAtRef.current=now;
+    return now;
+  }
+  function recordEasyWhisperDiagnosticEvent(sourceWorker, rawEvent){
+    if(!rawEvent || typeof rawEvent!=="object") return;
+    const now=(typeof performance!=="undefined" && performance && typeof performance.now==="function") ? performance.now() : Date.now();
+    const numberOrNull=value=>{
+      if(value===null || value===undefined || value==="") return null;
+      const n=Number(value);
+      return Number.isFinite(n)?n:null;
+    };
+    const safeText=(value,limit=240)=>{
+      if(value===null || value===undefined) return null;
+      return String(value)
+        .replace(/https?:\/\/[^\s"'`]+/gi,"[url]")
+        .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi,"$1[redacted]")
+        .replace(/((?:authorization)\s*[=:]\s*)(?:Bearer\s+)?[^&\s]+/gi,"$1[redacted]")
+        .replace(/((?:access_token|refresh_token|token|secret|password|api[_-]?key)\s*[=:]\s*)[^&\s]+/gi,"$1[redacted]")
+        .slice(0,limit);
+    };
+    const mapped=sourceWorker ? easyWhisperDiagnosticWorkerGenerationRef.current.get(sourceWorker) : null;
+    const generation=numberOrNull(rawEvent.workerGeneration) || numberOrNull(mapped) || numberOrNull(workerGenerationRef.current);
+    const generationStartedAt=generation!==null ? easyWhisperDiagnosticGenerationStartedAtRef.current.get(generation) : null;
+    const started=sourceWorker ? (generationStartedAt!==null && generationStartedAt!==undefined ? Number(generationStartedAt) : 0) : (generationStartedAt!==null && generationStartedAt!==undefined ? Number(generationStartedAt) : Number(easyWhisperDiagnosticStartedAtRef.current));
+    const sequence=++easyWhisperDiagnosticSequenceRef.current;
+    const event={
+      sequence,
+      capturedAt:new Date().toISOString(),
+      elapsedMs:started>0 ? Math.max(0,Math.round((now-started)*10)/10) : 0,
+      workerElapsedMs:numberOrNull(rawEvent.workerElapsedMs),
+      workerGeneration:generation,
+      stage:safeText(rawEvent.stage,80),
+      event:safeText(rawEvent.event,32),
+      asset:safeText(rawEvent.asset,100),
+      code:safeText(rawEvent.code,80),
+      name:safeText(rawEvent.name,80),
+      message:safeText(rawEvent.message,360),
+      durationMs:numberOrNull(rawEvent.durationMs),
+      loadedBytes:numberOrNull(rawEvent.loadedBytes),
+      totalBytes:numberOrNull(rawEvent.totalBytes)
+    };
+    const events=easyWhisperDiagnosticTimelineRef.current.concat([event]).slice(-120);
+    easyWhisperDiagnosticTimelineRef.current=events;
+    setEasyWhisperDiagnosticReport(prev=>({
+      ...((prev && typeof prev==="object")?prev:{}),
+      diagnosticsV2:{
+        schema:"rdt-easywhisper-diagnostic-report-v2",
+        timeline:{
+          events,
+          totalEvents:sequence,
+          droppedEvents:Math.max(0,sequence-events.length)
+        }
+      }
+    }));
+  }
+  function terminateEasyWhisperWorkerWithDiagnostic(sourceWorker, code){
+    if(!sourceWorker) return false;
+    recordEasyWhisperDiagnosticEvent(sourceWorker,{stage:"worker-termination",event:"start",code});
+    try{
+      sourceWorker.terminate();
+      recordEasyWhisperDiagnosticEvent(sourceWorker,{stage:"worker-termination",event:"success",code});
+      return true;
+    }catch(terminationError){
+      recordEasyWhisperDiagnosticEvent(sourceWorker,{stage:"worker-termination",event:"failure",code:"WORKER_TERMINATE_FAILED",message:terminationError && terminationError.message});
+      return false;
+    }
+  }
   function rejectEasyWhisperWorkerPending(sourceWorker, message){
     const text = String(message || "EasyWhisper worker failed");
     for(const [requestId,pending] of workerPendingRef.current.entries()){
@@ -12844,10 +13017,14 @@ if (easyLoadHistoryRef.current === null) {
   }
 
   function handleEasyWhisperWorkerMessage(sourceWorker, ev){
-    // Ignore stale workers after Cancel/worker replacement; late responses from
-    // them must not mutate the active operation or the current report.
-    if(sourceWorker && sourceWorker!==workerRef.current) return;
     const m=(ev && ev.data) || {};
+    // Bootstrap evidence is recorded before stale-worker RPC filtering.
+    if(m.type==="rdt-easywhisper-diagnostic-event" && m.diagnostic && typeof m.diagnostic==="object"){
+      recordEasyWhisperDiagnosticEvent(sourceWorker,m.diagnostic);
+      return;
+    }
+    // Ignore stale RPC responses after Cancel/worker replacement.
+    if(sourceWorker && sourceWorker!==workerRef.current) return;
     if(m.type==="worker-ready"){
       markEasyWhisperWorkerReady(sourceWorker,m.workerVersion);
       return;
@@ -12856,6 +13033,11 @@ if (easyLoadHistoryRef.current === null) {
       try{window.__rdtGPUProbeStatus="fallback";}catch(e){}
       setGpuProbeStatus("fallback");
       setGpuName("");
+    }
+    if(m.type==="progress" && m.fallbackReason==="webgpu-low-power-active" && m.effectiveDevice==="webgpu" && m.webgpuPowerPreference==="low-power"){
+      setRdtLowPowerGpuActive(true);
+    } else if(m.type==="progress" && ((m.fallbackReason==="webgpu-low-power-cleared" && m.effectiveDevice==="wasm") || (m.fallbackReason==="webgpu-high-performance-active" && m.effectiveDevice==="webgpu" && m.webgpuPowerPreference==="high-performance"))){
+      setRdtLowPowerGpuActive(false);
     }
     const rawDiagnostic=m.type==="error" && m.diagnostic && m.diagnostic.schema==="rdt-easywhisper-worker-diagnostic-v1" ? m.diagnostic : null;
     if(rawDiagnostic){
@@ -12880,25 +13062,42 @@ if (easyLoadHistoryRef.current === null) {
   // Local Server users should not contact jsDelivr merely by opening the app.
   useEffect(()=>{
     if(RDT_CONNECT_EASYWHISPER_DISABLED || transcriptionBackend !== "easywhisper") return;
+    const diagnosticGeneration=(Number(workerGenerationRef.current)||0)+1;
+    beginEasyWhisperDiagnosticGeneration(diagnosticGeneration);
+    recordEasyWhisperDiagnosticEvent(null,{stage:"worker-construction",event:"start",workerGeneration:diagnosticGeneration});
     try{
-      const w = new Worker("worker.js?v=2026-12-05-v51-r99-main-thread-ready-gate-mic-capture", { type: "module" });
+      const w = new Worker("worker.js?v=2026-12-21-v64-r99-local-origin-download-guard", { type: "module" });
       w.onmessage = (ev)=>handleEasyWhisperWorkerMessage(w,ev);
       w.onerror = (e)=>{
-        if(workerRef.current !== w){ try{ w.terminate(); }catch(e){} return; }
+        recordEasyWhisperDiagnosticEvent(w,{stage:"worker-error",event:"failure",code:"WORKER_ERROR",message:e && e.message || "Worker error"});
+        if(workerRef.current !== w){
+          terminateEasyWhisperWorkerWithDiagnostic(w,"STALE_WORKER");
+          return;
+        }
         const msg = "EasyWhisper worker failed: " + (e.message || "could not start (CSP, or page opened via file:// - serve over http(s))");
         console.error("[easywhisper worker]", msg);
         rejectEasyWhisperWorkerPending(w,msg);
-        try{ w.terminate(); }catch(e){}
+        terminateEasyWhisperWorkerWithDiagnostic(w,"WORKER_ERROR");
         workerRef.current = null;
+        recordEasyWhisperDiagnosticEvent(w,{stage:"worker-reference",event:"cleanup",code:"WORKER_ERROR"});
         setEasyWhisperLoadedModel("");
         easyWhisperLoadedModelRef.current = "";
       };
-      workerGenerationRef.current = (Number(workerGenerationRef.current)||0)+1;
+      workerGenerationRef.current = diagnosticGeneration;
+      easyWhisperDiagnosticWorkerGenerationRef.current.set(w,diagnosticGeneration);
       workerRef.current = w;
-    }catch(e){ console.error("worker init failed", e); }
+      recordEasyWhisperDiagnosticEvent(w,{stage:"worker-construction",event:"success",workerGeneration:diagnosticGeneration});
+    }catch(e){
+      recordEasyWhisperDiagnosticEvent(null,{stage:"worker-construction",event:"failure",workerGeneration:diagnosticGeneration,code:"WORKER_CONSTRUCTOR_FAILED",name:e && e.name,message:e && e.message});
+      console.error("worker init failed", e);
+    }
     return ()=>{
-      const w = workerRef.current; workerRef.current = null;
-      try{ if(w) w.terminate(); }catch(e){}
+      const w = workerRef.current;
+      if(w){
+        terminateEasyWhisperWorkerWithDiagnostic(w,"EFFECT_CLEANUP");
+      }
+      workerRef.current = null;
+      if(w) recordEasyWhisperDiagnosticEvent(w,{stage:"worker-reference",event:"cleanup",code:"EFFECT_CLEANUP"});
     };
   },[transcriptionBackend]);
 
@@ -12913,8 +13112,11 @@ if (easyLoadHistoryRef.current === null) {
     recreateWorkerRef.current = function(){
       if(RDT_CONNECT_EASYWHISPER_DISABLED) return;
       const w = workerRef.current;
+      if(w){
+        terminateEasyWhisperWorkerWithDiagnostic(w,"WORKER_RECREATE");
+      }
       workerRef.current = null;
-      try{ if(w) w.terminate(); }catch(e){}
+      if(w) recordEasyWhisperDiagnosticEvent(w,{stage:"worker-reference",event:"cleanup",code:"WORKER_RECREATE"});
       // Invalidate any multi-model cache-status sweep before replacing the worker.
       easyWhisperCacheRefreshRef.current += 1;
       for(const r of workerPendingRef.current.values()){
@@ -12923,21 +13125,34 @@ if (easyLoadHistoryRef.current === null) {
       workerPendingRef.current.clear();
       setEasyWhisperLoadedModel("");
       easyWhisperLoadedModelRef.current = "";
+      const diagnosticGeneration=(Number(workerGenerationRef.current)||0)+1;
+      beginEasyWhisperDiagnosticGeneration(diagnosticGeneration);
+      recordEasyWhisperDiagnosticEvent(null,{stage:"worker-construction",event:"start",workerGeneration:diagnosticGeneration,code:"WORKER_RECREATE"});
       try{
-        const nw = new Worker("worker.js?v=2026-12-05-v51-r99-main-thread-ready-gate-mic-capture", { type: "module" });
+        const nw = new Worker("worker.js?v=2026-12-21-v64-r99-local-origin-download-guard", { type: "module" });
         nw.onmessage = (ev)=>handleEasyWhisperWorkerMessage(nw,ev);
         nw.onerror = (e)=>{
-          if(workerRef.current !== nw){ try{ nw.terminate(); }catch(e){} return; }
+          recordEasyWhisperDiagnosticEvent(nw,{stage:"worker-error",event:"failure",code:"WORKER_ERROR",message:e && e.message || "Worker error"});
+          if(workerRef.current !== nw){
+            terminateEasyWhisperWorkerWithDiagnostic(nw,"STALE_WORKER");
+            return;
+          }
           const msg = "EasyWhisper worker failed: " + (e.message || "could not start");
           rejectEasyWhisperWorkerPending(nw,msg);
-          try{ nw.terminate(); }catch(e){}
+          terminateEasyWhisperWorkerWithDiagnostic(nw,"WORKER_ERROR");
           workerRef.current = null;
+          recordEasyWhisperDiagnosticEvent(nw,{stage:"worker-reference",event:"cleanup",code:"WORKER_ERROR"});
           setEasyWhisperLoadedModel("");
           easyWhisperLoadedModelRef.current = "";
         };
-        workerGenerationRef.current = (Number(workerGenerationRef.current)||0)+1;
+        workerGenerationRef.current = diagnosticGeneration;
+        easyWhisperDiagnosticWorkerGenerationRef.current.set(nw,diagnosticGeneration);
         workerRef.current = nw;
-      }catch(e){ console.error("worker recreate failed", e); }
+        recordEasyWhisperDiagnosticEvent(nw,{stage:"worker-construction",event:"success",workerGeneration:diagnosticGeneration,code:"WORKER_RECREATE"});
+      }catch(e){
+        recordEasyWhisperDiagnosticEvent(null,{stage:"worker-construction",event:"failure",workerGeneration:diagnosticGeneration,code:"WORKER_CONSTRUCTOR_FAILED",name:e && e.name,message:e && e.message});
+        console.error("worker recreate failed", e);
+      }
     };
   },[]);
   // Mobile RAM hygiene: unload only the in-memory model after five minutes
@@ -13063,7 +13278,22 @@ if (easyLoadHistoryRef.current === null) {
       }catch(e){
         if(cancelled) return;
         if(lastSuccess === "onnx-community/whisper-large-v3-turbo"){
-          try{ if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current(); else if(workerRef.current){workerRef.current.terminate();workerRef.current=null;} }catch(cancelError){}
+          try{
+            if(typeof recreateWorkerRef.current === "function"){
+              recreateWorkerRef.current();
+            }else if(workerRef.current){
+              const fallbackWorker=workerRef.current;
+              recordEasyWhisperDiagnosticEvent(fallbackWorker,{stage:"worker-termination",event:"start",code:"MODEL_FALLBACK_RECREATE"});
+              workerRef.current=null;
+              recordEasyWhisperDiagnosticEvent(fallbackWorker,{stage:"worker-reference",event:"cleanup",code:"MODEL_FALLBACK_RECREATE"});
+              try{
+                fallbackWorker.terminate();
+                recordEasyWhisperDiagnosticEvent(fallbackWorker,{stage:"worker-termination",event:"success",code:"MODEL_FALLBACK_RECREATE"});
+              }catch(terminationError){
+                recordEasyWhisperDiagnosticEvent(fallbackWorker,{stage:"worker-termination",event:"failure",code:"WORKER_TERMINATE_FAILED",message:terminationError && terminationError.message});
+              }
+            }
+          }catch(cancelError){}
         }
         console.warn("[easywhisper] silent auto-load failed:",e && e.message ? e.message : e);
         try{
@@ -13082,14 +13312,14 @@ if (easyLoadHistoryRef.current === null) {
     };
   }, [transcriptionBackend, easyPreloadLast]);
 
-  function workerCall(type, payload, onProgress, timeoutMs){
+  function workerCall(type, payload, onProgress, timeoutMs, timeoutPolicy){
     const guardModel=(type==="load"&&payload&&payload.device==="webgpu"&&payload.modelId)?payload.modelId:null;
-    if(type==="run" && !(payload&&payload.__rdtWarm) && window.__rdtWarmupInFlight){ const _p=window.__rdtWarmupInFlight; return _p.catch(()=>{}).then(()=>workerCall(type,payload,onProgress,timeoutMs)); }
-    if(type==="run") return workerCallInner(type, payload, onProgress, timeoutMs).then(res=>{ try{ if(res&&res.gpuBadOutput&&res.modelId) rdtGpuBadSet(res.modelId); }catch(e){} return res; });
-    if(!guardModel) return workerCallInner(type, payload, onProgress, timeoutMs);
+    if(type==="run" && !(payload&&payload.__rdtWarm) && window.__rdtWarmupInFlight){ const _p=window.__rdtWarmupInFlight; return _p.catch(()=>{}).then(()=>workerCall(type,payload,onProgress,timeoutMs,timeoutPolicy)); }
+    if(type==="run") return workerCallInner(type, payload, onProgress, timeoutMs, timeoutPolicy).then(res=>{ try{ if(res&&res.gpuBadOutput&&res.modelId) rdtGpuBadSet(res.modelId); }catch(e){} return res; });
+    if(!guardModel) return workerCallInner(type, payload, onProgress, timeoutMs, timeoutPolicy);
     rdtGpuGuardSet(guardModel,payload);
     const guarded=(msg)=>{ rdtGpuGuardProgress(guardModel,msg); if(typeof onProgress==="function") return onProgress(msg); };
-    return workerCallInner(type, payload, guarded, timeoutMs).finally(()=>{ rdtGpuGuardClear(guardModel); });
+    return workerCallInner(type, payload, guarded, timeoutMs, timeoutPolicy).finally(()=>{ rdtGpuGuardClear(guardModel); });
   }
   function rdtIsMeaningfulLoadProgress(previous, message){
     const old = previous && typeof previous === "object" ? previous : {};
@@ -13144,7 +13374,7 @@ if (easyLoadHistoryRef.current === null) {
     );
   }
 
-  function workerCallInner(type, payload, onProgress, timeoutMs){
+  function workerCallInner(type, payload, onProgress, timeoutMs, timeoutPolicy){
     return new Promise((resolve, reject)=>{
       if(easyWhisperBenchmarkRunRef.current && (type === "load" || type === "run")){
         return reject(new Error("EasyWhisper is temporarily reserved for the isolated benchmark. Cancel or finish the benchmark before loading a model or transcribing in the app."));
@@ -13167,9 +13397,15 @@ if (easyLoadHistoryRef.current === null) {
           workerRequest:{requestId:id,workerGeneration:actualWorkerGeneration}
         },true);
       }
-      const ms = type === "cache-status" ? 8000 : (timeoutMs || (type === "run" ? 600000 : (type === "load" ? 120000 : 300000)));
-      let inactivityMs = type === "cache-status" ? Math.max(ms, 30000) : ms;
+      const {ms,inactivityMs,overallTimeoutMs} =
+        rdtResolveWorkerTimeouts(type,timeoutMs,timeoutPolicy);
       let settled = false;
+      let timer = null;
+      let overallTimer = null;
+      const clearRequestTimers = ()=>{
+        if(timer !== null){ clearTimeout(timer); timer=null; }
+        if(overallTimer !== null){ clearTimeout(overallTimer); overallTimer=null; }
+      };
       let workerReadyListener = null;
       let workerReadyTimer = null;
       const clearWorkerReadyWait = ()=>{
@@ -13179,6 +13415,50 @@ if (easyLoadHistoryRef.current === null) {
           workerReadyListener=null;
         }
       };
+      const terminateTimedOutTargetWorker = (code,reason)=>{
+        if(type !== "run" || !timeoutPolicy) return;
+        const purpose = String(timeoutPolicy.purpose || "");
+        if(
+          purpose !== "android-arm32-tiny-setup-validation" &&
+          purpose !== "android-arm32-tiny-transcription"
+        ) return;
+        if(workerRef.current !== w) return;
+
+        try{
+          recordEasyWhisperDiagnosticEvent(w,{
+            stage:"worker-termination",event:"start",code
+          });
+        }catch(e){}
+
+        try{
+          rejectEasyWhisperWorkerPending(
+            w,
+            reason || "EasyWhisper worker terminated after its bounded inference deadline."
+          );
+        }catch(e){}
+
+        if(workerRef.current === w) workerRef.current = null;
+        try{ workerReadyRef.current.delete(w); }catch(e){}
+
+        try{
+          w.terminate();
+          try{
+            recordEasyWhisperDiagnosticEvent(w,{
+              stage:"worker-termination",event:"success",code
+            });
+          }catch(e){}
+        }catch(error){
+          try{
+            recordEasyWhisperDiagnosticEvent(w,{
+              stage:"worker-termination",
+              event:"failure",
+              code:"WORKER_TERMINATE_FAILED",
+              message:error && error.message
+            });
+          }catch(e){}
+        }
+      };
+
       const onTimeout = ()=>{
         if(settled) return;
         const now=Date.now();
@@ -13188,7 +13468,8 @@ if (easyLoadHistoryRef.current === null) {
         const lastProgressAt = Number.isFinite(Number(progressAt)) ? Number(progressAt) : startedAt;
         const timeoutInfo={
           capturedAt:new Date(now).toISOString(), requestType:String(type||"unknown"),
-          watchdogMs:inactivityMs, elapsedMs:Math.max(0,now-startedAt),
+          timeoutPurpose:timeoutPolicy ? String(timeoutPolicy.purpose||"").slice(0,80) : null,
+          timeoutKind:"inactivity-watchdog", watchdogMs:inactivityMs, inactivityWatchdogMs:inactivityMs, overallDeadlineMs:overallTimeoutMs||null, elapsedMs:Math.max(0,now-startedAt),
           silentMs:Math.max(0,now-lastProgressAt),
           progressCount:pending&&Number.isFinite(Number(pending.progressCount))?Number(pending.progressCount):0,
           lastProgress:pending&&pending.lastProgressSummary?pending.lastProgressSummary:null,
@@ -13200,22 +13481,95 @@ if (easyLoadHistoryRef.current === null) {
           pending.worker===w && workerRef.current===w &&
           !workerReadyRef.current.has(w);
         if(workerBootstrapTimedOut){
+          recordEasyWhisperDiagnosticEvent(w,{stage:"worker-bootstrap-timeout",event:"failure",code:"WORKER_BOOTSTRAP_TIMEOUT",message:"Worker module did not finish evaluating before the load watchdog."});
           clearWorkerReadyWait();
+          recordEasyWhisperDiagnosticEvent(w,{stage:"worker-termination",event:"start",code:"WORKER_BOOTSTRAP_TIMEOUT"});
           workerRef.current=null;
-          try{w.terminate();}catch(e){}
+          recordEasyWhisperDiagnosticEvent(w,{stage:"worker-reference",event:"cleanup",code:"WORKER_BOOTSTRAP_TIMEOUT"});
+          try{
+            w.terminate();
+            recordEasyWhisperDiagnosticEvent(w,{stage:"worker-termination",event:"success",code:"WORKER_BOOTSTRAP_TIMEOUT"});
+          }catch(terminationError){
+            recordEasyWhisperDiagnosticEvent(w,{stage:"worker-termination",event:"failure",code:"WORKER_TERMINATE_FAILED",message:terminationError && terminationError.message});
+          }
           rejectEasyWhisperWorkerPending(w,"EasyWhisper worker module bootstrap timed out.");
           return;
         }
 
         settled = true;
+        clearRequestTimers();
         clearWorkerReadyWait();
         workerPendingRef.current.delete(id);
+        terminateTimedOutTargetWorker(
+          "RUN_INACTIVITY_TIMEOUT",
+          "EasyWhisper worker terminated after its inactivity deadline."
+        );
         const stage=timeoutInfo.lastProgress&&timeoutInfo.lastProgress.phase?" Last reported stage: "+timeoutInfo.lastProgress.phase+".":" No progress stage was reported.";
         const error=new Error("No worker progress for "+Math.ceil(timeoutInfo.silentMs/1000)+" seconds ("+String(type||"request")+" silence watchdog, "+Math.round(inactivityMs/1000)+"-second limit)."+stage+" This is a timeout, not proof of a bad download. Last-stage details were saved for Easy Whisper Diagnostics.");
         error.clientTimeout=timeoutInfo;
         reject(error);
       };
-      let timer = setTimeout(onTimeout, inactivityMs);
+      const onOverallTimeout = ()=>{
+        if(settled || !overallTimeoutMs) return;
+
+        const now=Date.now();
+        const pending=workerPendingRef.current.get(id);
+        const startedAt=pending&&Number.isFinite(Number(pending.startedAt))
+          ? Number(pending.startedAt) : now;
+        const lastProgressAt=pending&&Number.isFinite(Number(pending.lastProgressAt))
+          ? Number(pending.lastProgressAt) : startedAt;
+
+        const timeoutInfo={
+          capturedAt:new Date(now).toISOString(),
+          requestType:String(type||"unknown"),
+          timeoutPurpose:timeoutPolicy ? String(timeoutPolicy.purpose||"").slice(0,80) : null,
+          timeoutKind:"overall-deadline",
+          watchdogMs:inactivityMs,
+          inactivityWatchdogMs:inactivityMs,
+          overallDeadlineMs:overallTimeoutMs,
+          elapsedMs:Math.max(0,now-startedAt),
+          silentMs:Math.max(0,now-lastProgressAt),
+          progressCount:pending&&Number.isFinite(Number(pending.progressCount))
+            ? Number(pending.progressCount) : 0,
+          lastProgress:pending&&pending.lastProgressSummary
+            ? pending.lastProgressSummary : null,
+          conclusion:"The bounded overall inference deadline expired. This is a request deadline, not proof of a corrupt model file or an ONNX execution error."
+        };
+
+        easyWhisperClientTimeoutRef.current=timeoutInfo;
+        setEasyWhisperDiagnosticReport(prev=>({
+          ...((prev&&typeof prev==="object")?prev:{}),
+          lastClientTimeout:timeoutInfo
+        }));
+
+        settled=true;
+        clearRequestTimers();
+        clearWorkerReadyWait();
+        workerPendingRef.current.delete(id);
+        terminateTimedOutTargetWorker(
+          "RUN_OVERALL_DEADLINE",
+          "EasyWhisper worker terminated after its overall inference deadline."
+        );
+
+        const deadlinePurpose = String(timeoutPolicy && timeoutPolicy.purpose || "");
+        const deadlineLabel = deadlinePurpose === "android-arm32-tiny-transcription"
+          ? "transcription" : "setup inference";
+        const deadlineSeconds = Math.round(overallTimeoutMs / 1000);
+        const error=new Error(
+          "EasyWhisper " + deadlineLabel + " reached its " +
+          deadlineSeconds + "-second overall deadline. " +
+          "No completed inference result arrived before the deadline; this does not " +
+          "establish that the model files are corrupt or that ONNX Runtime threw an error."
+        );
+        error.clientTimeout=timeoutInfo;
+        reject(error);
+      };
+
+      // Absolute deadline is registered first and is never re-armed by progress.
+      if(overallTimeoutMs > 0){
+        overallTimer=setTimeout(onOverallTimeout,overallTimeoutMs);
+      }
+      timer=setTimeout(onTimeout,inactivityMs);
       workerPendingRef.current.set(id, {
         type,
         worker: w,
@@ -13254,8 +13608,8 @@ if (easyLoadHistoryRef.current === null) {
           timer=setTimeout(onTimeout,Math.max(1,inactivityMs-(Date.now()-lastMeaningfulAt)));
           return true;
         },
-        resolve: (v)=>{ if(settled) return; settled=true; clearTimeout(timer); clearWorkerReadyWait(); resolve(v); },
-        reject:  (e)=>{ if(settled) return; settled=true; clearTimeout(timer); clearWorkerReadyWait(); reject(e); },
+        resolve: (v)=>{ if(settled) return; settled=true; clearRequestTimers(); clearWorkerReadyWait(); resolve(v); },
+        reject:  (e)=>{ if(settled) return; settled=true; clearRequestTimers(); clearWorkerReadyWait(); reject(e); },
         // Stall timeout for both load AND run: any progress message re-arms the
         // timer, so slow-but-alive work (big model downloads, long inference on
         // WASM) is never killed by a wall-clock cap. Only true silence trips it.
@@ -13318,7 +13672,7 @@ if (easyLoadHistoryRef.current === null) {
         }catch(e){
           if(!settled){
             settled=true;
-            clearTimeout(timer);
+            clearRequestTimers();
             clearWorkerReadyWait();
             workerPendingRef.current.delete(id);
             reject(e);
@@ -13364,9 +13718,17 @@ if (easyLoadHistoryRef.current === null) {
             workerReadyTimer=setTimeout(()=>{
               workerReadyTimer=null;
               if(settled || workerReadyRef.current.has(w)) return;
+              recordEasyWhisperDiagnosticEvent(w,{stage:"worker-ready-wait",event:"failure",code:"WORKER_READY_TIMEOUT",message:"Worker did not announce readiness within 30 seconds."});
               if(workerRef.current===w){
+                recordEasyWhisperDiagnosticEvent(w,{stage:"worker-termination",event:"start",code:"WORKER_READY_TIMEOUT"});
                 workerRef.current=null;
-                try{ w.terminate(); }catch(e){}
+                recordEasyWhisperDiagnosticEvent(w,{stage:"worker-reference",event:"cleanup",code:"WORKER_READY_TIMEOUT"});
+                try{
+                  w.terminate();
+                  recordEasyWhisperDiagnosticEvent(w,{stage:"worker-termination",event:"success",code:"WORKER_READY_TIMEOUT"});
+                }catch(terminationError){
+                  recordEasyWhisperDiagnosticEvent(w,{stage:"worker-termination",event:"failure",code:"WORKER_TERMINATE_FAILED",message:terminationError && terminationError.message});
+                }
               }
               const pending=workerPendingRef.current.get(id);
               if(pending && pending.worker===w){
@@ -13380,7 +13742,7 @@ if (easyLoadHistoryRef.current === null) {
           clearWorkerReadyWait();
           if(!settled){
             settled=true;
-            clearTimeout(timer);
+            clearRequestTimers();
             workerPendingRef.current.delete(id);
             reject(new Error("Could not wait for EasyWhisper worker readiness: "+String(e&&e.message||e)));
           }
@@ -13511,6 +13873,72 @@ if (easyLoadHistoryRef.current === null) {
     let cacheChecks=[];
     const partialTimings={};
     const pending=new Map();
+    const benchmarkWorkerDiagnostics={startedAt:null,totalEvents:0,events:[]};
+    const recordBenchmarkWorkerDiagnostic=(raw={})=>{
+      const now=performance.now();
+      const safeText=(value,limit=360)=>{
+        if(value===null || value===undefined) return null;
+        return String(value)
+          .replace(/https?:\/\/\S+/gi,"[url]")
+          .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi,"$1[redacted]")
+          .replace(/((?:authorization)\s*[=:]\s*)(?:Bearer\s+)?[^&\s]+/gi,"$1[redacted]")
+          .replace(/((?:access_token|refresh_token|token|secret|password|api[_-]?key)\s*[=:]\s*)[^&\s]+/gi,"$1[redacted]")
+          .slice(0,limit);
+      };
+      const numberOrNull=value=>value===null || value===undefined || value==="" ? null : (Number.isFinite(Number(value)) ? Number(value) : null);
+      const byteCountOrNull=value=>{
+        if(value===null || value===undefined || value==="") return null;
+        if(typeof value!=="number" && typeof value!=="string") return null;
+        if(typeof value==="string" && !value.trim()) return null;
+        const number=Number(value);
+        return Number.isFinite(number) && number>=0
+          ? Math.min(Number.MAX_SAFE_INTEGER,Math.round(number)) : null;
+      };
+      const sequence=++benchmarkWorkerDiagnostics.totalEvents;
+      const event={
+        sequence,
+        capturedAt:new Date().toISOString(),
+        elapsedMs:benchmarkWorkerDiagnostics.startedAt===null ? 0 : Math.max(0,Math.round((now-benchmarkWorkerDiagnostics.startedAt)*10)/10),
+        workerElapsedMs:numberOrNull(raw.workerElapsedMs),
+        workerKind:"isolated-benchmark",
+        workerInstanceId:runId,
+        stage:safeText(raw.stage,80),
+        event:safeText(raw.event,32),
+        asset:safeText(raw.asset,100),
+        code:safeText(raw.code,80),
+        name:safeText(raw.name,80),
+        message:safeText(raw.message,360),
+        durationMs:numberOrNull(raw.durationMs),
+        loadedBytes:byteCountOrNull(raw.loadedBytes),
+        totalBytes:byteCountOrNull(raw.totalBytes)
+      };
+      benchmarkWorkerDiagnostics.events=benchmarkWorkerDiagnostics.events.concat([event]).slice(-120);
+      return event;
+    };
+    const benchmarkWorkerDiagnosticSnapshot=()=>({
+      schema:"rdt-easywhisper-benchmark-worker-diagnostics-v1",
+      workerKind:"isolated-benchmark",
+      workerInstanceId:runId,
+      timeline:{
+        events:benchmarkWorkerDiagnostics.events.slice(-120),
+        totalEvents:benchmarkWorkerDiagnostics.totalEvents,
+        droppedEvents:Math.max(0,benchmarkWorkerDiagnostics.totalEvents-benchmarkWorkerDiagnostics.events.length)
+      }
+    });
+    const terminateBenchmarkWorker=(code)=>{
+      const target=worker;
+      if(!target) return false;
+      worker=null;
+      recordBenchmarkWorkerDiagnostic({stage:"worker-termination",event:"start",code});
+      try{
+        target.terminate();
+        recordBenchmarkWorkerDiagnostic({stage:"worker-termination",event:"success",code});
+        return true;
+      }catch(terminationError){
+        recordBenchmarkWorkerDiagnostic({stage:"worker-termination",event:"failure",code:"WORKER_TERMINATE_FAILED",message:terminationError && terminationError.message});
+        return false;
+      }
+    };
     const heapBefore=(()=>{try{return Number.isFinite(Number(performance.memory&&performance.memory.usedJSHeapSize))?Number(performance.memory.usedJSHeapSize):null;}catch(e){return null;}})();
     const mark=(phase,note,extra={})=>{currentPhase=String(phase||"unknown");setEasyWhisperBenchmarkProgress({phase:currentPhase,note,...extra});};
     const failPending=(error)=>{
@@ -13531,7 +13959,7 @@ if (easyLoadHistoryRef.current === null) {
       if(activeStageReject){const rejectStage=activeStageReject;activeStageReject=null;rejectStage(error);}
       if(metadataTimer){clearTimeout(metadataTimer);metadataTimer=null;}
       if(metadataAudio){try{metadataAudio.pause();metadataAudio.removeAttribute("src");metadataAudio.load();}catch(e){} metadataAudio=null;}
-      if(worker){try{worker.terminate();}catch(e){} worker=null;}
+      terminateBenchmarkWorker("BENCHMARK_CANCELLED_OR_TIMEOUT");
       if(audioContext){try{const closing=audioContext.close();if(closing&&typeof closing.catch==="function")closing.catch(()=>{});}catch(e){} audioContext=null;}
       failPending(error);
     };
@@ -13611,9 +14039,21 @@ if (easyLoadHistoryRef.current === null) {
 
       if(RDT_CONNECT_EASYWHISPER_DISABLED) throw new Error("EasyWhisper is disabled in this offline build.");
  mark("worker-bootstrap","Starting an isolated EasyWhisper worker; no application worker is used…");
-      worker=new Worker("worker.js?v=2026-12-05-v51-r99-main-thread-ready-gate-mic-capture",{type:"module"});
+      benchmarkWorkerDiagnostics.startedAt=performance.now();
+      recordBenchmarkWorkerDiagnostic({stage:"worker-construction",event:"start",code:"BENCHMARK_WORKER_CONSTRUCTION"});
+      try{
+        worker=new Worker("worker.js?v=2026-12-21-v64-r99-local-origin-download-guard",{type:"module"});
+        recordBenchmarkWorkerDiagnostic({stage:"worker-construction",event:"success",code:"BENCHMARK_WORKER_CONSTRUCTION"});
+      }catch(workerConstructionError){
+        recordBenchmarkWorkerDiagnostic({stage:"worker-construction",event:"failure",code:"BENCHMARK_WORKER_CONSTRUCTOR_FAILED",name:workerConstructionError && workerConstructionError.name,message:workerConstructionError && workerConstructionError.message});
+        throw workerConstructionError;
+      }
       worker.onmessage=(event)=>{
         const message=event&&event.data||{};
+        if(message.type==="rdt-easywhisper-diagnostic-event"){
+          recordBenchmarkWorkerDiagnostic(message.diagnostic||{});
+          return;
+        }
         const entry=pending.get(message.id);
         if(!entry) return;
         if(message.type==="progress"){
@@ -13629,6 +14069,7 @@ if (easyLoadHistoryRef.current === null) {
       };
       worker.onerror=(event)=>{
         const error=new Error("Benchmark worker failed: "+String(event&&event.message||"module worker error").slice(0,400));
+        recordBenchmarkWorkerDiagnostic({stage:"worker-error",event:"failure",code:"BENCHMARK_WORKER_ERROR",message:event && event.message || "module worker error"});
         failPending(error);
       };
       const bootStarted=performance.now();
@@ -13784,6 +14225,7 @@ if (easyLoadHistoryRef.current === null) {
       const uniqueNormalizedOutputCount=new Set(normalizedOutputs).size;
       const allOutputsConsistent=normalizedOutputs.length===4&&uniqueNormalizedOutputCount===1;
       const runStatus=allFourNonEmpty&&allFourHaveTimings&&allFourHavePipelineEvidence&&allOutputsConsistent?"completed":usefulTexts.length?"completed-with-warnings":"failed-no-usable-transcription";
+      terminateBenchmarkWorker("BENCHMARK_COMPLETED");
       const report={
         schema:"rdt-easywhisper-benchmark-report-v1",
         objective:"transcription-performance",
@@ -13792,6 +14234,7 @@ if (easyLoadHistoryRef.current === null) {
         runId,
         status:runStatus,
         scope:{product:"RDT Voice",backend:"easywhisper",isolatedWorker:true,primaryApplicationWorkerTouched:false,modelDownloadsAllowed:false,runtimeAssetsMayUseNetwork:true,audioPersisted:false,transcriptPersisted:false},
+        workerBootstrapDiagnostics:benchmarkWorkerDiagnosticSnapshot(),
         suite:{name:"EasyWhisper Speed Benchmark",version:"1.0.0",profile:"short-clip-speed",audioLimitBytes:10*1024*1024,durationLimitSeconds:45,firstInferenceCount:1,warmInferenceCount:3},
         input:{language,languageLabel:languageName,audioDurationSeconds:Number(actualDurationSec.toFixed(3)),audioBytes:file.size,sampleRateHz:16000,channels:1,resamplingMethod,referenceProvided:!!easyWhisperBenchmarkReference.trim()},
         model:{id:modelId,revision:modelEntry.revision,requestedDevice:requestedDevice,requestedVariant:requestedVariant,resolvedLoadDevice:ready.device||null,effectiveDevice:model.effectiveDevice||ready.device||null,variant:lastLoad.variant||selectedProfile.variant||null,dtype:lastLoad.dtype||null,benchmarkFallbackFromDevice:lastLoad.benchmarkFallbackFromDevice||null,benchmarkFallbackReason:lastLoad.benchmarkFallbackReason||null,benchmarkFallbackError:lastLoad.benchmarkFallbackError||null,benchmarkFallbackCacheState:lastLoad.benchmarkFallbackCacheState||null,cacheChecks:cacheChecks.map(item=>({requestedDevice:item.requestedDevice,requestedVariant:item.requestedVariant,resolvedDevice:item.device,resolvedVariant:item.variant,adapterAvailable:item.status&&item.status.adapterAvailable!==undefined?item.status.adapterAvailable:null,adapterProbeReason:item.status&&item.status.adapterProbeReason||null,state:item.status&&item.status.state||"unknown",fullyCached:!!(item.status&&item.status.fullyCached),checkMs:Number(item.elapsedMs.toFixed(3))}))},
@@ -13820,6 +14263,7 @@ if (easyLoadHistoryRef.current === null) {
       if(worker&&!cancelled){
         try{const diagnosticResponse=await send("diagnostics",{}, {timeoutMs:5000});failureDiagnostic=diagnosticResponse&&diagnosticResponse.diagnostic||null;}catch(diagnosticError){}
       }
+      terminateBenchmarkWorker(wasTimedOut ? "BENCHMARK_TIMEOUT" : (wasCancelled ? "BENCHMARK_CANCELLED" : "BENCHMARK_FAILED"));
       let failureCategory="runtime-or-inference";
       if(wasTimedOut) failureCategory="worker-timeout";
       else if(wasCancelled) failureCategory="cancelled";
@@ -13832,6 +14276,7 @@ if (easyLoadHistoryRef.current === null) {
       const failureReport={
         schema:"rdt-easywhisper-benchmark-report-v1",objective:"transcription-performance",capturedAt,completedAt:new Date().toISOString(),runId,status:failureStatus,
         scope:{product:"RDT Voice",backend:"easywhisper",isolatedWorker:true,primaryApplicationWorkerTouched:false,modelDownloadsAllowed:false,runtimeAssetsMayUseNetwork:true,audioPersisted:false,transcriptPersisted:false},
+        workerBootstrapDiagnostics:benchmarkWorkerDiagnosticSnapshot(),
         model:{id:modelId,revision:selectedModelRevision},input:{language,languageLabel:language==="zh-TW"?"Taiwan Mandarin (zh-TW)":"English (en)",audioBytes:file.size},
         partialTimings:{...partialTimings},cacheChecks:cacheChecks.map(item=>({requestedDevice:item.requestedDevice,requestedVariant:item.requestedVariant,resolvedDevice:item.device,resolvedVariant:item.variant,adapterAvailable:item.status&&item.status.adapterAvailable!==undefined?item.status.adapterAvailable:null,adapterProbeReason:item.status&&item.status.adapterProbeReason||null,state:item.status&&item.status.state||"unknown",fullyCached:!!(item.status&&item.status.fullyCached)})),
         failure:{category:failureCategory,phase:currentPhase,name:String(error&&error.name||"Error"),message,code:error&&error.code||null},
@@ -13843,7 +14288,7 @@ if (easyLoadHistoryRef.current === null) {
       mark(failureStatus,message);
     }finally{
       if(hardTimer) clearTimeout(hardTimer);
-      if(worker){try{worker.terminate();}catch(e){} worker=null;}
+      terminateBenchmarkWorker("BENCHMARK_FINALIZE");
       if(audioContext){try{await audioContext.close();}catch(e){} audioContext=null;}
       pending.clear();
       easyWhisperBenchmarkRunRef.current=null;
@@ -15797,20 +16242,35 @@ if (easyLoadHistoryRef.current === null) {
         easyWhisperLoadedModelRef.current = modelId;
       }
 
-      setTransMetrics(prev=>({...prev,stage:"starting-inference",label:"Starting transcription",progress:15,note:"Sending "+(trimmed.length/16000/60).toFixed(1)+" min of audio to the transcription worker"}));
+      const transcriptionTimeoutProfile =
+        rdtShouldUseExtendedTinyValidationTimeout(
+          modelId,
+          easyWhisperDeviceForModel(modelId)
+        );
+      const slowTinyTranscriptionNotice = transcriptionTimeoutProfile
+        ? "This older Android ARM32 device may need several minutes; keep the app open."
+        : "";
+      setTransMetrics(prev=>({...prev,stage:"starting-inference",label:"Starting transcription",progress:15,note:"Sending "+(trimmed.length/16000/60).toFixed(1)+" min of audio to the transcription worker"+(slowTinyTranscriptionNotice ? ". "+slowTinyTranscriptionNotice : "")}));
+      const transcriptionTimeoutPolicy = transcriptionTimeoutProfile
+        ? {
+            inactivityTimeoutMs:600000,
+            overallTimeoutMs:900000,
+            purpose:"android-arm32-tiny-transcription"
+          }
+        : null;
 
       const resp = await workerCall("run", { audio: trimmed, language: rdtResolveEasyWhisperLanguage((function(l){let v=String(l||"").toLowerCase().replace(/[<|>]/g,"").replace(/\|/g,"").trim();let m=v.match(/[a-z]+(?:-[a-z]+)?/);return m?m[0]:"auto";})(lang)), skipSpeechGate: useOriginalAudio }, (msg)=>{
         if(!msg || transRunRef.current!==runId) return; // R80: stale event from a superseded run
         const ewAt=Date.now();
         if(msg.phase === "inference-start"){
-          setTransMetrics(prev=>({...prev,stage:"transcribing",label:"Transcription in progress",progress:15,note:msg.note||"Transcription in progress",batchIndex:Number(msg.batchIndex)||0,batchTotal:Math.max(1,Number(msg.batchTotal)||1),ewDetail:"",ewLastEventAt:ewAt}));
+          setTransMetrics(prev=>({...prev,stage:"transcribing",label:"Transcription in progress",progress:15,note:(msg.note||"Transcription in progress")+(slowTinyTranscriptionNotice ? " · "+slowTinyTranscriptionNotice : ""),batchIndex:Number(msg.batchIndex)||0,batchTotal:Math.max(1,Number(msg.batchTotal)||1),ewDetail:"",ewLastEventAt:ewAt}));
     
         }else if(msg.phase === "inference-progress"){
           const workerPct=Math.max(0,Math.min(99,Number(msg.progress)||0));
           const batchTotal=Math.max(1,Number(msg.batchTotal)||Number(transMetrics.batchTotal)||1);
           const batchIndex=Math.max(0,Math.min(batchTotal,Number(msg.batchIndex)||0));
           const pct=batchTotal>1 ? 15+Math.round((batchIndex/batchTotal)*84) : 15+Math.round(workerPct*0.84);
-          const note=msg.note || "Transcription in progress";
+          const note=(msg.note || "Transcription in progress")+(slowTinyTranscriptionNotice ? " · "+slowTinyTranscriptionNotice : "");
           setTransMetrics(prev=>({...prev,stage:"transcribing",label:"Transcription in progress",progress:Math.max(prev.progress||0,pct),note,batchIndex,batchTotal,ewDetail:"",ewLastEventAt:ewAt}));
 
         }else if(msg.phase === "fallback" && msg.note){
@@ -15821,7 +16281,7 @@ if (easyLoadHistoryRef.current === null) {
           // Any other real worker event still proves the worker is alive; it does not change the stage.
           setTransMetrics(prev=>({...prev,ewLastEventAt:ewAt}));
         }
-      }, 600000);
+      }, 600000, transcriptionTimeoutPolicy);
       if(transRunRef.current===runId) setTransMetrics(prev=>({...prev,stage:"finalizing",label:"Finalizing transcript",note:"",ewDetail:"",ewLastEventAt:Date.now()}));
 
       const offset = totalDurationRef.current;
@@ -16786,6 +17246,8 @@ async function startBatchRec(micStartAttempt){
         return;
       }
       const attemptId=++easyDownloadAttemptRef.current;
+      easyDownloadUiStartedAtRef.current=Date.now();
+      setEasyDownloadElapsedSeconds(0);
       const isCurrentAttempt=()=>easyDownloadAttemptRef.current===attemptId;
       const historyAttemptId=easyLoadHistoryRef.current.begin({attemptId,modelId});
       const updateLoadHistory=(patch,force)=>easyLoadHistoryRef.current.update(historyAttemptId,patch,force);
@@ -16821,7 +17283,7 @@ async function startBatchRec(micStartAttempt){
       } else if(easyDownloadStatus==="error" && easyDownloadModelId && easyDownloadModelId!==modelId && workerRef.current){
         // A failed model may have allocated memory before it reported the failure.
         // Replace that worker even when it never reached the fully-loaded state.
-        try{ if(typeof recreateWorkerRef.current==="function") recreateWorkerRef.current(); else {workerRef.current.terminate();workerRef.current=null;} }catch(e){}
+        try{ if(typeof recreateWorkerRef.current==="function") recreateWorkerRef.current(); else {const fallbackWorker=workerRef.current; if(terminateEasyWhisperWorkerWithDiagnostic(fallbackWorker,"MODEL_SWITCH_AFTER_DOWNLOAD_ERROR") && workerRef.current===fallbackWorker) workerRef.current=null;} }catch(e){}
       }
 setEasyDownloadModelId(modelId);
       setEasyDownloadStatus("downloading");
@@ -17560,13 +18022,22 @@ setEasyDownloadModelId(modelId);
                 ? STARTUP_CONNECT_IDLE_MS
                 : thresholdForStage(stage, diagnostic);
 
+              // A diagnostics RPC timeout only proves that the worker did
+              // not service that message before its short deadline. A busy
+              // worker may still be compiling WASM or initializing a session.
+              // Do not reject or recreate the model worker based on this probe.
+              // The load RPC's own inactivity watchdog and worker error handler
+              // remain responsible for genuine stalls and worker failures.
+              if (diagnosticError) {
+                scheduleStartupProbe(Math.max(5000, STARTUP_RECHECK_MS));
+                return;
+              }
+
               let recoveryReason = "";
               if (silenceMs >= stallThresholdMs) {
-                recoveryReason = diagnosticError
-                  ? "worker-diagnostic-unresponsive"
-                  : activeMatches
-                    ? "active-load-stage-stalled"
-                    : "load-not-active-in-worker";
+                recoveryReason = activeMatches
+                  ? "active-load-stage-stalled"
+                  : "load-not-active-in-worker";
               }
 
               if (!recoveryReason) {
@@ -17860,8 +18331,13 @@ setEasyDownloadModelId(modelId);
         setEasyDownloadFile(modelId === "onnx-community/whisper-large-v3-turbo"
           ? "Large v3 Turbo initialized — verifying CPU inference"
           : "Model loaded — checking inference");
-        const validationTimeoutMs = 120000; // Two-minute inactivity failsafe for one-second setup qualification.
-        await workerCall("run", {audio:new Float32Array(16000), language:"en"}, null, validationTimeoutMs);
+        // Ten-minute hard cap for the exact low-memory Android ARM32 Tiny/WASM profile.
+        const validationTimeoutProfile = rdtShouldUseExtendedTinyValidationTimeout(modelId, easyWhisperDeviceForModel(modelId));
+        const validationTimeoutMs = validationTimeoutProfile ? 600000 : 120000;
+        const validationTimeoutPolicy = validationTimeoutProfile
+          ? { overallTimeoutMs: 600000, purpose: "android-arm32-tiny-setup-validation" }
+          : null;
+        await workerCall("run", {audio:new Float32Array(16000), language:"en"}, null, validationTimeoutMs, validationTimeoutPolicy);
         if(!isCurrentAttempt()) return;
         setEasyWhisperLoadedModel(modelId);
         easyWhisperLoadedModelRef.current = modelId;
@@ -17890,7 +18366,7 @@ setEasyDownloadModelId(modelId);
         // Stop a failed/timed-out loader or self-test so it cannot keep consuming CPU/RAM.
         // Worker termination leaves successfully cached model files intact.
         if(setupStage !== "manifest lookup") {
-          try{ if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current(); else if(workerRef.current){workerRef.current.terminate();workerRef.current=null;} }catch(cancelError){}
+          try{ if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current(); else if(workerRef.current){const setupFallbackWorker=workerRef.current; if(terminateEasyWhisperWorkerWithDiagnostic(setupFallbackWorker,"SETUP_FAILURE_FALLBACK") && workerRef.current===setupFallbackWorker) workerRef.current=null;} }catch(cancelError){}
         }
         setEasyDownloadStatus("error");
         setEasyDownloadError(setupStage + " failed: " + message + (modelId === "onnx-community/whisper-large-v3-turbo"
@@ -17954,7 +18430,7 @@ setEasyDownloadModelId(modelId);
       const opts=options||{};
       const target=modelId || easyWhisperLoadedModel;
       if(!target || easyWhisperLoadedModel !== target){ if(!opts.silent) rdtToast("That model is not currently loaded in this tab."); return; }
-      try{ if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current(); else if(workerRef.current){workerRef.current.terminate();workerRef.current=null;} }catch(e){ console.warn("unload worker",e); }
+      try{ if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current(); else if(workerRef.current){const unloadFallbackWorker=workerRef.current; if(terminateEasyWhisperWorkerWithDiagnostic(unloadFallbackWorker,"MODEL_UNLOAD_FALLBACK") && workerRef.current===unloadFallbackWorker) workerRef.current=null;} }catch(e){ console.warn("unload worker",e); }
       setEasyWhisperLoadedModel("");
       easyWhisperLoadedModelRef.current = "";
       if(transcriptionBackend==="easywhisper") setActiveModelName("");
@@ -18003,10 +18479,34 @@ setEasyDownloadModelId(modelId);
 
     function rdtStatusTextKey(value){return String(value==null?"":value).replace(/[.…]+/g," ").replace(/[.\s]+$/g,"").replace(/\s+/g," ").trim().toLowerCase();}
     function easyDlStepLabel(){
-      if(easyDownloadStatus === "loading-cached") return "Preparing cached model in memory\u2026";
-      if(easyDownloadPhase === "preparing") return easyDownloadFile || "Setting up on your device\u2026";
-      if(easyDownloadPhase === "downloading") return tr("Downloading model");
-      return "Connecting to Hugging Face";
+      let label = easyDownloadStatus === "loading-cached"
+        ? "Preparing cached model in memory\u2026"
+        : easyDownloadPhase === "preparing"
+          ? (easyDownloadFile || "Setting up on your device\u2026")
+          : easyDownloadPhase === "downloading"
+            ? tr("Downloading model")
+            : "Connecting to Hugging Face";
+
+      const activeLoad = easyDownloadStatus === "downloading" ||
+        easyDownloadStatus === "loading-cached";
+      const initializing = activeLoad &&
+        (easyDownloadStatus === "loading-cached" || easyDownloadPhase === "preparing");
+      const slowArm32Tiny = initializing &&
+        easyDownloadModelId === "onnx-community/whisper-tiny" &&
+        rdtShouldUseExtendedTinyValidationTimeout(
+          easyDownloadModelId,
+          easyWhisperDeviceForModel(easyDownloadModelId)
+        );
+
+      if(!slowArm32Tiny) return label;
+
+      const elapsed = Math.max(0,Number(easyDownloadElapsedSeconds)||0);
+      const elapsedText = Math.floor(elapsed/60) + "m " +
+        String(Math.floor(elapsed%60)).padStart(2,"0") + "s";
+
+      return label +
+        " · Older low-memory Android ARM32 devices may need several minutes; " +
+        "keep this tab open (" + elapsedText + " elapsed).";
     }
     // One progress view for every place a download is shown (settings, modal),
     // so the numbers can never disagree. All values are real bytes from the worker.
@@ -18048,7 +18548,7 @@ setEasyDownloadModelId(modelId);
       clearPendingMicAfterLoadIntent();
       try{
         if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current();
-        else if(workerRef.current){ workerRef.current.terminate(); workerRef.current=null; }
+        else if(workerRef.current){ const cancelFallbackWorker=workerRef.current; if(terminateEasyWhisperWorkerWithDiagnostic(cancelFallbackWorker,"LOAD_CANCEL_FALLBACK") && workerRef.current===cancelFallbackWorker) workerRef.current=null; }
       }catch(e){ console.warn("[easywhisper] cancel did not cleanly replace worker",e); }
       setShowEasyDownloadModal(false);
       setEasyDownloadStatus("idle");
@@ -18770,7 +19270,7 @@ setEasyDownloadModelId(modelId);
       const databases=await indexedDB.databases();
       const modelDatabases=databases.filter(db=>db.name&&db.name.startsWith("transformers"));
       // Stop the active inference worker before deleting cached model resources.
-      try{ if(workerRef.current){ workerRef.current.terminate(); workerRef.current = null; } }catch(e){}
+      try{ if(workerRef.current){ const cacheClearWorker=workerRef.current; if(terminateEasyWhisperWorkerWithDiagnostic(cacheClearWorker,"CACHE_CLEAR") && workerRef.current===cacheClearWorker) workerRef.current=null; } }catch(e){}
       await new Promise(resolve=>setTimeout(resolve,150));
       for(const name of cacheNames){
         const removed=await caches.delete(name);
@@ -20809,7 +21309,7 @@ setEasyDownloadModelId(modelId);
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev13-alpha-r99-v63-settings-privacy-i18n-20261206-222358-9fd1c324a5",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
@@ -21931,6 +22431,7 @@ setEasyDownloadModelId(modelId);
                 React.createElement("input", {type:"file", multiple:true, accept:"audio/*,.wav,.mp3,.m4a,.mp4,.aac,.ogg,.oga,.opus,.webm,.flac,.wma", ref:audioFileInputRef, style:{display:"none"}, onChange:(e)=>{ if(e.target.files){ enqueueAudioFiles(e.target.files); } e.target.value=""; }})
               ),
                                 transcriptionBackend === "easywhisper" && rdtFirefoxSlowNote(),
+                                transcriptionBackend === "easywhisper" && rdtLowPowerGpuActive && React.createElement(RdtLowPowerGpuNote),
                                 silenceNoteOn && React.createElement("div", {className:"rdt-silence-note", title:tr("AirPods and far-field mics pick up silence as noise; Whisper may hallucinate words from it.")},
                                   React.createElement("svg", {width:"11",height:"11",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:"2"},
                                     React.createElement("path",{d:"M12 9v4"}),
@@ -22154,7 +22655,7 @@ setEasyDownloadModelId(modelId);
         dev && React.createElement("a", {href:"https://github.com/RolanDorisTech/rdt-voice",target:"_blank",rel:"noopener noreferrer",style:{position:"relative",display:"inline-block",textDecoration:"none",cursor:"pointer"},title:"RDT Voice on GitHub", style:{fontSize:"13px",opacity:0.55,letterSpacing:"0.03em",fontWeight:500,color:"#DADADA", textDecoration:"none"}, className:"rdt-builtby"},tr("Built by Rolan & Doris Tech")),
                                             React.createElement("div", {style:{margin:"6px auto 0", paddingLeft:"12px", paddingRight:"12px", maxWidth:"720px", display:"flex", flexDirection:"column", gap:"3px"}},
                                                                 React.createElement("div", {className:"mono rdt-footer-tag", style:{fontSize:"10px", opacity:0.32, letterSpacing:"0.12em", lineHeight:"1.5"}},
-                                                                  React.createElement("span", {className:"rdt-footer-tag-text"},tr("– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –"))),
+                                                                  React.createElement("span", {className:"rdt-footer-tag-text"},"– ",tr("LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL")," –")),
                                                                 React.createElement("div", {style:{fontSize:"9.5px", opacity:0.42, color:"#B8B8B8", lineHeight:"1.5", textWrap:"balance", maxWidth:"680px", margin:"0 auto", marginBottom:"14px", userSelect:"text", WebkitUserSelect:"text", cursor:"text"}},tr("Audio stays on your device unless you explicitly point the backend at a remote host."),
                                                                   React.createElement("br"),
                                                                   "RDT Voice v0.2+ is source-available under ",
@@ -23790,13 +24291,21 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     schema:"rdt-easywhisper-diagnostic-report-v1",
                     capturedAt:new Date().toISOString(),
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev13-alpha-r99-v63-settings-privacy-i18n-20261206-222358-9fd1c324a5",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
-                    loadUi:{modelId:easyDownloadModelId||null,status:String(easyDownloadStatus||"idle"),phase:String(easyDownloadPhase||"idle"),progressPct:Number.isFinite(Number(easyDownloadPct))?Math.max(0,Math.min(100,Number(easyDownloadPct))):null,loadedBytes:Number.isFinite(Number(easyDownloadLoadedBytes))?Number(easyDownloadLoadedBytes):null,totalBytes:Number.isFinite(Number(easyDownloadTotalBytes))?Number(easyDownloadTotalBytes):null,stalled:!!easyDownloadStalled,errorPresent:!!easyDownloadError},
+                    app:{htmlBuild:"dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    loadUi:{modelId:easyDownloadModelId||null,status:String(easyDownloadStatus||"idle"),phase:String(easyDownloadPhase||"idle"),progressPct:Number.isFinite(Number(easyDownloadPct))?Math.max(0,Math.min(100,Number(easyDownloadPct))):null,loadedBytes:Number.isFinite(Number(easyDownloadLoadedBytes))?Number(easyDownloadLoadedBytes):null,totalBytes:Number.isFinite(Number(easyDownloadTotalBytes))?Number(easyDownloadTotalBytes):null,stalled:!!easyDownloadStalled,elapsedSeconds:Number(easyDownloadElapsedSeconds)||0,slowDeviceProfile:!!(easyDownloadModelId==="onnx-community/whisper-tiny" && rdtShouldUseExtendedTinyValidationTimeout(easyDownloadModelId,easyWhisperDeviceForModel(easyDownloadModelId))),errorPresent:!!easyDownloadError},
                     loadAttempts:easyLoadHistoryRef.current.snapshot(),
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
                     storage:null,
                     worker:null,
                     workerRequest:null,
+                    diagnosticsV2:{
+                      schema:"rdt-easywhisper-diagnostic-report-v2",
+                      timeline:{
+                        events:easyWhisperDiagnosticTimelineRef.current.slice(-120),
+                        totalEvents:easyWhisperDiagnosticSequenceRef.current,
+                        droppedEvents:Math.max(0,easyWhisperDiagnosticSequenceRef.current-easyWhisperDiagnosticTimelineRef.current.length)
+                      }
+                    },
                     previousWorkerFailure:easyWhisperDiagnosticReport&&easyWhisperDiagnosticReport.workerFailure||null,
                     preflight:easyWhisperDiagnosticReport&&easyWhisperDiagnosticReport.preflight||null,
                     lastClientTimeout:easyWhisperClientTimeoutRef.current||easyWhisperDiagnosticReport&&easyWhisperDiagnosticReport.lastClientTimeout||null,
@@ -23816,37 +24325,294 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                   report.diagnosticRunStartedAt=report.capturedAt;
                   // The isolated decoder baseline is part of Run Diagnostics, not a separate UI action.
                   // Skip it while inference is active so it cannot compete for the same mobile CPU.
-                  if(isRecRef.current || transcriptionActiveRef.current || isTrans || micStartInFlightRef.current || isMicStarting || isWarming || workerPendingRef.current.size>0 || !!report.app.uiLoadedModel || nav.onLine===false){
+                  /* RDT_MODEL_ORIGIN_POLICY_START */
+function rdtModelDownloadsBlockedForOrigin(rawOrigin) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawOrigin || ""));
+  } catch {
+    return true;
+  }
+
+  if (parsed.protocol !== "https:") return true;
+
+  let hostname = String(parsed.hostname || "").toLowerCase().replace(/\.$/, "");
+  if (hostname.startsWith("[") && hostname.endsWith("]")) {
+    hostname = hostname.slice(1, -1);
+  }
+  if (!hostname) return true;
+
+  // Preserve HTTPS Tailscale MagicDNS hostnames.
+  if (hostname.endsWith(".ts.net") || hostname.endsWith(".tailscale.net")) {
+    return false;
+  }
+
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "localhost.localdomain"
+  ) return true;
+
+  const localSuffixes = [
+    ".local", ".lan", ".internal", ".home.arpa", ".test", ".home"
+  ];
+  if (localSuffixes.some(suffix =>
+    hostname === suffix.slice(1) || hostname.endsWith(suffix)
+  )) return true;
+
+  function blockedIPv4(value) {
+    const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
+    if (!match) return false;
+    const octets = match.slice(1).map(Number);
+    if (octets.some(number =>
+      !Number.isInteger(number) || number < 0 || number > 255
+    )) return true;
+
+    const [a, b] = octets;
+
+    // Keep the HTTPS Tailscale CGNAT range 100.64.0.0/10 available.
+    if (a === 100 && b >= 64 && b <= 127) return false;
+
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    );
+  }
+
+  if (hostname.includes(":")) {
+    if (
+      hostname === "::" ||
+      hostname === "::1" ||
+      /^(fc|fd)/.test(hostname) ||
+      /^fe[89ab]/.test(hostname) ||
+      /^fec/i.test(hostname)
+    ) return true;
+
+    if (hostname.startsWith("::ffff:")) {
+      const tail = hostname.slice("::ffff:".length);
+      if (tail.includes(".")) {
+        if (blockedIPv4(tail)) return true;
+      } else {
+        const fields = tail.split(":");
+        if (
+          fields.length === 2 &&
+          /^[0-9a-f]{1,4}$/i.test(fields[0]) &&
+          /^[0-9a-f]{1,4}$/i.test(fields[1])
+        ) {
+          const high = parseInt(fields[0], 16);
+          const low = parseInt(fields[1], 16);
+          const mapped = [
+            high >> 8, high & 255, low >> 8, low & 255
+          ].join(".");
+          if (blockedIPv4(mapped)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  if (/^\d+(?:\.\d+){3}$/.test(hostname)) {
+    return blockedIPv4(hostname);
+  }
+
+  // Single-label hostnames are local/intranet names.
+  if (!hostname.includes(".")) return true;
+
+  return false;
+}
+/* RDT_MODEL_ORIGIN_POLICY_END */
+const _rdtProbeOriginBlocked = rdtModelDownloadsBlockedForOrigin(location.origin);
+if(isRecRef.current || transcriptionActiveRef.current || isTrans || micStartInFlightRef.current || isMicStarting || isWarming || workerPendingRef.current.size>0 || !!report.app.uiLoadedModel || nav.onLine===false || _rdtProbeOriginBlocked){
                     report.decoderProbeCapturedAt=new Date().toISOString();
-                    const _rdtProbeSkipStatus=nav.onLine===false?"skipped-offline":(isRecRef.current?"skipped-recording-active":(report.app.uiLoadedModel?"skipped-model-already-loaded":"skipped-active-worker-job"));
-                    const _rdtProbeSkipMessage=nav.onLine===false?"Skipped because the browser reports offline; the diagnostic probe depends on remote test assets and should not block offline use.":(isRecRef.current?"Skipped because the microphone is currently recording; do not run a second decoder session alongside capture.":(report.app.uiLoadedModel?"Skipped because an EasyWhisper model is already loaded; creating a second decoder session could consume scarce memory on this device.":"The isolated decoder test was skipped because transcription/worker work is active. Run diagnostics again after the operation finishes."));
+                    const _rdtProbeSkipStatus=_rdtProbeOriginBlocked?"skipped-untrusted-origin":(nav.onLine===false?"skipped-offline":(isRecRef.current?"skipped-recording-active":(report.app.uiLoadedModel?"skipped-model-already-loaded":"skipped-active-worker-job")));
+                    const _rdtProbeSkipMessage=_rdtProbeOriginBlocked?"The decoder probe was skipped because this page origin is not eligible for remote Hugging Face model downloads. Cached local inference is not disabled.":(nav.onLine===false?"Skipped because the browser reports offline; the diagnostic probe depends on remote test assets and should not block offline use.":(isRecRef.current?"Skipped because the microphone is currently recording; do not run a second decoder session alongside capture.":(report.app.uiLoadedModel?"Skipped because an EasyWhisper model is already loaded; creating a second decoder session could consume scarce memory on this device.":"The isolated decoder test was skipped because transcription/worker work is active. Run diagnostics again after the operation finishes.")));
                     report.decoderProbe={schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:report.decoderProbeCapturedAt,result:{status:_rdtProbeSkipStatus,message:_rdtProbeSkipMessage}};
+report.decoderProbeHostDiagnosticsV2={
+  schema:"rdt-easywhisper-decoder-probe-host-diagnostics-v2",
+  workerKind:"decoder-probe-host",
+  timeline:{
+    events:[{
+      sequence:1,capturedAt:new Date().toISOString(),elapsedMs:0,
+      workerKind:"decoder-probe-host",stage:"probe",event:"skipped",
+      code:_rdtProbeSkipStatus,message:_rdtProbeSkipMessage
+    }],
+    totalEvents:1,droppedEvents:0
+  }
+};
                   }else{
                     let probeWorker=null;
+                    const probeHostStartedAt=performance.now();
+                    const probeHostEvents=[];
+                    let probeHostSequence=0;
+                    const recordProbeHostEvent=(stage,event,details={})=>{
+                      const safeText=(value,limit=500)=>{
+                        if(value===null || value===undefined) return null;
+                        return String(value)
+                          .replace(/https?:\/\/\S+/gi,"[url]")
+                          .replace(/((?:authorization|access_token|token|secret|password)=)[^&\s]+/gi,"$1[redacted]")
+                          .slice(0,limit);
+                      };
+                      const eventRecord={
+                        sequence:++probeHostSequence,
+                        capturedAt:new Date().toISOString(),
+                        elapsedMs:Math.max(0,Math.round((performance.now()-probeHostStartedAt)*10)/10),
+                        workerKind:"decoder-probe-host",
+                        stage:safeText(stage,80),
+                        event:safeText(event,32),
+                        code:safeText(details.code,100),
+                        name:safeText(details.name,80),
+                        message:safeText(details.message,500),
+                        messageType:safeText(details.messageType,40),
+                        resultStatus:safeText(details.resultStatus,80)
+                      };
+                      probeHostEvents.push(eventRecord);
+                      if(probeHostEvents.length>120) probeHostEvents.shift();
+                    };
+                    const probeHostDiagnosticSnapshot=()=>({
+                      schema:"rdt-easywhisper-decoder-probe-host-diagnostics-v2",
+                      workerKind:"decoder-probe-host",
+                      timeline:{
+                        events:probeHostEvents.slice(-120),
+                        totalEvents:probeHostSequence,
+                        droppedEvents:Math.max(0,probeHostSequence-probeHostEvents.length)
+                      }
+                    });
+                    const terminateProbeWorker=reason=>{
+                      if(!probeWorker) return;
+                      const target=probeWorker;
+                      recordProbeHostEvent("worker-termination","start",{code:reason});
+                      try{
+                        target.terminate();
+                        recordProbeHostEvent("worker-termination","success",{code:reason});
+                      }catch(error){
+                        recordProbeHostEvent("worker-termination","failure",{
+                          code:"PROBE_WORKER_TERMINATE_FAILED",
+                          name:error&&error.name,
+                          message:error&&error.message
+                        });
+                      }
+                      probeWorker=null;
+                    };
+                    recordProbeHostEvent("probe-run","start",{code:"DECODER_PROBE_HOST_STARTED"});
                     try{
                       report.decoderProbe=await new Promise(resolve=>{
                         let settled=false;let timeoutId=null;
-                        const finish=value=>{if(settled)return;settled=true;if(timeoutId!==null)clearTimeout(timeoutId);decoderProbeInFlightRef.current=false;try{if(probeWorker)probeWorker.terminate();}catch(e){}resolve(value);};
+                        const finish=value=>{
+  if(settled) return;
+  settled=true;
+  if(timeoutId!==null) clearTimeout(timeoutId);
+  decoderProbeInFlightRef.current=false;
+  recordProbeHostEvent("probe-finish","settled",{
+    code:"DECODER_PROBE_HOST_SETTLED",
+    resultStatus:value&&value.result&&value.result.status||null
+  });
+  terminateProbeWorker("PROBE_FINISH");
+  resolve(value);
+};
                         decoderProbeInFlightRef.current=true;
-                        timeoutId=setTimeout(()=>finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-watchdog-timeout",message:"Decoder probe exceeded 180 seconds; this does not imply a memory limit."}}),180000);
+                        timeoutId=setTimeout(()=>{
+  recordProbeHostEvent("watchdog","timeout",{code:"PROBE_HOST_WATCHDOG_TIMEOUT"});
+  finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-watchdog-timeout",message:"Decoder probe exceeded 180 seconds; this does not imply a memory limit."}});
+},180000);
                         try{
                           if(RDT_CONNECT_EASYWHISPER_DISABLED){finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"skipped-connect-offline",message:"EasyWhisper is disabled in this offline build."}});return;}
- probeWorker=new Worker(new URL("./rdt-easywhisper-decoder-probe-worker.js",location.href),{type:"module"});
-                          probeWorker.onmessage=event=>{const msg=event&&event.data||{};if(msg.type==="done"&&msg.report)finish(msg.report);else if(msg.type==="fatal")finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-worker-fatal",error:msg.error||null}});};
-                          probeWorker.onerror=event=>finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-worker-error",error:{message:String(event&&event.message||"Probe worker failed").slice(0,600)}}});
-                          probeWorker.postMessage({type:"run"});
-                        }catch(e){finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-start-failed",error:{name:e&&e.name||"Error",message:String(e&&e.message||e).slice(0,800)}}});}
+ recordProbeHostEvent("worker-construction","start",{code:"PROBE_WORKER_CONSTRUCTION"});
+try{
+  probeWorker=new Worker(new URL("./rdt-easywhisper-decoder-probe-worker.js?v=2026-12-21-v64-r99-local-origin-download-guard",location.href),{type:"module"});
+  recordProbeHostEvent("worker-construction","success",{code:"PROBE_WORKER_CONSTRUCTED"});
+}catch(constructionError){
+  recordProbeHostEvent("worker-construction","failure",{
+    code:"PROBE_WORKER_CONSTRUCTOR_FAILED",
+    name:constructionError&&constructionError.name,
+    message:constructionError&&constructionError.message
+  });
+  throw constructionError;
+}
+                          probeWorker.onmessage=event=>{
+  const msg=event&&event.data||{};
+  if(msg.type==="done"&&msg.report){
+    recordProbeHostEvent("worker-message","done",{code:"PROBE_WORKER_REPORT_RECEIVED",messageType:msg.type});
+    finish(msg.report);
+  }else if(msg.type==="fatal"){
+    recordProbeHostEvent("worker-message","fatal",{
+      code:"PROBE_WORKER_FATAL_RECEIVED",
+      messageType:msg.type,
+      message:msg.error&&msg.error.message||null
+    });
+    finish({
+      schema:"rdt-easywhisper-ort-decoder-probe-v1",
+      capturedAt:new Date().toISOString(),
+      result:{status:"probe-worker-fatal",error:msg.error||null},
+      diagnosticsV2:msg.diagnosticsV2||null
+    });
+  }else if(msg.type==="stage"){
+    recordProbeHostEvent(
+      safeText(msg.stage,80)||"worker-stage",
+      "received",
+      {
+        code:"PROBE_WORKER_STAGE_RECEIVED",
+        messageType:msg.type,
+        message:msg.message||null
+      }
+    );
+  }else{
+    recordProbeHostEvent("worker-message","unexpected",{
+      code:"PROBE_WORKER_UNEXPECTED_MESSAGE",
+      messageType:msg.type||"unknown"
+    });
+  }
+};
+                          probeWorker.onerror=event=>{
+  recordProbeHostEvent("worker-error","failure",{
+    code:"PROBE_WORKER_RUNTIME_ERROR",
+    message:event&&event.message||"Probe worker failed"
+  });
+  finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-worker-error",error:{message:String(event&&event.message||"Probe worker failed").slice(0,600)}}});
+};
+                          recordProbeHostEvent("worker-message","post-start",{code:"PROBE_RUN_POST_START"});
+try{
+  probeWorker.postMessage({type:"run"});
+  recordProbeHostEvent("worker-message","post-success",{code:"PROBE_RUN_POSTED"});
+}catch(postError){
+  recordProbeHostEvent("worker-message","post-failure",{
+    code:"PROBE_RUN_POST_FAILED",
+    name:postError&&postError.name,
+    message:postError&&postError.message
+  });
+  throw postError;
+}
+                        }catch(e){
+  recordProbeHostEvent("probe-start","failure",{
+    code:"PROBE_START_FAILED",
+    name:e&&e.name,
+    message:e&&e.message||e
+  });
+  finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-start-failed",error:{name:e&&e.name||"Error",message:String(e&&e.message||e).slice(0,800)}}});
+}
                       });
                     }catch(e){
                       decoderProbeInFlightRef.current=false;
-                      try{if(probeWorker)probeWorker.terminate();}catch(ignore){}
+                      terminateProbeWorker("OUTER_ERROR");
                       report.decoderProbe={schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"probe-start-failed",error:{name:e&&e.name||"Error",message:String(e&&e.message||e).slice(0,800)}}};
                     }
                     report.decoderProbeCapturedAt=report.decoderProbe&&report.decoderProbe.capturedAt||new Date().toISOString();
+report.decoderProbeHostDiagnosticsV2=probeHostDiagnosticSnapshot();
                   }
                   report.microphoneStartGuardAfterDiagnostic={capturedAt:new Date().toISOString(),micStartInFlight:!!micStartInFlightRef.current,micStartAttempt:Number(micStartAttemptRef.current)||0,transcriptionActive:!!transcriptionActiveRef.current,isRecording:!!isRecRef.current,isMicStarting:!!isMicStarting,isWarming:!!isWarming,workerJobsPending:workerPendingRef.current.size,decoderProbeInFlight:!!decoderProbeInFlightRef.current,audit:{counts:{...micStartGuardAuditRef.current.counts},events:micStartGuardAuditRef.current.events.slice(-32),lastEvent:micStartGuardAuditRef.current.lastEvent||null},warmupPolicy:{...micWarmupPolicyRef.current}};
                   report.completedAt=new Date().toISOString();
                   report.elapsedMs=Math.max(0,Date.parse(report.completedAt)-Date.parse(report.capturedAt||report.diagnosticRunStartedAt||report.completedAt));
+                  report.diagnosticsV2={
+                    schema:"rdt-easywhisper-diagnostic-report-v2",
+                    timeline:{
+                      events:easyWhisperDiagnosticTimelineRef.current.slice(-120),
+                      totalEvents:easyWhisperDiagnosticSequenceRef.current,
+                      droppedEvents:Math.max(0,easyWhisperDiagnosticSequenceRef.current-easyWhisperDiagnosticTimelineRef.current.length)
+                    }
+                  };
                   setEasyWhisperDiagnosticReport(prev=>{
                     const current=(prev&&typeof prev==="object")?prev:{};
                     const currentFailure=current.workerFailure||null;
@@ -23892,7 +24658,7 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     rdtToast("Preflight passed; model is ready");
                   }catch(e){
                     if(mid === "onnx-community/whisper-large-v3-turbo"){
-                      try{ if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current(); else if(workerRef.current){workerRef.current.terminate();workerRef.current=null;} }catch(cancelError){}
+                      try{ if(typeof recreateWorkerRef.current === "function") recreateWorkerRef.current(); else if(workerRef.current){const preflightFallbackWorker=workerRef.current; if(terminateEasyWhisperWorkerWithDiagnostic(preflightFallbackWorker,"PREFLIGHT_FAILURE_FALLBACK") && workerRef.current===preflightFallbackWorker) workerRef.current=null;} }catch(cancelError){}
                     }
                     setEasyWhisperLoadedModel("");setActiveModelName("");
                     if(e&&e.clientTimeout) easyWhisperClientTimeoutRef.current=e.clientTimeout;
@@ -24219,8 +24985,8 @@ React.createElement("div", {className:"rdt-up-current-version mono",role:"note",
                                  ),
 React.createElement("div", {className:"rdt-up-html-build mono",role:"note",style:{marginTop:"10px",padding:"8px 10px",borderRadius:"8px",background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",fontSize:"10px",lineHeight:"1.55",color:"#B7C7D2",overflowWrap:"anywhere"}},
     React.createElement("div", {className:"opacity-55 tracking-widest font-bold",style:{fontSize:"9px"}},tr("HTML BUILD")),
-    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v63-settings-privacy-i18n-20261206-222358-9fd1c324a5"),
-    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 6, 2026 · 10:23:58 PM CT")
+    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d"),
+    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 21, 2026 · 1:44:24 AM CT")
   ),
 updateInfo.kind === "behind" && React.createElement("div", {className:"rdt-up-body"},
                                    React.createElement("div", {style:{marginTop:"8px",lineHeight:"1.5"}}, "A newer release is available:"),

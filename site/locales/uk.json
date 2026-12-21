@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Відновлення стандартних налаштувань…",
   "Settings were not reset": "Налаштування не скинуто",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Завершіть запис або транскрибування та збережіть чи очистьте поточний текст перед скиданням налаштувань.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Спочатку локально • приватність у пріоритеті • вихідний код доступний • некомерційний",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Спочатку локально • приватність у пріоритеті • вихідний код доступний • некомерційний",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "Не вдалося повністю скинути налаштування. Перевірте дозволи браузера на зберігання даних і спробуйте ще раз.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "вкладення призначені для легкого копіювання та вставлення тексту й файлів у вікно чату AI. (експериментально)",
   "Automatically delete draft after inactivity": "Автоматично видаляти чернетку після періоду бездіяльності",
@@ -1530,5 +1530,7 @@
   "TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.": "TL;DR: Після вибраного періоду бездіяльності дані RDT Voice у цьому браузері видаляються; інші відкриті вкладки призупиняють скидання.",
   "TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.": "TL;DR: Видаляє дані RDT Voice у цьому браузері; завантажені моделі та локальний архів Connect можна видалити окремо за бажанням.",
   "TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again.": "TL;DR: Видаляє завантажені моделі EasyWhisper та їхній кеш Transformers; моделі можна завантажити знову.",
-  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Видаляє лише вибраний локальний архів записів Connect."
+  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Видаляє лише вибраний локальний архів записів Connect.",
+  "The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device.": "Високопродуктивний режим GPU не спрацював, тому RDT Voice перейшов на енергоощадний режим. Продуктивність залежить від пристрою.",
+  "Your browser is using an alternate graphics option. Transcription may take a little longer.": "Ваш браузер використовує альтернативний графічний режим. Транскрибування може тривати трохи довше."
 }

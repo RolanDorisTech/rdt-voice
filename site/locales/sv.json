@@ -1467,7 +1467,7 @@
   "Restoring defaults…": "Återställer standardinställningar…",
   "Settings were not reset": "Inställningarna återställdes inte",
   "Finish recording or transcription and save or clear the current transcript before resetting settings.": "Avsluta inspelningen eller transkriberingen och spara eller rensa den aktuella texten innan du återställer inställningarna.",
-  "– LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL –": "Lokalt först • integritet i fokus • källkod tillgänglig • icke-kommersiellt",
+  "LOCAL-FIRST • PRIVACY FOCUSED • SOURCE AVAILABLE • NON-COMMERCIAL": "Lokalt först • integritet i fokus • källkod tillgänglig • icke-kommersiellt",
   "Settings could not be fully reset. Check browser storage permissions and try again.": "Det gick inte att återställa alla inställningar. Kontrollera webbläsarens lagringsbehörigheter och försök igen.",
   "attachments are meant for easy copying and pasting of text and files into AI chatbox. (experimental)": "bilagor är avsedda för enkel kopiering och inklistring av text och filer i AI-chattfältet. (experimentell)",
   "Automatically delete draft after inactivity": "Ta bort utkast automatiskt efter inaktivitet",
@@ -1530,5 +1530,7 @@
   "TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.": "TL;DR: När den valda inaktivitetsperioden har gått raderas RDT Voice-data i den här webbläsaren; andra öppna flikar pausar återställningen.",
   "TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.": "TL;DR: Raderar RDT Voice-data i den här webbläsaren; nedladdade modeller och det lokala Connect-arkivet kan väljas bort separat.",
   "TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again.": "TL;DR: Tar bort nedladdade EasyWhisper-modeller och deras Transformers-cache; du kan ladda ned dem igen.",
-  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Tar endast bort det valda lokala Connect-inspelningsarkivet."
+  "TL;DR: Deletes only the selected local Connect recording archive.": "TL;DR: Tar endast bort det valda lokala Connect-inspelningsarkivet.",
+  "The high-performance GPU option failed, so RDT Voice switched to the low-power option. Performance varies by device.": "Det högpresterande GPU-alternativet misslyckades, så RDT Voice växlade till det strömsnålare alternativet. Prestandan varierar beroende på enhet.",
+  "Your browser is using an alternate graphics option. Transcription may take a little longer.": "Webbläsaren använder ett alternativt grafikläge. Transkriberingen kan ta lite längre tid."
 }

@@ -9,17 +9,26 @@ const htmlPath = path.resolve(__dirname, "../site/index.html");
 const source = fs.readFileSync(workerPath, "utf8");
 const html = fs.readFileSync(htmlPath, "utf8");
 
+const runtimeRoot =
+  'const RDT_OFFLINE_RUNTIME_ROOT = new URL("./assets/rdt-offline-runtime/", import.meta.url);';
+
 const transformersUrl =
-  'const TF_DIST = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/";';
+  'const TF_DIST = new URL("modern/", RDT_OFFLINE_RUNTIME_ROOT).href;';
 
 const dynamicImport =
-  'const { pipeline, env } = await import(TF_DIST + "transformers.min.js");';
+  '({ pipeline, env } = await import(TF_DIST + "transformers.min.js"));';
 
 const ortUrl =
-  'const ORT_WASM_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0-dev.20250409-89f8206ba4/dist/";';
+  'const ORT_WASM_DIST = new URL("modern/", RDT_OFFLINE_RUNTIME_ROOT).href;';
+
+const legacyLoader =
+  'const RDT_COMPAT_ORT_WASM_MODULE_URL = new URL("legacy/ort.wasm.min.js", RDT_OFFLINE_RUNTIME_ROOT).href;';
+
+const legacyBinary =
+  'const RDT_COMPAT_ORT_WASM_BINARY = new URL("legacy/ort-wasm.wasm", RDT_OFFLINE_RUNTIME_ROOT).href;';
 
 const expectedWorkerVersion =
-  "2026-12-05-v51-r99-main-thread-ready-gate-mic-capture";
+  "2026-12-21-v64-r99-local-origin-download-guard";
 
 const expectedWorkerUrl = "worker.js?v=" + expectedWorkerVersion;
 
@@ -30,18 +39,34 @@ function occurrences(value, pattern) {
   return value.split(pattern).length - 1;
 }
 
+assert.equal(occurrences(source, runtimeRoot), 1,
+  "Runtime root must resolve relative to the worker origin.");
+
 assert.equal(occurrences(source, transformersUrl), 1,
-  "Pinned Transformers.js 3.7.1 URL must remain unchanged.");
+  "Pinned Transformers.js 3.7.1 must use the same-origin modern runtime.");
+
+assert.equal(source.includes("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/"), false,
+  "Production Transformers.js must not depend on the old CDN URL.");
 
 assert.equal(occurrences(source, dynamicImport), 1,
   "Transformers.js must load exactly once using awaited dynamic import.");
 
 assert.equal(occurrences(source, ortUrl), 1,
-  "Pinned ONNX Runtime URL must remain unchanged.");
+  "Pinned ONNX Runtime must use the same-origin modern runtime.");
+
+assert.equal(source.includes("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0-dev.20250409-89f8206ba4/dist/"), false,
+  "Production modern ONNX Runtime must not depend on the old CDN URL.");
+
+assert.equal(occurrences(source, legacyLoader), 1,
+  "The legacy ORT Web 1.17.3 loader must remain on the local legacy path.");
+
+assert.equal(occurrences(source, legacyBinary), 1,
+  "The legacy ORT Web 1.17.3 WASM binary must remain on the local legacy path.");
 
 assert.equal(source.includes("import { pipeline, env } from "), false,
   "Static Transformers.js CDN import must not return.");
 
+assert.ok(source.indexOf(runtimeRoot) < source.indexOf(transformersUrl));
 assert.ok(source.indexOf(transformersUrl) < source.indexOf(dynamicImport));
 assert.ok(source.indexOf(dynamicImport) <
   source.indexOf("env.backends.onnx.wasm.wasmPaths = ORT_WASM_DIST;"));
@@ -61,7 +86,8 @@ assert.equal(occurrences(html, `new Worker("${expectedWorkerUrl}"`), 3,
 assert.equal(html.includes('new Worker("worker.js",'), false,
   "An unversioned worker constructor has returned.");
 
-console.log("PASS: pinned Transformers.js 3.7.1 and ONNX Runtime URLs");
+console.log("PASS: same-origin pinned Transformers.js and modern ONNX Runtime paths");
+console.log("PASS: preserved local legacy ORT Web 1.17.3 loader and WASM paths");
 console.log("PASS: awaited dynamic import; static import prohibited");
 console.log("PASS: existing ONNX configuration, WASM threading and caches");
 console.log(`PASS: worker diagnostic identity ${workerVersion[1]}`);

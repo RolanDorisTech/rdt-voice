@@ -1,10 +1,20 @@
 name: RDT Voice GitHub Pages
 
 on:
+  # RDT Voice is a static browser application. Validate web-source changes;
+  # publish only from main. Users receive updates by refreshing the website.
   push:
     branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/**"
+      - ".github/workflows/rdt-voice-pages.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/**"
+      - ".github/workflows/rdt-voice-pages.yml"
   workflow_dispatch:
 
 permissions:

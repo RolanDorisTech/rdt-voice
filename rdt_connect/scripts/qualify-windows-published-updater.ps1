@@ -115,6 +115,7 @@ $report = [ordered]@{
         last_ui_error = $null
         process_snapshot = @()
         app_process_id = $null
+        debug_argument_evidence = @()
     }
     cleanup_completed = $false
     failure = $null
@@ -445,6 +446,12 @@ function Wait-CdpTarget {
     }
 
     $processSnapshot = @(Get-AppProcessSnapshot)
+    $debugArgumentEvidence = @(Get-WebView2DebugArgumentEvidence)
+    $report.webview2.debug_argument_evidence = $debugArgumentEvidence
+    $debugArgumentJson = ConvertTo-Json -InputObject @($debugArgumentEvidence) -Compress -Depth 6
+    if ($debugArgumentJson.Length -gt 1200) {
+        $debugArgumentJson = $debugArgumentJson.Substring(0, 1200)
+    }
     $report.webview2.last_probe_errors = @($script:LastCdpProbeErrors)
     $report.webview2.last_endpoint_error = $script:LastCdpEndpointError
     $report.webview2.process_snapshot = $processSnapshot
@@ -461,7 +468,8 @@ function Wait-CdpTarget {
         "expected_marker=$ExpectedMarker; port=$script:DebugPort; " +
         "page_count=$($script:LastCdpTargetSummaries.Count); " +
         "targets=$candidateJson; probe_errors=$probeJson; " +
-        "processes=$processJson; endpoint_error=$script:LastCdpEndpointError"
+        "processes=$processJson; webview2_arguments=$debugArgumentJson; " +
+        "endpoint_error=$script:LastCdpEndpointError"
     )
 }
 
@@ -484,6 +492,25 @@ function Connect-Cdp {
     ) {
         throw "WEBVIEW2_EXPECTED_TARGET_SELECTED_WITHOUT_OPEN_SOCKET"
     }
+}
+
+function Get-OptionalObjectProperty {
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowNull()]
+        [object]$InputObject,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+    if ($null -eq $InputObject) {
+        return $null
+    }
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -eq $property) {
+        return $null
+    }
+    return $property.Value
 }
 
 function Invoke-CdpCommand {
@@ -534,11 +561,18 @@ function Invoke-CdpCommand {
         $messageText = [System.Text.Encoding]::UTF8.GetString($stream.ToArray())
         $stream.Dispose()
         $message = $messageText | ConvertFrom-Json
-        if ($null -ne $message.id -and [int]$message.id -eq $id) {
-            if ($null -ne $message.error) {
-                throw "WEBVIEW2_CDP_ERROR: $($message.error.message)"
+        $messageId = Get-OptionalObjectProperty -InputObject $message -Name "id"
+        if ($null -ne $messageId -and [int]$messageId -eq $id) {
+            $cdpError = Get-OptionalObjectProperty -InputObject $message -Name "error"
+            if ($null -ne $cdpError) {
+                $errorMessage = Get-OptionalObjectProperty -InputObject $cdpError -Name "message"
+                throw "WEBVIEW2_CDP_ERROR: $errorMessage"
             }
-            return $message.result
+            $result = Get-OptionalObjectProperty -InputObject $message -Name "result"
+            if ($null -eq $result) {
+                throw "WEBVIEW2_CDP_RESULT_MISSING"
+            }
+            return $result
         }
     }
 }
@@ -550,10 +584,16 @@ function Invoke-AppJavaScript {
         returnByValue = $true
         awaitPromise = $true
     }
-    if ($null -ne $reply.exceptionDetails) {
-        throw "APP_JAVASCRIPT_EXCEPTION: $($reply.exceptionDetails.text)"
+    $exceptionDetails = Get-OptionalObjectProperty -InputObject $reply -Name "exceptionDetails"
+    if ($null -ne $exceptionDetails) {
+        $exceptionText = Get-OptionalObjectProperty -InputObject $exceptionDetails -Name "text"
+        throw "APP_JAVASCRIPT_EXCEPTION: $exceptionText"
     }
-    return $reply.result.value
+    $result = Get-OptionalObjectProperty -InputObject $reply -Name "result"
+    if ($null -eq $result) {
+        throw "WEBVIEW2_CDP_EVALUATE_RESULT_MISSING"
+    }
+    return (Get-OptionalObjectProperty -InputObject $result -Name "value")
 }
 
 function Get-AppUiState {
@@ -655,6 +695,45 @@ function Find-AppProcesses {
     )
 }
 
+function Get-WebView2DebugArgumentEvidence {
+    try {
+        $snapshot = @(Get-AppProcessSnapshot)
+        $browserIds = @(
+            $snapshot |
+            Where-Object { $_.name -match '^(?i:msedgewebview2\.exe)$' } |
+            ForEach-Object { [int]$_.pid }
+        )
+        if ($browserIds.Count -eq 0) {
+            return @()
+        }
+
+        $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+        return @(
+            $allProcesses |
+            Where-Object { $browserIds -contains [int]$_.ProcessId } |
+            ForEach-Object {
+                $commandLine = [string]$_.CommandLine
+                [ordered]@{
+                    name = [string]$_.Name
+                    pid = [int]$_.ProcessId
+                    remote_debugging_argument_present = (
+                        $commandLine.IndexOf(
+                            "--remote-debugging-port=$script:DebugPort",
+                            [System.StringComparison]::OrdinalIgnoreCase
+                        ) -ge 0
+                    )
+                }
+            }
+        )
+    } catch {
+        return @(
+            [ordered]@{
+                diagnostic_error = $_.Exception.GetType().Name
+            }
+        )
+    }
+}
+
 function Get-AppProcessSnapshot {
     $snapshot = @()
     try {
@@ -710,19 +789,93 @@ function Get-AppProcessSnapshot {
     return $snapshot
 }
 
+function Stop-AppProcessTree {
+    param([Parameter(Mandatory = $true)][object[]]$RootProcesses)
+
+    $roots = @($RootProcesses)
+    if ($roots.Count -eq 0) {
+        return 0
+    }
+
+    $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    $ownedIds = @{}
+    $depthById = @{}
+    foreach ($root in $roots) {
+        $rootId = [int]$root.ProcessId
+        $ownedIds[$rootId] = $true
+        $depthById[$rootId] = 0
+    }
+
+    $descendants = @()
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($process in $allProcesses) {
+            $processId = [int]$process.ProcessId
+            $parentId = [int]$process.ParentProcessId
+            if (
+                -not $ownedIds.ContainsKey($processId) -and
+                $ownedIds.ContainsKey($parentId)
+            ) {
+                $ownedIds[$processId] = $true
+                $depthById[$processId] = $depthById[$parentId] + 1
+                $descendants += $process
+                $changed = $true
+            }
+        }
+    }
+
+    $orderedDescendants = @(
+        $descendants |
+        Sort-Object { $depthById[[int]$_.ProcessId] } -Descending
+    )
+    foreach ($process in $orderedDescendants) {
+        Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($root in $roots) {
+        Stop-Process -Id ([int]$root.ProcessId) -Force -ErrorAction SilentlyContinue
+    }
+
+    $ownedProcessIds = @()
+    foreach ($root in $roots) {
+        $ownedProcessIds += [int]$root.ProcessId
+    }
+    foreach ($process in $descendants) {
+        $ownedProcessIds += [int]$process.ProcessId
+    }
+    $ownedProcessIds = @($ownedProcessIds | Sort-Object -Unique)
+
+    $stopDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    $remainingProcessIds = @()
+    while ([DateTime]::UtcNow -lt $stopDeadline) {
+        $remainingProcessIds = @(
+            $ownedProcessIds | Where-Object {
+                $null -ne (Get-Process -Id ([int]$_) -ErrorAction SilentlyContinue)
+            }
+        )
+        if ($remainingProcessIds.Count -eq 0) {
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
+
+    if ($remainingProcessIds.Count -gt 0) {
+        throw "RDT_CONNECT_OWNED_PROCESS_TREE_DID_NOT_EXIT: remaining=$($remainingProcessIds.Count)"
+    }
+    return [int]$descendants.Count
+}
+
 function Start-AppIfNotRunning {
     # The NSIS baseline installer may start the app before WebView2 debug
-    # arguments are configured. Stop only this run's exact installed binary,
-    # then launch a fresh process that inherits the debugger environment.
+    # arguments are configured. Stop this isolated app's full process tree,
+    # including WebView2 descendants, before the debug-enabled launch.
     $existing = @(Find-AppProcesses)
     if ($existing.Count -gt 0) {
+        $stoppedDescendants = Stop-AppProcessTree -RootProcesses $existing
         Write-Host (
-            "Stopping $($existing.Count) process(es) from this isolated install " +
-            "before launching with the debugger environment."
+            "Stopped $($existing.Count) installed app process(es) and " +
+            "$stoppedDescendants owned descendant process(es) before debug launch."
         )
-        foreach ($process in $existing) {
-            Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
-        }
 
         $stopDeadline = [DateTime]::UtcNow.AddSeconds(20)
         while ([DateTime]::UtcNow -lt $stopDeadline) {

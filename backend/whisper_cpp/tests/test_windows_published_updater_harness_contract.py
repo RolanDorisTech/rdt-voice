@@ -89,9 +89,52 @@ class WindowsPublishedUpdaterHarnessContractTests(unittest.TestCase):
         end = SOURCE.index("\ntry {\n    New-Item -ItemType Directory -Path $downloadRoot", start)
         function = SOURCE[start:end]
         self.assertIn("Find-AppProcesses", function)
-        self.assertIn("Stop-Process -Id", function)
+        self.assertIn("Stop-AppProcessTree -RootProcesses $existing", function)
         self.assertIn("Start-Process -FilePath $script:AppExe", function)
         self.assertIn("RDT_CONNECT_PROCESS_STARTUP_FAILED", function)
+
+    def test_cdp_optional_response_fields_are_safe_under_strict_mode(self):
+        helper_start = SOURCE.index("function Get-OptionalObjectProperty")
+        helper_end = SOURCE.index("function Invoke-CdpCommand", helper_start)
+        self.assertIn("$InputObject.PSObject.Properties[$Name]", SOURCE[helper_start:helper_end])
+
+        cdp_start = SOURCE.index("function Invoke-CdpCommand")
+        cdp_end = SOURCE.index("function Invoke-AppJavaScript", cdp_start)
+        cdp = SOURCE[cdp_start:cdp_end]
+        self.assertIn(
+            'Get-OptionalObjectProperty -InputObject $message -Name "error"',
+            cdp,
+        )
+        self.assertNotIn("$message.error", cdp)
+
+        js_start = SOURCE.index("function Invoke-AppJavaScript")
+        js_end = SOURCE.index("function Get-AppUiState", js_start)
+        js = SOURCE[js_start:js_end]
+        self.assertIn(
+            'Get-OptionalObjectProperty -InputObject $reply -Name "exceptionDetails"',
+            js,
+        )
+        self.assertNotIn("$reply.exceptionDetails", js)
+        self.assertNotIn("$reply.result.value", js)
+
+    def test_webview2_debug_argument_evidence_does_not_store_command_lines(self):
+        start = SOURCE.index("function Get-WebView2DebugArgumentEvidence")
+        end = SOURCE.index("function Get-AppProcessSnapshot", start)
+        helper = SOURCE[start:end]
+        self.assertIn("$_.CommandLine", helper)
+        self.assertIn("remote_debugging_argument_present", helper)
+        self.assertNotIn("command_line =", helper.lower())
+        self.assertIn("debug_argument_evidence = @()", SOURCE)
+        self.assertIn("webview2_arguments=$debugArgumentJson", SOURCE)
+
+    def test_debug_launch_stops_only_the_owned_app_process_tree(self):
+        start = SOURCE.index("function Stop-AppProcessTree")
+        end = SOURCE.index("function Start-AppIfNotRunning", start)
+        helper = SOURCE[start:end]
+        self.assertIn("Get-CimInstance Win32_Process", helper)
+        self.assertIn("ParentProcessId", helper)
+        self.assertIn("$depthById", helper)
+        self.assertIn("RDT_CONNECT_OWNED_PROCESS_TREE_DID_NOT_EXIT", helper)
 
     def test_updater_acceptance_gates_remain_mandatory(self):
         required = (

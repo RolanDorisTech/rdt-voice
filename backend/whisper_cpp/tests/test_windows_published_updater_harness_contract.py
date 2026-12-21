@@ -200,6 +200,38 @@ class WindowsPublishedUpdaterHarnessContractTests(unittest.TestCase):
         self.assertIn("WEBVIEW2_CDP_REMOTE_OBJECT_ARRAY_UNEXPECTED", js)
         self.assertIn("return ,$remoteValue", js)
 
+    def test_websocket_async_completion_results_do_not_pollute_cdp_pipeline(self):
+        wait_start = SOURCE.index("function Wait-CdpTarget")
+        connect_start = SOURCE.index("function Connect-Cdp", wait_start)
+        wait_function = SOURCE[wait_start:connect_start]
+        self.assertIn(
+            "$null = $connectTask.GetAwaiter().GetResult()",
+            wait_function,
+        )
+        self.assertIn("$connectTask = $socket.ConnectAsync(", wait_function)
+        self.assertNotIn(
+            ").GetAwaiter().GetResult()\n\n                $script:CdpSocket",
+            wait_function,
+        )
+
+        cdp_start = SOURCE.index("function Invoke-CdpCommand")
+        js_start = SOURCE.index("function Invoke-AppJavaScript", cdp_start)
+        cdp_function = SOURCE[cdp_start:js_start]
+
+        self.assertIn(
+            "$sendTask = $script:CdpSocket.SendAsync(",
+            cdp_function,
+        )
+        self.assertIn(
+            "$null = $sendTask.GetAwaiter().GetResult()",
+            cdp_function,
+        )
+        self.assertIn("return ,$result", cdp_function)
+        self.assertNotIn(
+            ").GetAwaiter().GetResult()\n    while ($true)",
+            cdp_function,
+        )
+
     def test_updater_acceptance_gates_remain_mandatory(self):
         required = (
             "Wait-AppUiState -ExpectedMarker $config.BaselineMarker",

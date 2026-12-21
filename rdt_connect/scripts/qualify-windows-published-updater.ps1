@@ -378,10 +378,13 @@ function Wait-CdpTarget {
 
             try {
                 $socket.Options.SetRequestHeader("Origin", "http://localhost")
-                $socket.ConnectAsync(
+                $connectTask = $socket.ConnectAsync(
                     [Uri]$target.webSocketDebuggerUrl,
                     [Threading.CancellationToken]::None
-                ).GetAwaiter().GetResult()
+                )
+                # Await the connection but suppress the runtime's
+                # VoidTaskResult from the PowerShell success pipeline.
+                $null = $connectTask.GetAwaiter().GetResult()
 
                 $script:CdpSocket = $socket
                 $script:CdpSequence = 0
@@ -544,12 +547,16 @@ function Invoke-CdpCommand {
     } | ConvertTo-Json -Compress -Depth 20
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
     $segment = [System.ArraySegment[byte]]::new($bytes)
-    $script:CdpSocket.SendAsync(
+    $sendTask = $script:CdpSocket.SendAsync(
         $segment,
         [System.Net.WebSockets.WebSocketMessageType]::Text,
         $true,
         [Threading.CancellationToken]::None
-    ).GetAwaiter().GetResult()
+    )
+    # SendAsync's ValueTask/Task completion can surface an internal
+    # VoidTaskResult as pipeline output. Await it and explicitly discard it;
+    # Invoke-CdpCommand must emit only the matching CDP response object.
+    $null = $sendTask.GetAwaiter().GetResult()
 
     while ($true) {
         $buffer = [byte[]]::new(65536)

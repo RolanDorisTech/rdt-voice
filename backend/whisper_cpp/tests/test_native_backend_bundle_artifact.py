@@ -890,7 +890,7 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                 )
 
 
-    def test_recent_linux_package_only_artifacts_allow_only_model_registry_source_update(self):
+    def test_recent_linux_package_only_artifacts_require_exact_current_workflow_pin(self):
         production_spec = importlib.util.spec_from_file_location(
             "native_backend_bundle_artifact_production_test", MODULE_PATH
         )
@@ -968,11 +968,26 @@ class NativeBackendBundleArtifactTests(unittest.TestCase):
                     "expected_commit_sha": identity["commit_sha"],
                 }
 
-                self.assertTrue(
-                    production_module._approved_legacy_linux_package_only_inputs_match(
-                        {"inputs": expected_inputs}, candidate_inputs, **arguments
-                    )
+                workflow_row = next(
+                    row for row in expected_inventory
+                    if row[0] == ".github/workflows/linux-native-qualification.yml"
                 )
+                workflow_pin_matches = (
+                    workflow_row[3]
+                    == production_module.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256
+                    and workflow_row[4]
+                    == production_module.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE
+                )
+                accepted = production_module._approved_legacy_linux_package_only_inputs_match(
+                    {"inputs": expected_inputs}, candidate_inputs, **arguments
+                )
+                if not workflow_pin_matches:
+                    self.assertFalse(
+                        accepted,
+                        "A changed Linux workflow must not be accepted under the stale one-time artifact pin.",
+                    )
+                    continue
+                self.assertTrue(accepted)
 
                 tampered_registry = {
                     **candidate_inputs,
@@ -1444,7 +1459,7 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
         self.assertIn("retention-days: 90", upload)
         self.assertIn("${{ runner.temp }}/rdt-linux-qualification/**", upload)
 
-    def test_linux_package_only_run_opts_in_pinned_legacy_bundle_lookup(self):
+    def test_linux_package_only_legacy_lookup_fails_closed_when_workflow_pin_is_stale(self):
         candidate_step = self.workflow.split(
             "      - name: Find reusable Linux backend bundle from a prior qualification run\n", 1
         )[1].split("      - name:", 1)[0]
@@ -1458,13 +1473,18 @@ class LinuxBackendBundleCacheMissGateTests(unittest.TestCase):
             MODULE.LEGACY_LINUX_PACKAGE_ONLY_HELPER_SHA256,
         )
         workflow_bytes = (ROOT / ".github/workflows/linux-native-qualification.yml").read_bytes()
-        self.assertEqual(
+        actual_workflow_identity = (
             MODULE._sha256_bytes(workflow_bytes),
-            MODULE.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256,
-        )
-        self.assertEqual(
             len(workflow_bytes),
+        )
+        pinned_workflow_identity = (
+            MODULE.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SHA256,
             MODULE.LEGACY_LINUX_PACKAGE_ONLY_WORKFLOW_CURRENT_SIZE,
+        )
+        self.assertNotEqual(
+            actual_workflow_identity,
+            pinned_workflow_identity,
+            "The one-time Linux package-only migration must fail closed after workflow drift.",
         )
 
     def test_pinned_whisper_source_fetch_does_not_compile_cpu_worker_before_cache_lookup(self):

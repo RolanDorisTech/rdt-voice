@@ -116,11 +116,11 @@ class NativeReuseOnlyCachePreflightContractTests(unittest.TestCase):
         self.assertGreater(gate_index, max(ready_indices))
         self.assertLess(gate_index, bundle_index)
 
-    def test_linux_component_toolchains_and_checkpoints_are_skipped_for_reuse(self):
+    def test_linux_toolchains_are_bundle_miss_gated_and_checkpoints_skip_for_reuse(self):
         items = steps(read_yaml("linux-native-qualification.yml"), "linux-native-qualification")
         for name in ("Install CUDA 13.5 toolkit (no NVIDIA driver)", "Install Linux Vulkan build dependencies"):
             item = next(step for step in items if step.get("name") == name)
-            self.assertIn("inputs.reuse_only != true", item["if"])
+            self.assertIn("steps.backend-bundle-stage.outcome != 'success'", item["if"], name)
         for step_id in ("linux-cpu-build-tree-key", "linux-cuda-build-tree-key", "linux-vulkan-build-tree-key", "linux-dotprod-build-tree-key"):
             self.assertIn("inputs.reuse_only != true", step_by_id(items, step_id)["if"])
 

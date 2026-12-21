@@ -12,21 +12,11 @@ on:
     branches: ["windows-port-*", "main"]
     paths:
       - "rdt_connect/**"
-      - "backend/whisper_cpp/**"
-      - "backend/windows/**"
-      - "backend/linux/requirements-test.txt"
-      - ".github/workflows/linux-port-check.yml"
       - ".github/scripts/ubuntu-apt.sh"
-      - ".github/workflows/native-ggml-cpu-smoke.yml"
   pull_request:
     paths:
       - "rdt_connect/**"
-      - "backend/whisper_cpp/**"
-      - "backend/windows/**"
-      - "backend/linux/requirements-test.txt"
-      - ".github/workflows/linux-port-check.yml"
       - ".github/scripts/ubuntu-apt.sh"
-      - ".github/workflows/native-ggml-cpu-smoke.yml"
 
 permissions:
   actions: read

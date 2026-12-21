@@ -108,14 +108,98 @@ windows_text = WINDOWS.read_text(encoding="utf-8")
 if "name: RDT Connect Windows Port Check" not in windows_text.splitlines()[0]:
     fail("Windows native compile workflow must be explicitly identified as RDT Connect")
 
-windows_pr = workflow_event_body(
-    windows_text, "pull_request", "RDT Connect Windows Port Check"
-)
-for required_path in ('"rdt_connect/**"', '"backend/**"'):
-    if required_path not in windows_pr:
-        fail(f"RDT Connect Windows compile check is missing {required_path}")
-if '"site/**"' in windows_pr or '"scripts/**"' in windows_pr:
-    fail("RDT Connect Windows compile check must not trigger for RDT Voice website files")
+for event in ("push", "pull_request"):
+    body = workflow_event_body(
+        windows_text, event, "RDT Connect Windows Port Check"
+    )
+    if '"rdt_connect/**"' not in body:
+        fail(f"RDT Connect Windows compile check must run for desktop source changes on {event}")
+    for forbidden_path in ('"backend/**"', '"site/**"', '"scripts/**"',
+                           '".github/workflows/windows-port-check.yml"'):
+        if forbidden_path in body:
+            fail(f"RDT Connect Windows compile check must not trigger for unrelated path {forbidden_path}")
+
+# Linux desktop compile is distinct from Python and GGML qualification.
+LINUX = WORKFLOWS / "linux-port-check.yml"
+linux_text = LINUX.read_text(encoding="utf-8")
+if "name: RDT Connect Linux native build check" not in linux_text.splitlines()[0]:
+    fail("Linux native compile workflow must remain identified as RDT Connect")
+for event in ("push", "pull_request"):
+    body = workflow_event_body(linux_text, event, "RDT Connect Linux native build check")
+    for required_path in ('"rdt_connect/**"', '".github/scripts/ubuntu-apt.sh"'):
+        if required_path not in body:
+            fail(f"Linux desktop compile is missing {required_path} for {event}")
+    for forbidden_path in (
+        '"backend/**"',
+        '"backend/windows/**"',
+        '"backend/whisper_cpp/**"',
+        '"backend/linux/requirements-test.txt"',
+        '".github/workflows/linux-port-check.yml"',
+        '".github/workflows/native-ggml-cpu-smoke.yml"',
+    ):
+        if forbidden_path in body:
+            fail(f"Linux desktop compile must not trigger for {forbidden_path}")
+
+# The existing Windows Python qualification workflow handles lock changes
+# natively without selecting desktop Tauri or GGML compile workflows.
+WINDOWS_PYTHON = WORKFLOWS / "windows-python-lock-qualification.yml"
+windows_python_text = WINDOWS_PYTHON.read_text(encoding="utf-8")
+if "name: RDT Connect Windows Python Lock Qualification" not in windows_python_text.splitlines()[0]:
+    fail("Windows Python qualification must remain identified as RDT Connect")
+if "branches: [main]" not in windows_python_text:
+    fail("Windows Python qualification push must remain scoped to main")
+for event in ("push", "pull_request"):
+    body = workflow_event_body(
+        windows_python_text, event, "RDT Connect Windows Python Lock Qualification"
+    )
+    for required_path in (
+        '"backend/windows/requirements-windows.txt"',
+        '"backend/windows/requirements-windows-x64.txt"',
+        '"backend/windows/requirements-windows-arm64.txt"',
+    ):
+        if required_path not in body:
+            fail(f"Windows Python qualification is missing {required_path} for {event}")
+    for forbidden_path in ('"backend/whisper_cpp/**"', '"rdt_connect/**"', '"backend/**"'):
+        if forbidden_path in body:
+            fail(f"Windows Python qualification must not trigger for {forbidden_path}")
+if "  workflow_dispatch:" not in windows_python_text:
+    fail("Windows Python qualification must remain manually runnable")
+if "expected_source_sha:" not in windows_python_text:
+    fail("Manual Windows qualification must retain source SHA confirmation")
+if "expected_direct_requirements_sha256:" not in windows_python_text:
+    fail("Manual Windows qualification must retain direct requirements hash confirmation")
+
+
+
+# GitHub supports concurrency.queue: max, but actionlint v1.7.12 has a
+# known schema false positive. Keep the suppression exact and path-scoped.
+ACTIONLINT_CONFIG = ROOT / ".github/actionlint.yaml"
+if not ACTIONLINT_CONFIG.is_file():
+    fail("narrow actionlint compatibility configuration is missing")
+
+actionlint_config = ACTIONLINT_CONFIG.read_text(encoding="utf-8")
+if actionlint_config.count(
+    'unexpected key "queue" for "concurrency" section'
+) != 3:
+    fail("actionlint queue compatibility must remain an exact three-workflow exception")
+
+for workflow_path in (
+    ".github/workflows/native-ggml-cpu-smoke.yml",
+    ".github/workflows/platform-contracts.yml",
+    ".github/workflows/publish-windows-updater-feed.yml",
+):
+    if workflow_path not in actionlint_config:
+        fail(f"actionlint exception unexpectedly omits or changes {workflow_path}")
+
+PLATFORM_CONTRACTS = WORKFLOWS / "platform-contracts.yml"
+platform_contracts_text = PLATFORM_CONTRACTS.read_text(encoding="utf-8")
+for event in ("push", "pull_request"):
+    body = workflow_event_body(
+        platform_contracts_text, event, "cross-platform contract validation"
+    )
+    if '".github/actionlint.yaml"' not in body:
+        fail(f"{event} must rerun platform validation when actionlint config changes")
+
 
 
 if not LOCK.is_file():

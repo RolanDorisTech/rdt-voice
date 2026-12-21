@@ -13,13 +13,9 @@ on:
       - "windows-port-*"
     paths:
       - "rdt_connect/**"
-      - "backend/**"
-      - ".github/workflows/windows-port-check.yml"
   pull_request:
     paths:
       - "rdt_connect/**"
-      - "backend/**"
-      - ".github/workflows/windows-port-check.yml"
 
 permissions:
   actions: read

@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.13</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-tFkI1ZsAp3wYooedhbz3u3nEzXXlr2nDghUs9whQed4=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-tWmjIc6SUhFIe25mETK6JD/SRON1LtHYufaSYRuXgxQ=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -7770,7 +7770,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66");
+console.info("[RDT Voice] HTML build: dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -9364,6 +9364,8 @@ useEffect(()=>{
   const [draftRefreshDontWarnAgain,setDraftRefreshDontWarnAgain]=useState(false);
   const [hushBackendStatus,setHushBackendStatus]=useState("unknown"); // local | checking | protected | unsupported
   const hushServerProtectionRef=useRef(null); // memory-only: URL/token identity verified when Hush was enabled
+  const hushServerPrivacyDiagnosticRef=useRef(null); // safe capability-check result; never stores URL credentials or token values
+  const hushTranscriptionGateDiagnosticRef=useRef(null); // last pre-upload Hush decision; credential comparisons are booleans only
   const recordingRetentionAbortRef=useRef(null); // immediate Hush cancellation for active age cleanup
   const skipDraftBeforeUnloadRef=useRef(false);
   const [showHist,setShowHist]=useState(false);
@@ -10472,11 +10474,11 @@ if (easyLoadHistoryRef.current === null) {
   function rdtCaptureDiag(event, detail={}){
     try{
       const row={at:new Date().toISOString(),event:String(event).slice(0,64)};
-      const strings=["mimeType","errorName","reason","decision","backend","errorCategory","recorderState","audioContextState","jobId"];
+      const strings=["mimeType","errorName","reason","decision","backend","errorCategory","recorderState","audioContextState","jobId","hushStatus","hushGateStage","hushCapability"];
       const numbers=["blobBytes","durationSeconds","chunkCount","totalChunkBytes","chunkBytes","elapsedMs","timerSeconds","decodedSeconds","thresholdSeconds","maxDifferenceSeconds","httpStatus","pollCount","trackSampleRate","trackChannelCount","audioContextSampleRate"];
       strings.forEach(k=>{if(typeof detail[k]==="string")row[k]=detail[k].replace(/[^A-Za-z0-9_.:/+-]/g,"_").slice(0,100);});
       numbers.forEach(k=>{if(typeof detail[k]==="number"&&Number.isFinite(detail[k]))row[k]=detail[k];});
-      ["captureError","suspicious","wouldHaveBlocked","checked","echoCancellation","noiseSuppression","autoGainControl","trackEnabled","trackMuted"].forEach(k=>{if(typeof detail[k]==="boolean")row[k]=detail[k];});
+      ["captureError","suspicious","wouldHaveBlocked","checked","echoCancellation","noiseSuppression","autoGainControl","trackEnabled","trackMuted","hushEnabled","privateModeRequested","privateModeNoSaveAdvertised","hushProofPresent","hushProofMatchesBackend"].forEach(k=>{if(typeof detail[k]==="boolean")row[k]=detail[k];});
       rdtCaptureDiagEventsRef.current.push(row);
       if(rdtCaptureDiagEventsRef.current.length>120)rdtCaptureDiagEventsRef.current.splice(0,rdtCaptureDiagEventsRef.current.length-120);
     }catch(e){}
@@ -16216,16 +16218,41 @@ function redactEasyWhisperDiagnosticText(value, limit = 1200) {
     });
   }
 
-  function rdtHushServerPermission(){
-    if(!rdtIsHushMode() || transcriptionBackend==="easywhisper") return true;
+  function rdtHushServerPermission(stage="permission-check"){
+    const hushEnabled=rdtIsHushMode();
+    const onDevice=transcriptionBackend==="easywhisper";
     const proof=hushServerProtectionRef.current;
-    return !!(
-      proof &&
-      proof.backendId===selectedId &&
-      proof.url===baseUrl &&
-      proof.token===backendToken &&
-      (proof.verified===true || proof.userApproved===true)
-    );
+    const proofPresent=!!proof;
+    const backendIdMatches=!!(proof && proof.backendId===selectedId);
+    const backendUrlMatches=!!(proof && proof.url===baseUrl);
+    const backendCredentialMatches=!!(proof && proof.token===backendToken);
+    const proofIdentityMatches=proofPresent&&backendIdMatches&&backendUrlMatches&&backendCredentialMatches;
+    let reason="hush-disabled";
+    let allowed=true;
+    if(hushEnabled&&onDevice){reason="on-device-no-server-upload";}
+    else if(hushEnabled){
+      allowed=!!(proofIdentityMatches&&(proof.verified===true||proof.userApproved===true));
+      if(!proofPresent)reason="missing-session-proof";
+      else if(!backendIdMatches)reason="selected-backend-id-changed";
+      else if(!backendUrlMatches)reason="selected-backend-url-changed";
+      else if(!backendCredentialMatches)reason="backend-credentials-changed";
+      else if(proof.verified===true)reason="verified-private-no-save";
+      else if(proof.userApproved===true)reason="user-approved-may-retain";
+      else reason="proof-not-approved";
+    }
+    const serverPrivateModeFieldWillBeSent=!!(hushEnabled&&!onDevice&&allowed);
+    const record={checkedAt:new Date().toISOString(),stage:String(stage).slice(0,64),backend:onDevice?"easywhisper":"server",
+      hushEnabled,allowed,reason,proofPresent,proofVerified:!!(proof&&proof.verified===true),
+      sessionUserApproved:!!(proof&&proof.userApproved===true),proofMatchesSelectedBackend:proofIdentityMatches,
+      proofBackendIdMatches:backendIdMatches,proofUrlMatches:backendUrlMatches,
+      proofCredentialsMatch:backendCredentialMatches,serverPrivateModeFieldWillBeSent};
+    hushTranscriptionGateDiagnosticRef.current=record;
+    if(hushEnabled){
+      rdtCaptureDiag("hush_transcription_gate",{backend:record.backend,reason,decision:allowed?"allowed":"blocked",
+        hushGateStage:record.stage,hushEnabled,privateModeRequested:serverPrivateModeFieldWillBeSent,
+        hushProofPresent:proofPresent,hushProofMatchesBackend:proofIdentityMatches});
+    }
+    return allowed;
   }
 
   function rdtFinishTranscriptionBeforeRequest(runId, phase){
@@ -16249,13 +16276,7 @@ function redactEasyWhisperDiagnosticText(value, limit = 1200) {
       activeTranscriptionBlobRef.current=blob;
       activeTranscriptionDurationRef.current=Number(durEstimate)||0;
     }
-    if(rdtIsHushMode() && transcriptionBackend!=="easywhisper"){
-      const protectedServer=hushServerProtectionRef.current;
-      if(!protectedServer ||
-         protectedServer.backendId!==selectedId ||
-         protectedServer.url!==baseUrl ||
-         protectedServer.token!==backendToken ||
-         (protectedServer.verified!==true && protectedServer.userApproved!==true)){
+    if(rdtIsHushMode() && transcriptionBackend!=="easywhisper" && !rdtHushServerPermission("transcribe-batch-entry")){
         rdtToast(tr("Hush is on, but this server has not been approved for this Hush session. Open Settings → Hush Mode to review privacy and allow server audio for this session."));
         rdtFinishTranscriptionBeforeRequest(runId,"hush-server-blocked");
         setConfirm({
@@ -16266,7 +16287,6 @@ function redactEasyWhisperDiagnosticText(value, limit = 1200) {
           dur:Number(durEstimate)||0
         });
         return;
-      }
     }
     if(!blob || !blob.size){
       rdtFinishTranscriptionBeforeRequest(runId,"recording-unavailable");
@@ -16329,7 +16349,7 @@ function redactEasyWhisperDiagnosticText(value, limit = 1200) {
     activeTranscriptionBlobRef.current=blob||null;
     activeTranscriptionDurationRef.current=knownDuration;
     if(blob && blob.size && knownDuration >= 600) setLongAudioAccess(prev => prev && prev.blob === blob ? {...prev,duration:knownDuration} : {blob,duration:knownDuration});
-    if(!rdtHushServerPermission()){
+    if(!rdtHushServerPermission("before-server-audio-upload")){
       rdtFinishTranscriptionBeforeRequest(runId,"hush-server-proof-changed-before-upload");
       setConfirm({
         action:"alert",
@@ -16829,7 +16849,7 @@ function redactEasyWhisperDiagnosticText(value, limit = 1200) {
   }
 
   async function transcribeLiveChunk(blob){
-    if(!rdtHushServerPermission()){
+    if(!rdtHushServerPermission("before-server-audio-upload")){
       rdtToast(tr("Hush is on, but this server has not been approved for this Hush session. The live audio chunk was not uploaded."));
       return;
     }
@@ -21619,10 +21639,37 @@ setEasyDownloadModelId(modelId);
     const serverBackendActive=transcriptionBackend!=="easywhisper";
     let serverNoSave=false;
     if(serverBackendActive){
+      const checkStartedAt=performance.now();
+      const privacyCheck={checkedAt:new Date().toISOString(),backend:"server",outcome:"checking",httpStatus:null,
+        healthJsonParsed:false,healthStatus:null,featureObjectPresent:false,privateModeNoSaveAdvertised:false,
+        elapsedMs:null,errorName:null};
+      hushServerPrivacyDiagnosticRef.current=privacyCheck;
       try{
         const r=await fetch(baseUrl+"/health",{headers:rdtAuthHeaders(backendToken)});
-        if(r.ok){const h=await r.json();serverNoSave=!!(h&&h.features&&h.features.private_mode_no_save===true);}
-      }catch(e){console.warn("[hush] could not verify selected server no-retention capability",e);}
+        privacyCheck.httpStatus=Number.isFinite(Number(r.status))?Number(r.status):null;
+        if(r.ok){
+          const h=await r.json();
+          privacyCheck.healthJsonParsed=!!(h&&typeof h==="object"&&!Array.isArray(h));
+          privacyCheck.healthStatus=h&&h.status==="ok"?"ok":"other";
+          const features=h&&h.features&&typeof h.features==="object"&&!Array.isArray(h.features)?h.features:null;
+          privacyCheck.featureObjectPresent=!!features;
+          serverNoSave=!!(features&&features.private_mode_no_save===true);
+          privacyCheck.privateModeNoSaveAdvertised=serverNoSave;
+          privacyCheck.outcome=serverNoSave?"private-no-save-confirmed":"private-mode-capability-missing";
+        }else{
+          privacyCheck.outcome="health-http-error";
+        }
+      }catch(e){
+        privacyCheck.outcome=e&&e.name==="AbortError"?"health-timeout":"health-fetch-or-json-error";
+        privacyCheck.errorName=e&&e.name==="AbortError"?"AbortError":e&&e.name==="TypeError"?"TypeError":e&&e.name==="SyntaxError"?"SyntaxError":"Error";
+        console.warn("[hush] could not verify selected server no-retention capability",e);
+      }finally{
+        privacyCheck.elapsedMs=Math.max(0,Math.round(performance.now()-checkStartedAt));
+        rdtCaptureDiag("hush_server_privacy_check",{backend:"server",decision:privacyCheck.outcome,
+          reason:privacyCheck.outcome,httpStatus:privacyCheck.httpStatus,elapsedMs:privacyCheck.elapsedMs,
+          hushEnabled:true,privateModeNoSaveAdvertised:privacyCheck.privateModeNoSaveAdvertised,
+          errorName:privacyCheck.errorName||""});
+      }
       if(serverNoSave){
         hushServerProtectionRef.current={url:baseUrl,token:backendToken,backendId:selectedId,verified:true};
         setHushBackendStatus("protected");
@@ -21634,7 +21681,10 @@ setEasyDownloadModelId(modelId);
       }
     }else{
       hushServerProtectionRef.current=null;
+      hushServerPrivacyDiagnosticRef.current={checkedAt:new Date().toISOString(),backend:"easywhisper",outcome:"on-device-no-server-upload",
+        httpStatus:null,healthJsonParsed:false,healthStatus:null,featureObjectPresent:false,privateModeNoSaveAdvertised:null,elapsedMs:0,errorName:null};
       setHushBackendStatus("local");
+      rdtCaptureDiag("hush_server_privacy_check",{backend:"easywhisper",decision:"on-device-no-server-upload",reason:"on-device-no-server-upload",hushEnabled:true,privateModeNoSaveAdvertised:false});
       rdtToast(tr("Hush is on. New EasyWhisper audio is not added to saved History or Recordings. Existing History and Recordings are preserved."));
     }
     if(hushAutoClearReminderEnabled && window.__rdtHushMode){
@@ -21928,6 +21978,13 @@ setEasyDownloadModelId(modelId);
         if(["string","number","boolean"].includes(typeof v)) healthSummary[k]=typeof v==="string"?safeText(v,140):v;
       }
     });
+    const healthFeatures=healthBody.features&&typeof healthBody.features==="object"&&!Array.isArray(healthBody.features)?healthBody.features:{};
+    const safeHealthFeatures={};
+    ["private_mode_no_save","concurrent","concurrent_requests","parallel_inference","active_endpoint","inference_serialized","engine_ready"].forEach(k=>{
+      if(typeof healthFeatures[k]==="boolean") safeHealthFeatures[k]=healthFeatures[k];
+    });
+    healthSummary.features=safeHealthFeatures;
+    healthSummary.private_mode_no_save_advertised=healthFeatures.private_mode_no_save===true;
     const pickModels=body=>{
       const b=body&&typeof body==="object"?body:{};
       const list=Array.isArray(b.data)?b.data:Array.isArray(b.models)?b.models:Array.isArray(b.items)?b.items:[];
@@ -21995,12 +22052,30 @@ setEasyDownloadModelId(modelId);
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
         activeModel:safeText(activeModelName||realModel||"",140)||null,port:Number.isFinite(Number(port))?Number(port):null,
         backendTokenConfigured:!!String(backendToken||"").trim()},
+      hush:{enabled:rdtIsHushMode(),backend:transcriptionBackend==="easywhisper"?"easywhisper":"server",
+        backendStatus:safeText(hushBackendStatus||"unknown",40),
+        serverPrivacyCheck:(()=>{const d=hushServerPrivacyDiagnosticRef.current;if(!d)return null;return {
+          checkedAt:d.checkedAt||null,backend:d.backend||null,outcome:d.outcome||null,httpStatus:Number.isFinite(Number(d.httpStatus))?Number(d.httpStatus):null,
+          healthJsonParsed:!!d.healthJsonParsed,healthStatus:d.healthStatus||null,featureObjectPresent:!!d.featureObjectPresent,
+          privateModeNoSaveAdvertised:d.privateModeNoSaveAdvertised===null?null:!!d.privateModeNoSaveAdvertised,
+          elapsedMs:Number.isFinite(Number(d.elapsedMs))?Number(d.elapsedMs):null,errorName:d.errorName||null};})(),
+        sessionProof:(()=>{const p=hushServerProtectionRef.current;return {present:!!p,verified:!!(p&&p.verified===true),userApproved:!!(p&&p.userApproved===true),
+          backendIdMatches:!!(p&&p.backendId===selectedId),urlMatches:!!(p&&p.url===baseUrl),credentialsMatch:!!(p&&p.token===backendToken),
+          current:!!(p&&p.backendId===selectedId&&p.url===baseUrl&&p.token===backendToken&&(p.verified===true||p.userApproved===true))};})(),
+        lastTranscriptionGate:(()=>{const d=hushTranscriptionGateDiagnosticRef.current;if(!d)return null;return {
+          checkedAt:d.checkedAt||null,stage:d.stage||null,backend:d.backend||null,hushEnabled:!!d.hushEnabled,
+          allowed:!!d.allowed,reason:d.reason||null,proofPresent:!!d.proofPresent,proofVerified:!!d.proofVerified,
+          sessionUserApproved:!!d.sessionUserApproved,proofMatchesSelectedBackend:!!d.proofMatchesSelectedBackend,
+          proofBackendIdMatches:!!d.proofBackendIdMatches,proofUrlMatches:!!d.proofUrlMatches,
+          proofCredentialsMatch:!!d.proofCredentialsMatch,serverPrivateModeFieldWillBeSent:!!d.serverPrivateModeFieldWillBeSent};})(),
+        privacy:{audioIncluded:false,transcriptIncluded:false,backendTokenValueIncluded:false,authorizationHeadersIncluded:false,
+          serverUrlCredentialsIncluded:false,rawHealthBodyIncluded:false,credentialValuesIncluded:false}},
       target:{configuredUrl:safeUrl(rawTarget),probeBaseUrl:safeUrl(targetBase),urlCredentialsRemoved:urlHadCredentials,queryRemoved:urlHadQuery,fragmentRemoved:urlHadHash,
         pageOrigin:location.origin,pageProtocol:location.protocol,isSecureContext:!!window.isSecureContext,online:!!nav.onLine,mixedContentRisk},
       browser:{userAgent:safeText(nav.userAgent||"",220),platform:safeText(nav.platform||"",100),language:safeText(nav.language||"",32),
@@ -22017,7 +22092,7 @@ setEasyDownloadModelId(modelId);
         authFailure:modelsRaw.category==="authentication-rejected",tokenWasSent:!!String(backendToken||"").trim()},
       privacy:{audioIncluded:false,transcriptIncluded:false,backendTokenValueIncluded:false,authorizationHeadersIncluded:false,rawResponseBodiesIncluded:false,
         fullPageUrlIncluded:false,urlCredentialsIncluded:false,urlQueryIncluded:false,urlFragmentIncluded:false,
-        note:"This report uses read-only GET probes only. It does not switch backends, change models, send audio, or modify server state. Raw response bodies and token values are excluded."}
+        note:"This report uses read-only GET probes only. It does not switch backends, change models, send audio, or modify server state. Hush proof and credential-match values are booleans only; raw response bodies, audio, transcripts, and token values are excluded."}
     };
   }
   function renderLocalServerDiagnostics(configuredUrl, locationKey){
@@ -25050,7 +25125,7 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     schema:"rdt-easywhisper-diagnostic-report-v1",
                     capturedAt:new Date().toISOString(),
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],hushModeEnabled:rdtIsHushMode(),hushBackendStatus:String(hushBackendStatus||"unknown"),modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],hushModeEnabled:rdtIsHushMode(),hushBackendStatus:String(hushBackendStatus||"unknown"),modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
                     loadUi:{modelId:easyDownloadModelId||null,status:String(easyDownloadStatus||"idle"),phase:String(easyDownloadPhase||"idle"),progressPct:Number.isFinite(Number(easyDownloadPct))?Math.max(0,Math.min(100,Number(easyDownloadPct))):null,loadedBytes:Number.isFinite(Number(easyDownloadLoadedBytes))?Number(easyDownloadLoadedBytes):null,totalBytes:Number.isFinite(Number(easyDownloadTotalBytes))?Number(easyDownloadTotalBytes):null,stalled:!!easyDownloadStalled,elapsedSeconds:Number(easyDownloadElapsedSeconds)||0,slowDeviceProfile:!!(easyDownloadModelId==="onnx-community/whisper-tiny" && rdtShouldUseExtendedTinyValidationTimeout(easyDownloadModelId,easyWhisperDeviceForModel(easyDownloadModelId))),errorPresent:!!easyDownloadError},
                     loadAttempts:easyLoadHistoryRef.current.snapshot(),
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
@@ -25766,8 +25841,8 @@ React.createElement("div", {className:"rdt-up-current-version mono",role:"note",
                                  ),
 React.createElement("div", {className:"rdt-up-html-build mono",role:"note",style:{marginTop:"10px",padding:"8px 10px",borderRadius:"8px",background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",fontSize:"10px",lineHeight:"1.55",color:"#B7C7D2",overflowWrap:"anywhere"}},
     React.createElement("div", {className:"opacity-55 tracking-widest font-bold",style:{fontSize:"9px"}},tr("HTML BUILD")),
-    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66"),
-    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 23, 2026 · 7:09:46 PM CT")
+    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270"),
+    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 23, 2026 · 9:25:00 PM CT")
   ),
 updateInfo.kind === "behind" && React.createElement("div", {className:"rdt-up-body"},
                                    React.createElement("div", {style:{marginTop:"8px",lineHeight:"1.5"}}, "A newer release is available:"),

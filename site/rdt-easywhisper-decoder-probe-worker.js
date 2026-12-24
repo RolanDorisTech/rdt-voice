@@ -1,10 +1,11 @@
 /* Test-only isolated ORT Web 1.17.3 decoder staging probe. No application code is imported. */
-const RUNTIME_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/esm/ort.wasm.min.js';
-const WASM_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/ort-wasm.wasm';
+const RUNTIME_URL = new URL("./assets/rdt-offline-runtime/legacy/ort.wasm.min.js", self.location.href).href;
+const WASM_URL = new URL("./assets/rdt-offline-runtime/legacy/ort-wasm.wasm", self.location.href).href;
 const MODEL_ID = 'onnx-community/whisper-tiny';
 const REVISION = 'ff4177021cc41f7db950912b73ea4fdf7d01d8e7';
 const MODEL_PATH = 'onnx/decoder_model_merged_uint8.onnx';
 const MODEL_URL = `https://huggingface.co/${MODEL_ID}/resolve/${REVISION}/${MODEL_PATH}`;
+const MODEL_TRANSPORT_URL = `https://rdt-voice-hf-metadata-proxy.rolandoristech.workers.dev/model/${MODEL_ID}/resolve/${REVISION}/${MODEL_PATH}`;
 const EXPECTED_BYTES = 30719271;
 const EXPECTED_SHA256 = '8dca2dedbb3aaa64e840d60d9f58f12f5b6b259f62b6dcffe4b37a4d1edce808';
 const growEvents = [];
@@ -265,8 +266,8 @@ async function run() {
       crossOriginIsolated: self.crossOriginIsolated === true,
       sharedArrayBufferAvailable: typeof SharedArrayBuffer === 'function', perfMemory: safePerfMemory()
     },
-    runtime: { package: 'onnxruntime-web@1.17.3', moduleUrl: RUNTIME_URL, wasmUrl: WASM_URL, build: 'WASM-only non-SIMD ESM', simd: false, numThreads: 1 },
-    model: { id: MODEL_ID, revision: REVISION, path: MODEL_PATH, requestedUrl: MODEL_URL, expectedBytes: EXPECTED_BYTES, expectedSha256: EXPECTED_SHA256 },
+    runtime: { package: 'onnxruntime-web@1.17.3', moduleUrl: RUNTIME_URL, wasmUrl: WASM_URL, build: 'same-origin WASM-only non-SIMD ESM', simd: false, numThreads: 1 },
+    model: { id: MODEL_ID, revision: REVISION, path: MODEL_PATH, requestedUrl: MODEL_URL, transportUrl: MODEL_TRANSPORT_URL, expectedBytes: EXPECTED_BYTES, expectedSha256: EXPECTED_SHA256 },
     memoryTrace: null, stages: [], result: { status: 'started' }
   };
   if (rdtModelDownloadsBlockedForOrigin(self.location && self.location.origin)) {
@@ -324,7 +325,7 @@ async function run() {
     recordProbeDiagnosticEvent("decoder-fetch", "start", { asset: "whisper-tiny-decoder" });
     let response;
     try {
-      response = await fetch(MODEL_URL, { cache: 'force-cache', credentials: 'omit' });
+      response = await fetch(MODEL_TRANSPORT_URL, { cache: 'no-store', credentials: 'omit', mode: 'cors' });
       recordProbeDiagnosticEvent("decoder-fetch", "response", {
         asset: "whisper-tiny-decoder",
         httpStatus: response.status,

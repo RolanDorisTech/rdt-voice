@@ -5,7 +5,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const EXPECTED = "2026-12-21-v64-r99-local-origin-download-guard";
 const START = "/* RDT_MODEL_ORIGIN_POLICY_START */";
 const END = "/* RDT_MODEL_ORIGIN_POLICY_END */";
 
@@ -87,12 +86,12 @@ const hfUrls = [
   "https://cdn-lfs.huggingface.co/model.onnx",
   "https://cas-bridge.xethub.hf.co/model.onnx",
   "https://hf.co/onnx-community/whisper-tiny",
-  "https://cdn.hf.co/model.onnx",
-  "https://rdt-voice-hf-proxy.rolandoristech.workers.dev/model",
-  "https://rdt-voice-hf-metadata-proxy.rolandoristech.workers.dev/model"
+  "https://cdn.hf.co/model.onnx"
 ];
 
 const otherUrls = [
+  "https://rdt-voice-hf-proxy.rolandoristech.workers.dev/model",
+  "https://rdt-voice-hf-metadata-proxy.rolandoristech.workers.dev/model",
   "https://cdn.jsdelivr.net/npm/onnxruntime-web/runtime.js",
   "https://github.com/rolandoristech/rdt-voice",
   "http://127.0.0.1:5000/transcribe",
@@ -182,14 +181,13 @@ async function testRoot(root) {
 
   const version = worker.match(/const WORKER_VERSION = "([^"]+)";/);
   assert.ok(version, `${label}: WORKER_VERSION missing`);
-  assert.equal(version[1], EXPECTED);
 
-  const primaryUrl = `new Worker("worker.js?v=${EXPECTED}"`;
+  const primaryUrl = `new Worker("worker.js?v=${version[1]}`;
   assert.equal(occurrences(html, primaryUrl), 3,
     `${label}: expected three primary worker constructors`);
 
   const probeUrl =
-    `new URL("./rdt-easywhisper-decoder-probe-worker.js?v=${EXPECTED}",location.href)`;
+    `new URL("./rdt-easywhisper-decoder-probe-worker.js?v=${version[1]}",location.href)`;
   assert.equal(occurrences(html, probeUrl), 1,
     `${label}: expected one versioned separate probe worker`);
 
@@ -254,10 +252,12 @@ async function testRoot(root) {
     `${label}: malformed-input fallback lacks guard`);
   const guardIndex = hfBody.indexOf("rdtAssertModelTransportOriginAllowed(req.url)");
   assert.ok(guardIndex >= 0, `${label}: normalized request lacks guard`);
-  assert.ok(guardIndex < hfBody.indexOf("rdtFetchPinnedOnnxViaXhr"),
-    `${label}: guard must precede XHR/range route`);
-  assert.ok(guardIndex < hfBody.indexOf("rdtHfProxyUrl"),
+  const proxyIndex = hfBody.indexOf("rdtHfProxyUrl(req.url)");
+  const networkFetchIndex = hfBody.indexOf("rdtNativeFetchWithRetry(req");
+  assert.ok(proxyIndex > guardIndex,
     `${label}: guard must precede proxy routing`);
+  assert.ok(networkFetchIndex > guardIndex,
+    `${label}: guard must precede network model transport`);
 
   const metadataEnd = worker.indexOf(
     "globalThis.fetch = rdtFetchPinnedTinyMetadata",
@@ -277,7 +277,7 @@ async function testRoot(root) {
     "env.allowRemoteModels = true;",
     "env.useBrowserCache = true;",
     "env.useWasmCache = true;",
-    "rdtFetchPinnedOnnxViaXhr",
+    "rdtNativeFetchWithRetry",
     "rdtWrapModelResponseStream",
     "rdtVerifyPinnedTinyMetadataResponse",
     "rdtLocalModelProbeResponse(input,init)"
@@ -298,7 +298,7 @@ async function testRoot(root) {
 
   const probeSkip = probe.indexOf("DECODER_PROBE_UNTRUSTED_ORIGIN");
   const runtimeImport = probe.indexOf("await import(RUNTIME_URL)");
-  const modelFetch = probe.indexOf("fetch(MODEL_URL");
+  const modelFetch = probe.indexOf("fetch(MODEL_TRANSPORT_URL");
   assert.ok(
     probeSkip >= 0 && runtimeImport > probeSkip && modelFetch > probeSkip,
     `${label}: probe guard must precede runtime import and model fetch`
@@ -309,7 +309,7 @@ async function testRoot(root) {
   console.log(`PASS: ${label} origin allow/block matrix`);
   console.log(`PASS: ${label} narrow HF-only transport classification`);
   console.log(`PASS: ${label} Tailscale MagicDNS and CGNAT HTTPS`);
-  console.log(`PASS: ${label} guard precedes range and proxy routes`);
+  console.log(`PASS: ${label} guard precedes proxy and network model transport`);
   console.log(`PASS: ${label} local /models/ and inference/cache invariants`);
   console.log(`PASS: ${label} host skips before probe construction`);
   console.log(`PASS: ${label} probe has zero fetches and runtime imports`);

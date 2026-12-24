@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.13</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-THTZDHyVu8p5Hz6z6fgmnUrtchULTsPC0KY18EEVCdI=' 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1/dist/; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net https://rdt-voice-hf-proxy.rolandoristech.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-kHWltebBgCboAUnVVWdQQHL/W6DSC1tzLyPZKSqWfHk=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -3516,6 +3516,14 @@ Built by Rolan & Doris Tech
           border-color:#38BDF8;
           box-shadow:0 6px 20px rgba(0,0,0,0.5), 0 0 0 1px rgba(56,189,248,0.30), 0 0 22px rgba(56,189,248,0.25);
         }
+        .rdt-download-pill-cached{
+          border-color:rgba(16,185,129,0.62);
+          box-shadow:0 6px 20px rgba(0,0,0,0.5), 0 0 0 1px rgba(16,185,129,0.12);
+        }
+        .rdt-download-pill-cached:hover{
+          border-color:#34D399;
+          box-shadow:0 6px 20px rgba(0,0,0,0.5), 0 0 0 1px rgba(16,185,129,0.28), 0 0 22px rgba(16,185,129,0.18);
+        }
         .rdt-dl-pill-bar{
           width:56px; height:4px; border-radius:999px;
           background:#0F1115; overflow:hidden; border:1px solid #232630;
@@ -6598,12 +6606,15 @@ button:not(:disabled):active, [role="button"]:active { transform:none !important
   .rdt-dev9-show-promo .rdt-dev9-gold-star{font-size:14px!important}
   .rdt-version-build-wrap{display:inline-flex;align-items:center;gap:2px;padding:4px 7px;border:1px solid transparent;border-radius:999px;background:transparent;transition:background .18s ease,border-color .18s ease,box-shadow .18s ease;color:#A9B2BC!important;outline:none}
   .rdt-version-build-wrap:hover,.rdt-version-build-wrap:focus-visible,.rdt-version-build-wrap[aria-expanded="true"]{background:rgba(148,163,184,.09);border-color:rgba(148,163,184,.25);box-shadow:0 3px 10px rgba(0,0,0,.22);color:#E5EDF3!important}
-  .rdt-version-build-popover{position:absolute;top:calc(100% + 8px);right:0;z-index:9999;display:inline-flex;align-items:center;gap:3px;padding:7px 10px;border:1px solid rgba(148,163,184,.27);border-radius:10px;background:rgba(18,23,29,.98);box-shadow:0 12px 30px rgba(0,0,0,.46);color:#E4ECF3;font:600 11px/1.25 "JetBrains Mono",ui-monospace,monospace;white-space:nowrap;letter-spacing:.01em}
-  .rdt-version-build-popover strong{color:#F4D58B;font-weight:850}
+  .rdt-version-build-popover{position:absolute;top:calc(100% + 8px);right:0;z-index:9999;display:inline-flex;align-items:center;gap:3px;padding:7px 10px;border:1px solid rgba(148,163,184,.27);border-radius:10px;background:rgba(18,23,29,.98);box-shadow:0 12px 30px rgba(0,0,0,.46);color:#E4ECF3;font:600 11px/1.25 "JetBrains Mono",ui-monospace,monospace;white-space:nowrap;letter-spacing:.01em;color:#E4ECF3;}
+  .rdt-version-build-popover strong{color:#F4D36B!important;font-weight:850}
+  .rdt-version-build-popover strong.rdt-ver-html{color:#60A5FA!important}
   @media(prefers-reduced-motion:reduce){
     .rdt-dev9-gold-star,.rdt-dev9-gold-star::after,.rdt-connect-promo .rdt-connect-promo-download::after{animation:none!important;filter:none!important;transform:none!important}
     .rdt-version-build-wrap,.rdt-dev9-promo-dismiss,.rdt-dev9-show-promo{transition:none!important}
   }
+
+.rdt-confirm-summary{margin-top:12px;padding:10px 12px;border:1px solid rgba(244,211,107,.38);border-radius:10px;background:rgba(244,211,107,.09);color:#F4D36B;font-size:.92em;line-height:1.45display:block;}.rdt-confirm-summary strong{color:#F4D36B;font-weight:850;margin-right:.35em}
 </style>
 
 <style id="rdt-dev9-r34-fine-spacing">
@@ -6666,7 +6677,7 @@ button:not(:disabled):active, [role="button"]:active { transform:none !important
   .rdt-version-build-wrap:focus-visible,
   .rdt-version-build-wrap[aria-expanded="true"],
   .rdt-version-build-wrap:active{transform:translateY(calc(-50% - 2px))!important}
-  .rdt-version-build-popover{white-space:nowrap!important;flex-wrap:nowrap!important}
+  .rdt-version-build-popover{white-space:nowrap!important;flex-wrap:nowrap!importantletter-spacing:.01em;color:#E4ECF3;}
 
   /* Keep version/build labels intact, and keep paired update pills on one row. */
   .rdt-update-pop .rdt-up-pill{white-space:nowrap!important;flex:0 0 auto!important}
@@ -7170,6 +7181,60 @@ header .version-badge {
 .rdt-connect-promo .rdt-connect-arch-change{display:block;margin-top:4px!important}
 .rdt-connect-promo .rdt-connect-arch-change button{min-height:0!important;padding:0!important;border:0!important;background:none!important;color:#8fa1af!important;font-size:9.5px!important;text-decoration:underline!important;cursor:pointer!important}
 @media(max-width:640px){.rdt-connect-arch-picker,.rdt-connect-arch-change{display:none!important}}
+</style>
+<style id="rdt-check-updates-version-accent">
+div.rdt-up-current-version > span.rdt-up-current-version-value:nth-of-type(2) { color: #60A5FA; }
+div.rdt-up-current-version > span.rdt-up-yellow { color: #F4D36B!important; }
+div.rdt-up-current-version > span.rdt-up-blue { color: #60A5FA!important; }
+.rdt-delete-cache-instructions{
+  display:block!important;margin:0!important;padding:0!important;
+}
+html body details.rdt-delete-cache-instructions>summary.rdt-delete-cache-instructions-toggle{
+  display:flex!important;align-items:center!important;justify-content:flex-start!important;
+  gap:7px!important;width:100%!important;height:30px!important;min-height:30px!important;
+  box-sizing:border-box!important;padding:0!important;margin:0!important;
+  line-height:1.1!important;list-style:none!important;vertical-align:middle!important;
+}
+html body details.rdt-delete-cache-instructions>summary.rdt-delete-cache-instructions-toggle::-webkit-details-marker{
+  display:none!important;
+}
+html body details.rdt-delete-cache-instructions>summary.rdt-delete-cache-instructions-toggle::before{
+  content:"\25B8"!important;display:inline-flex!important;align-items:center!important;
+  justify-content:center!important;align-self:center!important;flex:0 0 auto!important;
+  width:9px!important;height:12px!important;margin:0!important;padding:0!important;
+  line-height:1!important;color:#D1D5DB!important;transition:transform .15s ease;
+}
+html body details.rdt-delete-cache-instructions[open]>summary.rdt-delete-cache-instructions-toggle::before{
+  transform:rotate(90deg)!important;
+}
+.rdt-delete-scope .rdt-delete-scope-section>ul{
+  list-style:none!important;margin:0!important;margin-inline-start:18px!important;padding:0!important;
+}
+.rdt-delete-scope .rdt-delete-scope-section>ul>li{
+  display:block!important;position:relative!important;list-style:none!important;
+  padding-inline-start:1.2em!important;margin:0 0 4px!important;line-height:1.45!important;
+}
+.rdt-delete-scope .rdt-delete-scope-section>ul>li::before{
+  content:"—"!important;position:absolute!important;inset-inline-start:0!important;top:0!important;
+  line-height:inherit!important;font-weight:650!important;color:inherit!important;
+}
+
+.rdt-auto-reset-description .rdt-auto-reset-scope-list{
+  list-style:none!important;margin:0!important;margin-inline-start:16px!important;padding:0!important;
+}
+.rdt-auto-reset-description .rdt-auto-reset-scope-list>li{
+  display:block!important;position:relative!important;list-style:none!important;
+  padding-inline-start:1.2em!important;margin:0 0 4px!important;line-height:1.45!important;
+}
+.rdt-auto-reset-description .rdt-auto-reset-scope-list>li::before{
+  content:"—"!important;position:absolute!important;inset-inline-start:0!important;top:0!important;
+  line-height:inherit!important;font-weight:650!important;color:inherit!important;
+}
+.rdt-release-history .rdt-release-entry,
+.rdt-release-history .rdt-release-entry *{
+  font-size:inherit!important;line-height:inherit!important;
+}
+
 </style>
 </head>
 <body style="background:#2A2A2A;color:#EFEFEF;min-height:100vh;min-height:100dvh" class="select-none">
@@ -7705,7 +7770,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d");
+console.info("[RDT Voice] HTML build: dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -8065,6 +8130,50 @@ function tr(s) {
   for (const [re, out] of pats) if (re.test(core)) return m[1] + core.replace(re, out) + m[3];
   return s;
 }
+
+  function rdtLocalizeTranscriptionBackendError(value){
+    const raw = typeof value === "string"
+      ? value
+      : value && typeof value.detail === "string"
+        ? value.detail
+        : value && typeof value.message === "string"
+          ? value.message
+          : String(value == null ? "" : value);
+    const lower = raw.toLowerCase();
+    const status = Number(
+      value && (value.status || (value.response && value.response.status)) || 0
+    );
+    let key = raw;
+
+    if (
+      status === 401 || status === 403 ||
+      /transcription request authentication failed|authentication failed|unauthorized|http\s*(401|403)/i.test(lower)
+    ) {
+      key = "Reconnect and try again.";
+    } else if (
+      status === 413 ||
+      /transcription upload exceeds the request-size limit|request-size limit|recording is too large|http\s*413/i.test(lower)
+    ) {
+      key = "This recording is too large. Try a shorter recording.";
+    } else if (
+      status === 400 ||
+      /invalid content-length|upload request could not be read|http\s*400/i.test(lower)
+    ) {
+      key = "The upload request could not be read. Try again.";
+    } else if (
+      status === 500 ||
+      /transcription upload limit is unavailable|recording service is unavailable|upload service is unavailable|http\s*500/i.test(lower)
+    ) {
+      key = "The recording service is unavailable. Try again.";
+    } else if (
+      /browser handoff must originate from the official rdt voice website|local voice session|handoff/i.test(lower)
+    ) {
+      key = "Could not open the local Voice session. Open Voice again and retry.";
+    }
+
+    return tr(key);
+  }
+
 // Hush is intentionally NOT restored across reloads: a new page session always starts normal.
 try{ sessionStorage.removeItem("rdt_hush_mode"); }catch(e){}
 function rdtIsHushMode(){ try{ return window.__rdtHushMode === true || sessionStorage.getItem("rdt_hush_mode") === "1"; }catch(e){ return window.__rdtHushMode === true; } }
@@ -8216,6 +8325,7 @@ React.createElement = function (type, props, ...kids) {
 document.documentElement.lang = RDT_LANG;
 // ═══ end RDT i18n runtime ═══
 const BO = "v0.2.0-dev.13";
+const RDT_HTML_VERSION = "V70";
 document.documentElement.style.setProperty("--rdt-version-chars", String(BO.length));
 const RDT_BUILD = "Build r99";
 const RDT_CONNECT_RELEASES_PAGE = "https://github.com/RolanDorisTech/rdt-voice/releases";
@@ -9030,6 +9140,17 @@ function highlightText(text, search){
       // No reliable pair means an unknown total, not a misleading all-variants total.
       return total>0 ? total + 4194304 : 0;
     }
+    function rememberDownloadVariantFiles(entry, device, modelId, variant, expectedFilesRef){
+      if(!entry || !Array.isArray(entry.files)) return computeExpectedTotalBytes(entry,device,modelId,variant);
+      const {enc,dec}=pickDtypeSuffixes(device,modelId,variant);
+      const selected=["onnx/encoder_model"+enc,"onnx/decoder_model_merged"+dec];
+      for(const path of selected){
+        const file=entry.files.find(item=>item && item.path===path && Number(item.size)>0);
+        if(file) expectedFilesRef.current[path]=Number(file.size);
+      }
+      const bytes=Object.values(expectedFilesRef.current).reduce((sum,value)=>sum+(Number(value)||0),0);
+      return bytes>0 ? bytes+4194304 : computeExpectedTotalBytes(entry,device,modelId,variant);
+    }
 
     // Download UX helpers: honest byte counts and time-left wording.
     function fmtDlBytes(n){
@@ -9773,6 +9894,8 @@ useEffect(()=>{
   const resizeStartYRef=useRef(0);
   const cumulativeLoadedRef=useRef(0);
   const lastLoadedByFileRef=useRef({});
+  const downloadProgressHighWaterRef=useRef(0);
+  const downloadExpectedFilesRef=useRef({});
   const dlSamplesRef=useRef([]), dlStartRef=useRef(0), dlSpeedRef=useRef(0), dlEtaRef=useRef(null), dlTickRef=useRef(0);
   const lastDownloadUpdateRef=useRef(0);
   const easyDownloadAttemptRef=useRef(0);
@@ -10844,6 +10967,29 @@ if (easyLoadHistoryRef.current === null) {
     el.style.height=n+"px"; setIsTrayBig(n>280); userEditorHRef.current=n;
     if(persist){ try{ localStorage.setItem(EDITOR_H_KEY,String(n)); }catch(e){} }
   }
+  function rdtFitEditorHeight(el,text){
+    if(!el) return null;
+    const value=String(text==null ? (el.innerText||el.textContent||"") : text);
+    if(!value.trim()){
+      el.style.height="48px";
+      setIsTrayBig(false);
+      return 48;
+    }
+    const maxHeight=clampEditorH(Math.round((window.innerHeight||800)*2.4));
+    const manuallyChosen=Number(userEditorHRef.current)||0;
+    if(manuallyChosen>0){
+      const chosen=clampEditorH(manuallyChosen);
+      el.style.height=chosen+"px";
+      setIsTrayBig(chosen>280);
+      return chosen;
+    }
+    el.style.height="auto";
+    const naturalHeight=Number(el.scrollHeight)||48;
+    const nextHeight=clampEditorH(Math.min(maxHeight,Math.max(48,naturalHeight)));
+    el.style.height=nextHeight+"px";
+    setIsTrayBig(nextHeight>280);
+    return nextHeight;
+  }
   const [updateClosing,setUpdateClosing]=useState(false);
   const [updateCountdown,setUpdateCountdown]=useState(12);
   const [updateCountdownPaused,setUpdateCountdownPaused]=useState(false);
@@ -10877,9 +11023,22 @@ if (easyLoadHistoryRef.current === null) {
     let p=null;
     const inEd=(t)=>t && t.closest && t.closest("#transcription-tray-container [contenteditable]");
     const dist=(e)=>Math.abs(e.touches[0].clientY-e.touches[1].clientY);
-    function onStart(e){ const el=textareaRef.current; if(e.touches.length===2 && el && inEd(e.target)){ p={d0:dist(e),h0:el.offsetHeight}; } }
-    function onMove(e){ if(!p||e.touches.length!==2) return; e.preventDefault(); applyEditorH(p.h0+(dist(e)-p.d0),false); }
-    function onEnd(e){ if(p && e.touches.length<2){ const el=textareaRef.current; applyEditorH(el?el.offsetHeight:p.h0,true); p=null; } }
+    function onStart(e){ const el=textareaRef.current; if(e.touches.length===2 && el && inEd(e.target)){ p={d0:dist(e),h0:el.offsetHeight,moved:false}; } }
+    function onMove(e){
+      if(!p||e.touches.length!==2) return;
+      const delta=dist(e)-p.d0;
+      if(Math.abs(delta)<2) return;
+      p.moved=true;
+      e.preventDefault();
+      applyEditorH(p.h0+delta,false);
+    }
+    function onEnd(e){
+      if(p && e.touches.length<2){
+        const el=textareaRef.current;
+        if(p.moved) applyEditorH(el?el.offsetHeight:p.h0,true);
+        p=null;
+      }
+    }
     document.addEventListener("touchstart",onStart,{passive:true});
     document.addEventListener("touchmove",onMove,{passive:false});
     document.addEventListener("touchend",onEnd);
@@ -11624,6 +11783,8 @@ if (easyLoadHistoryRef.current === null) {
   }
 
 
+  const liveChunkGenerationRef=useRef(0);
+  const liveChunkAbortControllersRef=useRef(new Set());
   const defaultBaseUrl = useMemo(()=>rdtDefaultLocalBackendUrl(port), [port]);
   const baseUrl = useMemo(()=>{
     const sel=backends.find(b=>b.id===selectedId);
@@ -11781,6 +11942,7 @@ if (easyLoadHistoryRef.current === null) {
         try{if(typeof snap.clear==="function") snap.clear();}catch(e){console.warn("[inactivity clear]",e);}
         return;
       }
+      if(confirmRef.current){setCountdown(null);return;}
       const seconds=Math.ceil(remaining/1000);
       setCountdown(seconds<=60?seconds:null);
     };
@@ -12525,7 +12687,12 @@ if (easyLoadHistoryRef.current === null) {
       if(e.key==="Escape" && !e.ctrlKey && !e.metaKey){
         if(isRec||isTrans||recordingHandoff||isMicStarting){
           e.preventDefault();
-          setConfirm({action:"cancel",title:isTrans?"Cancel transcription?":"Cancel recording?",desc:"Cancel the active recording or transcription and discard this in-progress audio."});
+          setConfirm({
+            action:"cancel",
+            title:isTrans?"Cancel transcription?":"Cancel recording?",
+            desc:"Cancel the active recording or transcription and discard this in-progress audio.",
+            payload:{runId:transRunRef.current,micAttempt:micStartAttemptRef.current,recorder:recorderRef.current}
+          });
           return;
         }
       }
@@ -12700,26 +12867,47 @@ if (easyLoadHistoryRef.current === null) {
     try{ localStorage.setItem("rdt_live_preview_lang", String(livePreviewLang)); }catch(e){}
   },[livePreviewLang]);
   useEffect(()=>{
-    function checkOverlap(){
+    let overlapHidden=false;
+    let resizeObserver=null;
+    let mutationObserver=null;
+    const findElements=()=>({
+      versionEl:document.querySelector(".version-badge"),
+      rightEl:document.querySelector(".header-right-buttons")
+    });
+    const checkOverlap=(force=false)=>{
       try{
-        const versionEl = document.querySelector(".version-badge");
-        const rightEl = document.querySelector(".header-right-buttons");
+        const {versionEl,rightEl}=findElements();
         if(!versionEl || !rightEl) return;
-        const vRect = versionEl.getBoundingClientRect();
-        const rRect = rightEl.getBoundingClientRect();
+        if(overlapHidden && !force) return;
+        if(force) versionEl.style.display="";
+        const vRect=versionEl.getBoundingClientRect();
+        const rRect=rightEl.getBoundingClientRect();
         if(vRect.right > rRect.left - 8){
           versionEl.style.display="none";
-        } else {
-          if(window.innerWidth > 900){
-            versionEl.style.display="";
-          }
+          overlapHidden=true;
+        }else if(window.innerWidth > 900){
+          versionEl.style.display="";
+          overlapHidden=false;
         }
       }catch(e){}
+    };
+    const recheckOverlap=()=>{overlapHidden=false;checkOverlap(true);};
+    checkOverlap(true);
+    window.addEventListener("resize",recheckOverlap);
+    const {rightEl}=findElements();
+    if(rightEl && typeof ResizeObserver!=="undefined"){
+      resizeObserver=new ResizeObserver(recheckOverlap);
+      resizeObserver.observe(rightEl);
     }
-    checkOverlap();
-    window.addEventListener("resize", checkOverlap);
-    const t = setInterval(checkOverlap, 500);
-    return ()=>{ window.removeEventListener("resize", checkOverlap); clearInterval(t); };
+    if(rightEl && typeof MutationObserver!=="undefined"){
+      mutationObserver=new MutationObserver(recheckOverlap);
+      mutationObserver.observe(rightEl,{childList:true,subtree:true,attributes:true,characterData:true});
+    }
+    return ()=>{
+      window.removeEventListener("resize",recheckOverlap);
+      if(resizeObserver)resizeObserver.disconnect();
+      if(mutationObserver)mutationObserver.disconnect();
+    };
   },[]);
 
   useEffect(()=>{
@@ -12873,23 +13061,244 @@ if (easyLoadHistoryRef.current === null) {
   // Keep worker diagnostics independent of request timing. In particular, a
   // timeout removes its resolver, but a structured worker failure must still be
   // retained and displayed after the user opens Dev Lab later.
-  function sanitizeEasyWhisperDiagnosticValue(value, depth=0){
-    if(depth>9) return "[depth limit]";
-    if(value===null || value===undefined || typeof value==="boolean" || typeof value==="number") return value===undefined ? null : value;
-    if(typeof value==="string") return value.slice(0,4000);
-    if(typeof ArrayBuffer!=="undefined" && (value instanceof ArrayBuffer || ArrayBuffer.isView(value))) return "[binary data omitted]";
-    if(Array.isArray(value)) return value.slice(0,150).map(v=>sanitizeEasyWhisperDiagnosticValue(v,depth+1));
-    if(typeof value==="object"){
-      const out={};
-      const blocked=/(transcript|raw.?audio|audio.?buffer|audio.?data|audio.?samples|waveform|authorization|access.?token|refresh.?token|password|secret|credential|(^|[^a-z])token($|[^a-z]))/i;
-      for(const key of Object.keys(value).slice(0,150)){
-        if(blocked.test(key)) continue;
-        try{out[key]=sanitizeEasyWhisperDiagnosticValue(value[key],depth+1);}catch(e){out[key]="[unavailable]";}
+  /* RDT_ALPHA_DIAGNOSTIC_PRIVACY_HELPERS_START */
+  function rdtProtectStackFramePositions(value) {
+  let text = "";
+  try {
+    text = String(value === null || value === undefined ? "" : value);
+  } catch {
+    return {
+      text: "[unavailable]",
+      restore(input) {
+        return String(input);
       }
-      return out;
-    }
-    return String(value).slice(0,300);
+    };
   }
+
+  const saved = [];
+
+  function alphabeticIndex(number) {
+    let n = number;
+    let output = "";
+    do {
+      output = String.fromCharCode(65 + (n % 26)) + output;
+      n = Math.floor(n / 26) - 1;
+    } while (n >= 0);
+    return output;
+  }
+
+  function protectFrame(newline, prefix, lineNumber, columnNumber, suffix) {
+    const index = alphabeticIndex(saved.length);
+    const lineMarker = "__RDT_STACK_LINE_" + index + "__";
+    const columnMarker = "__RDT_STACK_COLUMN_" + index + "__";
+
+    saved.push({
+      lineMarker,
+      columnMarker,
+      lineNumber,
+      columnNumber
+    });
+
+    return newline + prefix + "[STACK SOURCE]:" +
+      lineMarker + ":" + columnMarker + suffix;
+  }
+
+  text = text.replace(
+    /(^|\n)([ \t]*at\b[^(]*\()([^\s()]+):(\d{1,7}):(\d{1,7})(\)[ \t]*\r?)$/gm,
+    (whole, newline, prefix, sourcePath, lineNumber, columnNumber, suffix) =>
+      protectFrame(newline, prefix, lineNumber, columnNumber, suffix)
+  );
+
+  text = text.replace(
+    /(^|\n)([ \t]*at\b[ \t]+)([^\s()]+):(\d{1,7}):(\d{1,7})([ \t]*\r?)$/gm,
+    (whole, newline, prefix, sourcePath, lineNumber, columnNumber, suffix) =>
+      protectFrame(newline, prefix, lineNumber, columnNumber, suffix)
+  );
+
+  return {
+    text,
+    restore(input) {
+      let output = String(input);
+      for (const entry of saved) {
+        output = output
+          .split(entry.lineMarker).join(entry.lineNumber)
+          .split(entry.columnMarker).join(entry.columnNumber);
+      }
+      return output;
+    }
+  };
+}
+
+function rdtRedactFreeformNumericSequences(value) {
+  let text = "";
+  try {
+    text = String(value === null || value === undefined ? "" : value);
+  } catch {
+    return "[unavailable]";
+  }
+
+  const preserved = [];
+  const saveNumber = value => {
+    const index = preserved.push(String(value)) - 1;
+    return "__RDT_SAFE_RUNTIME_NUMBER_" + index + "__";
+  };
+
+  // Preserve numeric signatures only in explicit runtime-error context.
+  text = text.replace(
+    /((?:An error occurred during model execution|model execution failed|ONNX Runtime error|WASM runtime error|WebAssembly runtime error|runtime execution error)[^0-9]{0,80})(\d{5,10})(?:\s*[\/,]\s*(\d{5,10}))?/gi,
+    (whole, prefix, first, second) =>
+      prefix + saveNumber(first) + (second ? " / " + saveNumber(second) : "")
+  );
+
+  // This is a known allocation diagnostic, not ordinary free-form content.
+  text = text.replace(
+    /(\bfailed to allocate (?:a )?(?:buffer|memory)(?: of size)?\s*)(\d{5,10})\b/gi,
+    (whole, prefix, size) => prefix + saveNumber(size)
+  );
+
+  // Current observed Emscripten/ORT failure form: "87923832 / Aborted".
+  text = text.replace(
+    /(\b)(\d{5,10})(\s*\/\s*(?:Aborted|RuntimeError|Runtime exception|out of memory)\b)/gi,
+    (whole, prefix, code, suffix) => prefix + saveNumber(code) + suffix
+  );
+
+  // Redact long unclassified digit runs from diagnostic strings and stacks.
+  // Numeric data in structured fields such as errno, status, numericValue,
+  // byte counts, and numericHex are not processed by this text-only helper.
+  text = text.replace(/\b\d{4,}\b/g, "[numeric sequence redacted]");
+
+  // Restore only the narrow runtime/allocation signatures saved above.
+  text = text.replace(
+    /__RDT_SAFE_RUNTIME_NUMBER_(\d+)__/g,
+    (whole, index) => preserved[Number(index)] || "[number redacted]"
+  );
+
+  return text;
+}
+
+function redactEasyWhisperDiagnosticText(value, limit = 1200) {
+  const stackFramePositions = rdtProtectStackFramePositions(value);
+  value = stackFramePositions.text;
+    let text = "";
+
+    try {
+      text = String(value === null || value === undefined ? "" : value);
+    } catch {
+      return "[unavailable]";
+    }
+
+    text = text
+      .replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "Bearer [REDACTED]")
+      .replace(
+        /(\b(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|password|secret|signature|sig|policy|key-pair-id|awsaccesskeyid|x-amz-[a-z0-9-]+|token)\b\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+        "$1[REDACTED]"
+      )
+      .replace(
+        /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?\b/g,
+        "[JWT REDACTED]"
+      )
+      .replace(
+        /\b(?:hf_|sk-|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{16,}\b/gi,
+        "[TOKEN REDACTED]"
+      )
+      .replace(/https?:\/\/[^\s"'`<>]+/gi, "[URL REDACTED]")
+      .replace(
+        /(?:\/Users\/|\/home\/|\/private\/var\/folders\/)[^\s"'`<>),;]+/g,
+        "[LOCAL PATH]"
+      )
+      .replace(
+        /\b[A-Z]:\\(?:Users|Documents and Settings)\\[^\s"'`<>),;]+/gi,
+        "[LOCAL PATH]"
+      );
+
+    const max = Math.max(80, Math.min(6000, Number(limit) || 1200));
+    return stackFramePositions.restore(rdtRedactFreeformNumericSequences(text)).slice(0, max);
+  }
+
+  function sanitizeEasyWhisperDiagnosticValue(value, depth = 0) {
+    if (depth > 7) return "[depth limit]";
+
+    if (
+      value === null ||
+      value === undefined ||
+      typeof value === "boolean" ||
+      typeof value === "number"
+    ) {
+      return value === undefined ? null : value;
+    }
+
+    if (typeof value === "string") {
+      return redactEasyWhisperDiagnosticText(value, 1200);
+    }
+
+    if (
+      typeof ArrayBuffer !== "undefined" &&
+      (value instanceof ArrayBuffer || ArrayBuffer.isView(value))
+    ) {
+      return "[binary/audio/tensor payload omitted]";
+    }
+
+    if (Array.isArray(value)) {
+      return value.slice(0, 100).map(item =>
+        sanitizeEasyWhisperDiagnosticValue(item, depth + 1)
+      );
+    }
+
+    if (typeof value === "object") {
+      try {
+        if (value instanceof Error) {
+          const result = {
+            type: "Error",
+            name: redactEasyWhisperDiagnosticText(value.name || "Error", 100),
+            message: redactEasyWhisperDiagnosticText(value.message || "", 1200),
+            stack: redactEasyWhisperDiagnosticText(value.stack || "", 4000)
+          };
+
+          try {
+            if (value.cause !== undefined && value.cause !== value) {
+              result.cause = sanitizeEasyWhisperDiagnosticValue(
+                value.cause,
+                depth + 1
+              );
+            }
+          } catch {}
+
+          return result;
+        }
+      } catch {}
+
+      const blocked =
+        /(transcript|raw.?audio|audio|waveform|sample|tensor|input.?feature|pixel.?value|authorization|proxy.?authorization|cookie|password|secret|credential|api.?key|access.?token|refresh.?token|signature|(^|[^a-z])token($|[^a-z])|^payload$|^data$)/i;
+
+      const result = {};
+      let keys = [];
+
+      try {
+        keys = Object.keys(value).slice(0, 100);
+      } catch {
+        return "[unavailable object]";
+      }
+
+      for (const key of keys) {
+        if (blocked.test(key)) continue;
+
+        const safeKey = redactEasyWhisperDiagnosticText(key, 100);
+        try {
+          result[safeKey] = sanitizeEasyWhisperDiagnosticValue(
+            value[key],
+            depth + 1
+          );
+        } catch {
+          result[safeKey] = "[unavailable]";
+        }
+      }
+
+      return result;
+    }
+
+    return redactEasyWhisperDiagnosticText(value, 300);
+  }
+  /* RDT_ALPHA_DIAGNOSTIC_PRIVACY_HELPERS_END */
   function beginEasyWhisperDiagnosticGeneration(generation){
     const now=(typeof performance!=="undefined" && performance && typeof performance.now==="function")?performance.now():Date.now();
     const starts=easyWhisperDiagnosticGenerationStartedAtRef.current;
@@ -12906,15 +13315,7 @@ if (easyLoadHistoryRef.current === null) {
       const n=Number(value);
       return Number.isFinite(n)?n:null;
     };
-    const safeText=(value,limit=240)=>{
-      if(value===null || value===undefined) return null;
-      return String(value)
-        .replace(/https?:\/\/[^\s"'`]+/gi,"[url]")
-        .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi,"$1[redacted]")
-        .replace(/((?:authorization)\s*[=:]\s*)(?:Bearer\s+)?[^&\s]+/gi,"$1[redacted]")
-        .replace(/((?:access_token|refresh_token|token|secret|password|api[_-]?key)\s*[=:]\s*)[^&\s]+/gi,"$1[redacted]")
-        .slice(0,limit);
-    };
+    const safeText=(value,limit=240)=>value===null||value===undefined?null:redactEasyWhisperDiagnosticText(value,limit);
     const mapped=sourceWorker ? easyWhisperDiagnosticWorkerGenerationRef.current.get(sourceWorker) : null;
     const generation=numberOrNull(rawEvent.workerGeneration) || numberOrNull(mapped) || numberOrNull(workerGenerationRef.current);
     const generationStartedAt=generation!==null ? easyWhisperDiagnosticGenerationStartedAtRef.current.get(generation) : null;
@@ -13051,7 +13452,7 @@ if (easyLoadHistoryRef.current === null) {
     if(m.type==="progress"){ if(resolver.progress) resolver.progress(m); return; }
     workerPendingRef.current.delete(m.id);
     if(m.type==="error"){
-      const error=new Error(m.error || "worker error");
+      const error=new Error(redactEasyWhisperDiagnosticText(m.error||"worker error",1200));
       if(m.errorCode === "RDT_MODEL_STREAM_INTERRUPTED") error.code = "RDT_MODEL_STREAM_INTERRUPTED";
       if(rawDiagnostic) error.diagnostic=sanitizeEasyWhisperDiagnosticValue(rawDiagnostic);
       resolver.reject(error);
@@ -13066,7 +13467,7 @@ if (easyLoadHistoryRef.current === null) {
     beginEasyWhisperDiagnosticGeneration(diagnosticGeneration);
     recordEasyWhisperDiagnosticEvent(null,{stage:"worker-construction",event:"start",workerGeneration:diagnosticGeneration});
     try{
-      const w = new Worker("worker.js?v=2026-12-21-v64-r99-local-origin-download-guard", { type: "module" });
+      const w = new Worker("worker.js?v=2026-12-23-v68-r99-streamed-onnx-cache-sha256&diagnostic-privacy=20261223d", { type: "module" });
       w.onmessage = (ev)=>handleEasyWhisperWorkerMessage(w,ev);
       w.onerror = (e)=>{
         recordEasyWhisperDiagnosticEvent(w,{stage:"worker-error",event:"failure",code:"WORKER_ERROR",message:e && e.message || "Worker error"});
@@ -13075,7 +13476,7 @@ if (easyLoadHistoryRef.current === null) {
           return;
         }
         const msg = "EasyWhisper worker failed: " + (e.message || "could not start (CSP, or page opened via file:// - serve over http(s))");
-        console.error("[easywhisper worker]", msg);
+        console.error("[easywhisper worker]",sanitizeEasyWhisperDiagnosticValue(msg));
         rejectEasyWhisperWorkerPending(w,msg);
         terminateEasyWhisperWorkerWithDiagnostic(w,"WORKER_ERROR");
         workerRef.current = null;
@@ -13089,7 +13490,7 @@ if (easyLoadHistoryRef.current === null) {
       recordEasyWhisperDiagnosticEvent(w,{stage:"worker-construction",event:"success",workerGeneration:diagnosticGeneration});
     }catch(e){
       recordEasyWhisperDiagnosticEvent(null,{stage:"worker-construction",event:"failure",workerGeneration:diagnosticGeneration,code:"WORKER_CONSTRUCTOR_FAILED",name:e && e.name,message:e && e.message});
-      console.error("worker init failed", e);
+      console.error("worker init failed",sanitizeEasyWhisperDiagnosticValue(e));
     }
     return ()=>{
       const w = workerRef.current;
@@ -13129,7 +13530,7 @@ if (easyLoadHistoryRef.current === null) {
       beginEasyWhisperDiagnosticGeneration(diagnosticGeneration);
       recordEasyWhisperDiagnosticEvent(null,{stage:"worker-construction",event:"start",workerGeneration:diagnosticGeneration,code:"WORKER_RECREATE"});
       try{
-        const nw = new Worker("worker.js?v=2026-12-21-v64-r99-local-origin-download-guard", { type: "module" });
+        const nw = new Worker("worker.js?v=2026-12-23-v68-r99-streamed-onnx-cache-sha256&diagnostic-privacy=20261223d", { type: "module" });
         nw.onmessage = (ev)=>handleEasyWhisperWorkerMessage(nw,ev);
         nw.onerror = (e)=>{
           recordEasyWhisperDiagnosticEvent(nw,{stage:"worker-error",event:"failure",code:"WORKER_ERROR",message:e && e.message || "Worker error"});
@@ -13184,13 +13585,35 @@ if (easyLoadHistoryRef.current === null) {
   const manifestReadyRef = useRef(null);
   const [manifestStatus, setManifestStatus] = useState("loading"); // "loading" | "ready" | "error"
   useEffect(()=>{
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(),15000);
     manifestReadyRef.current = (async ()=>{
-      const r = await fetch("models.manifest.json", {cache:"no-cache"});
-      if(!r.ok) throw new Error("HTTP "+r.status);
-      const j = await r.json();
-      manifestRef.current = j;
-      rdtDbg("[manifest] loaded", (j.models||[]).length, "models");
-      return j;
+      try{
+        const r = await fetch("models.manifest.json", {
+          cache:"no-store",
+          credentials:"same-origin",
+          signal:controller.signal
+        });
+        if(!r.ok) throw new Error("HTTP "+r.status);
+        const contentType = String(r.headers.get("content-type") || "");
+        if(contentType && !/json/i.test(contentType)){
+          throw new Error("Unexpected manifest Content-Type: "+contentType);
+        }
+        const j = await r.json();
+        if(!j || !Array.isArray(j.models) || !j.models.length){
+          throw new Error("Model manifest has no model entries");
+        }
+        manifestRef.current = j;
+        rdtDbg("[manifest] loaded", j.models.length, "models");
+        return j;
+      }catch(error){
+        if(controller.signal.aborted){
+          throw new Error("Model manifest request timed out after 15 seconds");
+        }
+        throw error;
+      }finally{
+        clearTimeout(timeout);
+      }
     })();
     manifestReadyRef.current
       .then(()=>setManifestStatus("ready"))
@@ -13198,6 +13621,10 @@ if (easyLoadHistoryRef.current === null) {
         console.warn("[manifest] unavailable:", e && e.message ? e.message : e);
         setManifestStatus("error");
       });
+    return ()=>{
+      clearTimeout(timeout);
+      try{controller.abort();}catch(e){}
+    };
   },[]);
   async function getManifest(){
     if(!manifestReadyRef.current) throw new Error("Model manifest is not initialized");
@@ -14042,7 +14469,7 @@ if (easyLoadHistoryRef.current === null) {
       benchmarkWorkerDiagnostics.startedAt=performance.now();
       recordBenchmarkWorkerDiagnostic({stage:"worker-construction",event:"start",code:"BENCHMARK_WORKER_CONSTRUCTION"});
       try{
-        worker=new Worker("worker.js?v=2026-12-21-v64-r99-local-origin-download-guard",{type:"module"});
+        worker=new Worker("worker.js?v=2026-12-23-v68-r99-streamed-onnx-cache-sha256&diagnostic-privacy=20261223d",{type:"module"});
         recordBenchmarkWorkerDiagnostic({stage:"worker-construction",event:"success",code:"BENCHMARK_WORKER_CONSTRUCTION"});
       }catch(workerConstructionError){
         recordBenchmarkWorkerDiagnostic({stage:"worker-construction",event:"failure",code:"BENCHMARK_WORKER_CONSTRUCTOR_FAILED",name:workerConstructionError && workerConstructionError.name,message:workerConstructionError && workerConstructionError.message});
@@ -15145,113 +15572,25 @@ if (easyLoadHistoryRef.current === null) {
       lastSelRef.current={start:ta.selectionStart,end:ta.selectionEnd,isEditable:false};
     }
   }
-  function rdtEditorPointerHitsText(editor,x,y){
-    try{
-      let node=null,offset=0;
-      if(typeof document.caretPositionFromPoint==="function"){
-        const caret=document.caretPositionFromPoint(x,y);
-        if(caret){node=caret.offsetNode;offset=Number(caret.offset)||0;}
-      }else if(typeof document.caretRangeFromPoint==="function"){
-        const range=document.caretRangeFromPoint(x,y);
-        if(range){node=range.startContainer;offset=Number(range.startOffset)||0;}
-      }else{
-        // Older engines without either hit-test API retain their native text editing behavior.
-        return true;
-      }
-      if(!node||node.nodeType!==3||!editor.contains(node.parentNode)) return false;
-      const value=String(node.nodeValue||"");
-      if(!value.length) return false;
-      const safeOffset=Math.max(0,Math.min(value.length,offset));
-      const candidates=[];
-      if(safeOffset<value.length) candidates.push(safeOffset);
-      if(safeOffset>0) candidates.push(safeOffset-1);
-      for(let index of candidates){
-        // A DOM text offset is UTF-16; keep surrogate pairs together for geometry measurement.
-        const code=value.charCodeAt(index);
-        if(code>=0xDC00&&code<=0xDFFF&&index>0){const previous=value.charCodeAt(index-1);if(previous>=0xD800&&previous<=0xDBFF)index--;}
-        let length=1;
-        const first=value.charCodeAt(index);
-        if(first>=0xD800&&first<=0xDBFF&&index+1<value.length){const second=value.charCodeAt(index+1);if(second>=0xDC00&&second<=0xDFFF)length=2;}
-        const range=document.createRange();
-        range.setStart(node,index);
-        range.setEnd(node,Math.min(value.length,index+length));
-        const rects=range.getClientRects();
-        for(const rect of rects){
-          if(!rect||rect.width<=0||rect.height<=0) continue;
-          // A tiny tolerance permits clicks between glyph edges, never the wide blank margins.
-          if(x>=rect.left-1&&x<=rect.right+1&&y>=rect.top-1&&y<=rect.bottom+1) return true;
-        }
-      }
-      return false;
-    }catch(e){return false;}
-  }
-  function rdtGuardEditorPointerPlacement(event){
-    const editor=textareaRef.current;
-    if(!editor||event.button!==0||event.isPrimary===false||event.pointerType==="touch") return;
-    if(event.target!==editor&&!editor.contains(event.target)) return;
-    if(!(editor.innerText||editor.textContent||"").trim()) return;
-    // Leave scrollbar interaction available; it is not a text-placement click.
-    const rect=editor.getBoundingClientRect();
-    const scrollbarWidth=Math.max(0,editor.offsetWidth-editor.clientWidth);
-    if(scrollbarWidth>0&&event.clientX>=rect.right-scrollbarWidth) return;
-    if(!rdtEditorPointerHitsText(editor,event.clientX,event.clientY)){
-      event.preventDefault();
-      event.stopPropagation();
-      if(document.activeElement===editor||editor.contains(document.activeElement)) editor.blur();
-    }
-  }
-  function rdtGuardEditorPointerNative(event){
-    const editor=textareaRef.current;
-    if(!editor||event.button!==0||event.isPrimary===false||event.pointerType==="touch")return;
-    if(!(editor.innerText||editor.textContent||"").trim())return;
-    const rect=editor.getBoundingClientRect();
-    const x=Number(event.clientX),y=Number(event.clientY);
-    const insideRect=x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom;
-    const insideElement=editor.contains(event.target);
-    const wrapper=typeof editor.closest==="function"?editor.closest(".editor-wrapper"):null;
-    const wrapperRect=wrapper&&typeof wrapper.getBoundingClientRect==="function"?wrapper.getBoundingClientRect():null;
-    const insideWrapper=!!wrapperRect&&x>=wrapperRect.left&&x<=wrapperRect.right&&y>=wrapperRect.top&&y<=wrapperRect.bottom;
-    let caretMapsIntoEditor=false;
-    try{
-      if(typeof document.caretPositionFromPoint==="function"){
-        const position=document.caretPositionFromPoint(x,y);
-        caretMapsIntoEditor=!!(position&&editor.contains(position.offsetNode));
-      }else if(typeof document.caretRangeFromPoint==="function"){
-        const range=document.caretRangeFromPoint(x,y);
-        caretMapsIntoEditor=!!(range&&editor.contains(range.startContainer));
-      }
-    }catch(e){}
-    if(!insideRect&&!insideElement&&!insideWrapper&&!caretMapsIntoEditor)return;
-    const scrollbarWidth=Math.max(0,editor.offsetWidth-editor.clientWidth);
-    if(insideRect&&scrollbarWidth>0&&x>=rect.right-scrollbarWidth)return;
-    if(!rdtEditorPointerHitsText(editor,x,y)){
-      event.preventDefault();
-      event.stopPropagation();
-      if(typeof event.stopImmediatePropagation==="function")event.stopImmediatePropagation();
-      if(document.activeElement===editor||editor.contains(document.activeElement))editor.blur();
-    }
-  }
   useEffect(()=>{
     const blurEditorOnOutsidePointer=(e)=>{
       const editor=textareaRef.current;
-      if(!editor)return;
-      const rect=editor.getBoundingClientRect();
-      const x=Number(e.clientX),y=Number(e.clientY);
-      const inEditorRect=x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom;
-      if(!editor.contains(e.target)&&!inEditorRect&&
-         (document.activeElement===editor||editor.contains(document.activeElement))){
-        // Never sample page selection here; only the last deliberate in-editor caret remains saved.
-        editor.blur();
-      }
+      if(!editor) return;
+      const target=e && e.target;
+      const editorParent=editor.parentElement;
+      const editorWrapper=typeof editor.closest==="function" ? editor.closest(".editor-wrapper") : null;
+      // The wrapper contains the resize handle and padding around the editable text.
+      // Treat all of it as part of the editor; only a genuine outside click blurs.
+      if(target && (
+        editor.contains(target) ||
+        (editorParent && editorParent.contains(target)) ||
+        (editorWrapper && editorWrapper.contains(target))
+      )) return;
+      if(document.activeElement===editor || editor.contains(document.activeElement)) editor.blur();
     };
-    document.addEventListener("pointerdown",rdtGuardEditorPointerNative,true);
-    if(!window.PointerEvent)document.addEventListener("mousedown",rdtGuardEditorPointerNative,true);
-    document.addEventListener("pointerdown",blurEditorOnOutsidePointer,true);
-    return ()=>{
-      document.removeEventListener("pointerdown",rdtGuardEditorPointerNative,true);
-      if(!window.PointerEvent)document.removeEventListener("mousedown",rdtGuardEditorPointerNative,true);
-      document.removeEventListener("pointerdown",blurEditorOnOutsidePointer,true);
-    };
+    const outsidePointerEvent=window.PointerEvent ? "pointerdown" : "mousedown";
+    document.addEventListener(outsidePointerEvent,blurEditorOnOutsidePointer,true);
+    return ()=>document.removeEventListener(outsidePointerEvent,blurEditorOnOutsidePointer,true);
   },[]);
     function insertTextAtCursor(newText, options){
     const transcriptionMode=!!(options&&options.transcription);
@@ -15323,9 +15662,13 @@ if (easyLoadHistoryRef.current === null) {
       // Advance the bookmark after EVERY insertion, even when the editor is blurred.
       const nextBookmark=rdtCreateEditorBookmark(ta,range);
       if(nextBookmark) lastSelRef.current=nextBookmark;
-      // Advance the editor selection after every insertion, even while blurred; this updates
-      // the next caret location without calling focus() or stealing keyboard focus.
-      try{const sel=window.getSelection();if(sel){sel.removeAllRanges();sel.addRange(range);}}catch(e){}
+      // Preserve the live selection only when the editor already owned focus.
+      // In some browsers, assigning a Selection range inside a blurred
+      // contentEditable host can transfer keyboard focus even without focus().
+      // The bookmark above is sufficient for the next background insertion.
+      if(!transcriptionMode||editorWasFocused){
+        try{const sel=window.getSelection();if(sel){sel.removeAllRanges();sel.addRange(range);}}catch(e){}
+      }
       const nextText=ta.innerText||"";
       setEdited(nextText);
       if(autoScrollRef.current){
@@ -15623,25 +15966,43 @@ if (easyLoadHistoryRef.current === null) {
   }
 
   function handleResizeStart(e){
-    // Pointer Events: works for mouse, touch and pen
-    e.preventDefault();
+    // Pointer capture keeps a real drag continuous even when the pointer leaves the handle.
+    // A stationary click/tap is not a resize and must not overwrite the saved height.
+    if(!e || e.button!==0 || e.isPrimary===false) return;
     const el=textareaRef.current;
     if(!el) return;
-    setIsResizing(true);
-    resizeStartYRef.current=e.clientY;
-    resizeStartHRef.current=el.offsetHeight;
-    try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(e){}
-    function onMove(ev){ applyEditorH(resizeStartHRef.current + (ev.clientY - resizeStartYRef.current), false); }
-    function onUp(){
+    e.preventDefault();
+    const handle=e.currentTarget;
+    const pointerId=Number.isFinite(Number(e.pointerId)) ? Number(e.pointerId) : null;
+    const startY=Number(e.clientY)||0;
+    const startHeight=el.offsetHeight||48;
+    let moved=false;
+    let finished=false;
+    resizeStartYRef.current=startY;
+    resizeStartHRef.current=startHeight;
+    try{ if(pointerId!==null && handle && handle.setPointerCapture) handle.setPointerCapture(pointerId); }catch(_){}
+    function finish(ev){
+      if(finished || (pointerId!==null && ev && ev.pointerId!==pointerId)) return;
+      finished=true;
+      if(moved) applyEditorH(el.offsetHeight,true);
       setIsResizing(false);
-      applyEditorH(el.offsetHeight, true);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointermove",onMove,true);
+      window.removeEventListener("pointerup",finish,true);
+      window.removeEventListener("pointercancel",finish,true);
+      if(handle) handle.removeEventListener("lostpointercapture",finish);
     }
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    function onMove(ev){
+      if(finished || (pointerId!==null && ev.pointerId!==pointerId)) return;
+      const delta=Number(ev.clientY)-startY;
+      if(!Number.isFinite(delta) || Math.abs(delta)<2) return;
+      moved=true;
+      setIsResizing(true);
+      applyEditorH(startHeight+delta,false);
+    }
+    if(handle) handle.addEventListener("lostpointercapture",finish);
+    window.addEventListener("pointermove",onMove,true);
+    window.addEventListener("pointerup",finish,true);
+    window.addEventListener("pointercancel",finish,true);
   }
 
   // Whisper can loop CJK text without spaces (for example, 我们的 repeated dozens of times).
@@ -15855,20 +16216,63 @@ if (easyLoadHistoryRef.current === null) {
     });
   }
 
+  function rdtHushServerPermission(){
+    if(!rdtIsHushMode() || transcriptionBackend==="easywhisper") return true;
+    const proof=hushServerProtectionRef.current;
+    return !!(
+      proof &&
+      proof.backendId===selectedId &&
+      proof.url===baseUrl &&
+      proof.token===backendToken &&
+      (proof.verified===true || proof.userApproved===true)
+    );
+  }
+
+  function rdtFinishTranscriptionBeforeRequest(runId, phase){
+    if(transRunRef.current!==runId) return false;
+    const label=String(phase||"preflight");
+    transcriptionOutcomeRef.current={runId,ok:false,phase:label};
+    transcriptionActiveRef.current=false;
+    recordingHandoffRef.current=false;
+    rdtAuditMicStartGuard("transcriptionGuardCleared",label);
+    setRecordingHandoff(false);
+    setIsTrans(false);
+    setTransMetrics(prev=>({...prev,progress:0,stage:"",label:"",note:""}));
+    return true;
+  }
   async function transcribeBatch(blob, durEstimate, runOptions={}){
+    const runId=++transRunRef.current;
+    transcriptionOutcomeRef.current={runId,ok:false,phase:"starting"};
+    transcriptionActiveRef.current=true;
+    rdtAuditMicStartGuard("transcriptionRunReserved","transcribeBatch");
+    if(blob && blob.size){
+      activeTranscriptionBlobRef.current=blob;
+      activeTranscriptionDurationRef.current=Number(durEstimate)||0;
+    }
     if(rdtIsHushMode() && transcriptionBackend!=="easywhisper"){
       const protectedServer=hushServerProtectionRef.current;
-      if(!protectedServer || protectedServer.backendId!==selectedId || protectedServer.url!==baseUrl || protectedServer.token!==backendToken){
+      if(!protectedServer ||
+         protectedServer.backendId!==selectedId ||
+         protectedServer.url!==baseUrl ||
+         protectedServer.token!==backendToken ||
+         (protectedServer.verified!==true && protectedServer.userApproved!==true)){
         rdtToast(tr("Hush is on, but this server has not been approved for this Hush session. Open Settings → Hush Mode to review privacy and allow server audio for this session."));
+        rdtFinishTranscriptionBeforeRequest(runId,"hush-server-blocked");
+        setConfirm({
+          action:"alert",
+          title:tr("Server audio blocked"),
+          desc:tr("Hush remains on. No audio was uploaded because this exact backend has not been approved. Review Settings → Hush Mode to approve this backend or select a server that verifies private no-retention. Your captured audio remains available in this dialog."),
+          payload:blob,
+          dur:Number(durEstimate)||0
+        });
         return;
       }
     }
     if(!blob || !blob.size){
+      rdtFinishTranscriptionBeforeRequest(runId,"recording-unavailable");
       setConfirm({action:"alert",title:tr("Recording unavailable"),desc:"The saved audio could not be opened. Return to Recordings and try the saved item again."});
       return;
     }
-    transcriptionActiveRef.current=true;
-    rdtAuditMicStartGuard("transcriptionRunReserved", "transcribeBatch");
     try{ if(window.__rdtPostStop&&window.__rdtPostStop.t0&&window.__rdtPostStop.sinceStopToRunMs==null) window.__rdtPostStop.sinceStopToRunMs=Math.round(performance.now()-window.__rdtPostStop.t0); }catch(e){}
     // Never start an EasyWhisper job until the selected browser model is genuinely loaded.
     // Keep the Blob pending and send the user to EasySetup; after a successful load the effect below resumes it.
@@ -15876,7 +16280,7 @@ if (easyLoadHistoryRef.current === null) {
       const requestedMid=runOptions.modelIdOverride || easyWhisperModel;
       if(!requestedMid || !workerRef.current || easyWhisperLoadedModel!==requestedMid){
         routeTranscriptionToSetup(blob,durEstimate,runOptions,true);
-        rdtClearTranscriptionGuardIfIdle("route-to-easy-setup");
+        rdtFinishTranscriptionBeforeRequest(runId,"route-to-easy-setup");
         return;
       }
     }
@@ -15887,11 +16291,27 @@ if (easyLoadHistoryRef.current === null) {
       const prior=serverAuthPreflightRef.current;
       const fresh=prior && prior.url===baseUrl && prior.token===backendToken && Date.now()-prior.at<90000;
       if(!fresh || serverConnectionState!=="connected" || !modelReady){
-        const preflight=await rdtPreflight(true);
+        let preflight=null;
+        try{
+          preflight=await rdtPreflight(true);
+        }catch(preflightError){
+          if(transRunRef.current!==runId) return;
+          const detail=String((preflightError&&preflightError.message)||preflightError||"Unknown backend check error").slice(0,240);
+          rdtFinishTranscriptionBeforeRequest(runId,"server-preflight-threw");
+          setConfirm({
+            action:"alert",
+            title:tr("Backend check failed"),
+            desc:rdtLocalizeTranscriptionBackendError(tr("The backend check failed before audio was uploaded. Hush and your selected privacy settings remain unchanged. Your captured audio remains available in this dialog. ") + detail),
+            payload:blob,
+            dur:Number(durEstimate)||0
+          });
+          return;
+        }
+        if(transRunRef.current!==runId) return;
         if(preflight){
           setShowPreflight(preflight);
           if(preflight.reason==="backend-down") routeTranscriptionToSetup(blob,durEstimate,runOptions,false);
-          rdtClearTranscriptionGuardIfIdle("server-preflight-return");
+          rdtFinishTranscriptionBeforeRequest(runId,"server-preflight-return");
           return;
         }
       }
@@ -15905,14 +16325,26 @@ if (easyLoadHistoryRef.current === null) {
     setTransMetrics(prev=>({...prev,stage:"preparing",label:"Preparing audio",progress:1,note:"Checking recording details",tps:"—",audioPerSec:"—",elapsed:"0",batchIndex:0,batchTotal:1}));
     let knownDuration = Number(durEstimate)||0;
     if(blob && blob.size && !runOptions.durationProbeAttempted && !(knownDuration > 0)) { try{ knownDuration = (await measureBlobDuration(blob, 3000)) || 0; }catch(e){ knownDuration=0; } }
+    if(transRunRef.current!==runId) return;
     activeTranscriptionBlobRef.current=blob||null;
     activeTranscriptionDurationRef.current=knownDuration;
     if(blob && blob.size && knownDuration >= 600) setLongAudioAccess(prev => prev && prev.blob === blob ? {...prev,duration:knownDuration} : {blob,duration:knownDuration});
+    if(!rdtHushServerPermission()){
+      rdtFinishTranscriptionBeforeRequest(runId,"hush-server-proof-changed-before-upload");
+      setConfirm({
+        action:"alert",
+        title:tr("Server audio blocked"),
+        desc:tr("Hush remains on. No audio was uploaded because this exact backend has not been approved. Review Settings → Hush Mode to approve this backend or select a server that verifies private no-retention. Your captured audio remains available in this dialog."),
+        payload:blob,
+        dur:knownDuration||Number(durEstimate)||0
+      });
+      return;
+    }
     if(transcriptionBackend==="easywhisper"){
-      return transcribeBatchEasyWhisper(blob, knownDuration, runOptions);
+      return transcribeBatchEasyWhisper(blob, knownDuration, {...runOptions,operationRunId:runId});
     }
     const processStart=transcriptionStartedAtRef.current || Date.now(); setIsTrans(true); abortRef.current=new AbortController();
-    const runId=++transRunRef.current; let failed=false; transcriptionOutcomeRef.current={runId,ok:false};
+    let failed=false;
     try{
         // Derive the extension from the actual blob MIME so the filename doesn't
         // lie when Firefox picks ogg or Safari picks mp4.
@@ -15929,6 +16361,7 @@ if (easyLoadHistoryRef.current === null) {
       let jobId=jobIdRef.current; jobIdRef.current=null;
       if(!jobId){ jobId=newJobId(); lastPercentRef.current=0; setTransMetrics(prev=>({...prev,progress:0,stage:"",label:"",note:""})); } // non-record path: fresh job
       fd.append("job_id", jobId);
+      if(abortRef.current) abortRef.current.rdtJobId=jobId;
       setProgressBar(0,"uploading");
       const data=await new Promise((resolve,reject)=>{
         let pollId=null, done=false;
@@ -15945,7 +16378,7 @@ if (easyLoadHistoryRef.current === null) {
           if(rdtPerf)rdtPerf.responseAt=performance.now();
           if(xhr.status>=400) return fail(new Error(xhr.status+" "+String(xhr.responseText||"").slice(0,400)));
           let parsed; try{ parsed=JSON.parse(xhr.responseText); }catch(e){ return fail(new Error("Invalid response from server")); }
-          done=true; clearInterval(pollId); setProgressBar(100,"complete"); // 100% only after a valid body
+          done=true; clearInterval(pollId); if(abortRef.current&&abortRef.current.rdtJobId===jobId) abortRef.current.rdtJobId=null; setProgressBar(100,"complete"); // 100% only after a valid body
           resolve(parsed);
         };
         xhr.onerror=()=>fail(new Error("Network error - backend unreachable"));
@@ -15961,6 +16394,7 @@ if (easyLoadHistoryRef.current === null) {
           }catch(_){}
         },500);
       });
+      if(transRunRef.current!==runId) return;
       const rawSegs=(data.segments||[]).filter(s=>s && s.text && String(s.text).trim());
       const offset=totalDurationRef.current;
       let segs=rawSegs.map(s=>({id:makeSegId(),start:Number(s.start||0)+offset,end:Number(s.end||0)+offset,text:String(s.text||"").trim()}));
@@ -15968,15 +16402,17 @@ if (easyLoadHistoryRef.current === null) {
       if (!txt && rawSegs.length === 0) {
           setConfirm({
             action: "noSpeechDetected",
-            title: "No speech detected",
-            desc: "No speech was recognized in this recording. The audio may be very quiet, or the system may have selected a different input. "+microphoneRecoveryHint()+" The captured audio remains available in this dialog; listen to or save it before closing if you need to keep it.",
-            payload: blob,
+            title: tr("No speech detected"),
+            desc: tr("The recording seems to be silent or empty. Please check your microphone and try again.") + " " + microphoneRecoveryHint() + " " + tr("The captured audio remains available in this dialog; listen to or save it before closing if you need to keep it."),
+            summary: tr("The recording seems to be silent or empty. Please check your microphone and try again.") + " " + tr("The captured audio remains available in this dialog; listen to or save it before closing if you need to keep it."),
+    payload: blob,
             dur: knownDuration || durEstimate || 0
           });
           return;
       }
       const rdtPerfFormatStarted=rdtPerf?performance.now():0;
       const chineseFormatted = await rdtFormatChineseTranscript(txt,segs,data.language);
+      if(transRunRef.current!==runId) return;
       if(rdtPerf)rdtPerf.formatSeconds=(performance.now()-rdtPerfFormatStarted)/1000;
       txt = chineseFormatted.text; segs = chineseFormatted.segments;
       setConfirm(null); setError("");
@@ -16036,6 +16472,7 @@ if (easyLoadHistoryRef.current === null) {
       setLastMetrics({tps: peakTps || "—", audioPerSec: peakMultiple || "0", peakTps: peakTps, peakMult: peakMultiple || "0", peakMultiple: peakMultiple, transcriptionWords, transcriptionWpm, hasRealTimestamps: segs.length>0, elapsed: realProc.toFixed(1), processTime: realProc.toFixed(1), serverProcessTime:serverProc!=null?serverProc.toFixed(1):null, audioLen:dOrig, size:blob.size, timestamp:Date.now(), model:model, port:port, progress:100, realMetrics: !!(realTps!=null || reportedAudioXRaw!=null || serverProc!=null)});
       // Lifetime totals are updated centrally by addToHistory for both Local Server and EasyWhisper.
     }catch(e){
+      if(transRunRef.current!==runId) return;
       if(e.name==="AbortError"){ transcriptionOutcomeRef.current={runId,ok:false}; setError("Cancelled"); setTimeout(()=>setError(""),1500);}
       else {
         failed=true; transcriptionOutcomeRef.current={runId,ok:false};
@@ -16074,13 +16511,24 @@ if (easyLoadHistoryRef.current === null) {
           : "The server couldn't complete the transcription.";
         console.warn("[transcription] Local Server failed:", _raw);
         const savedRecovery = await ensureBrowserRecoveryCopy(blob, Number(durEstimate)||0, "transcription-failed");
+        if(transRunRef.current!==runId) return;
         const statusMatch=_raw.match(/\b(4\d\d|5\d\d)\b/);
         rdtCaptureDiag("local_server_transcription_failed",{backend:"server",blobBytes:blob.size,
           durationSeconds:Number(durEstimate)||0,httpStatus:statusMatch?Number(statusMatch[1]):undefined,
           errorCategory:statusMatch?("http_"+statusMatch[1][0]+"xx"):(/timeout/i.test(_raw)?"timeout":"other")});
-        setConfirm({action:"transFail",title:"Transcription failed",desc:_friendly+" "+(savedRecovery ? "Your recording is saved and can be retried." : "Your audio could not be saved automatically."),payload:blob,dur:Number(durEstimate)||0,savedRecordingId:savedRecovery && savedRecovery.id || null,retryWithTiny:!RDT_CONNECT_EASYWHISPER_DISABLED});
+        setConfirm({action:"transFail",title:"Transcription failed",desc:rdtLocalizeTranscriptionBackendError(_friendly+" "+(savedRecovery ? "Your recording is saved and can be retried." : "Your audio could not be saved automatically.")),payload:blob,dur:Number(durEstimate)||0,savedRecordingId:savedRecovery && savedRecovery.id || null,retryWithTiny:!RDT_CONNECT_EASYWHISPER_DISABLED});
       }
-    }finally{ abortRef.current=null; activeTranscriptionBlobRef.current=null; activeTranscriptionDurationRef.current=0; transcriptionStartedAtRef.current=0; rdtClearTranscriptionGuardIfIdle("local-server-complete"); if(failed){ setTimeout(()=>{ if(transRunRef.current===runId) setIsTrans(false); },3000); } else setIsTrans(false); }
+    }finally{
+      if(transRunRef.current===runId){
+        abortRef.current=null;
+        activeTranscriptionBlobRef.current=null;
+        activeTranscriptionDurationRef.current=0;
+        transcriptionStartedAtRef.current=0;
+        rdtClearTranscriptionGuardIfIdle("local-server-complete");
+        if(failed){ setTimeout(()=>{ if(transRunRef.current===runId) setIsTrans(false); },3000); }
+        else setIsTrans(false);
+      }
+    }
   }
 
   async function retryEasyWhisperAutomaticallyWithTiny(blob, duration, runOptions, failedModelId, reason, audioOverride){
@@ -16113,11 +16561,13 @@ if (easyLoadHistoryRef.current === null) {
   }
 
   async function transcribeBatchEasyWhisper(blob, durEstimate, runOptions={}){
+    const runId=Number(runOptions.operationRunId)||++transRunRef.current;
+    if(transRunRef.current!==runId) return;
+    transcriptionOutcomeRef.current={runId,ok:false,phase:"preparing"};
     setIsTrans(true); setRecordingHandoff(false); setError(""); lastPercentRef.current = 0;
     setTransMetrics(prev=>({...prev, stage:"preparing", label:"Preparing audio", progress:1, note:"Preparing audio for transcription",batchIndex:0,batchTotal:1,ewPhase:"",ewPhaseAt:0,ewLastEventAt:Date.now(),ewBytesLoaded:0,ewBytesTotal:0,ewDetail:"",ewFrac:null,ewFracNote:"",ewNotice:runOptions.automaticTinyFallback?"Retrying automatically with the Tiny model after the selected model could not finish.":""}));
     await new Promise(resolve=>setTimeout(resolve,0));
-    const runId = ++transRunRef.current;
-    transcriptionOutcomeRef.current={runId,ok:false};
+    if(transRunRef.current!==runId) return;
     let audioPrepared=false;
     let fallbackAudioForTiny=null;
     let vadOffsetSamples=0;
@@ -16153,11 +16603,14 @@ if (easyLoadHistoryRef.current === null) {
         setTransMetrics(prev=>({...prev,stage:"preparing",label:"Decoding audio",progress:1,note:"Decoding recorded audio ("+(blob.size/1048576).toFixed(1)+" MB)"}));
         await new Promise(r=>setTimeout(r,30));
         const arrayBuf = await blob.arrayBuffer();
+        if(transRunRef.current!==runId) return;
         const AC = window.AudioContext || window.webkitAudioContext;
         const ctx = new AC({ sampleRate: 16000 });
         let audioBuf;
-        try{ audioBuf = await ctx.decodeAudioData(arrayBuf); }
-        finally{ try{ await ctx.close(); }catch(e){} }
+        try{
+          audioBuf = await ctx.decodeAudioData(arrayBuf);
+          if(transRunRef.current!==runId) return;
+        }finally{ try{ await ctx.close(); }catch(e){} }
         // AudioBuffer owns this Float32 PCM. Keep its channel view and transfer
         // that buffer to the worker instead of copying every decoded sample.
         audio = audioBuf.getChannelData(0);
@@ -16238,6 +16691,7 @@ if (easyLoadHistoryRef.current === null) {
           const note=msg.note || (msg.phase ? String(msg.phase).replace(/-/g," ") : "Loading model");
           setTransMetrics(prev=>({...prev,stage:"loading-model",label:prev.label==="Switching to Tiny"?prev.label:"Loading model",progress:Math.max(prev.progress||0,13),note,ewDetail:ewKind||prev.ewDetail||"",ewLastEventAt:at}));
         }, 120000);
+        if(transRunRef.current!==runId) return;
         setEasyWhisperLoadedModel(modelId);
         easyWhisperLoadedModelRef.current = modelId;
       }
@@ -16282,7 +16736,8 @@ if (easyLoadHistoryRef.current === null) {
           setTransMetrics(prev=>({...prev,ewLastEventAt:ewAt}));
         }
       }, 600000, transcriptionTimeoutPolicy);
-      if(transRunRef.current===runId) setTransMetrics(prev=>({...prev,stage:"finalizing",label:"Finalizing transcript",note:"",ewDetail:"",ewLastEventAt:Date.now()}));
+      if(transRunRef.current!==runId) return;
+      setTransMetrics(prev=>({...prev,stage:"finalizing",label:"Finalizing transcript",note:"",ewDetail:"",ewLastEventAt:Date.now()}));
 
       const offset = totalDurationRef.current;
       let chunks = (resp.chunks || []).map((c)=>({
@@ -16294,7 +16749,7 @@ if (easyLoadHistoryRef.current === null) {
       let txt = postFilter(resp.text || "", chunks);
 
       if(!txt && chunks.length === 0){
-        console.warn("[easywhisper] empty result", resp);
+        console.warn("[easywhisper] empty result", { responsePresent: !!resp, textLength: resp && typeof resp.text === "string" ? resp.text.length : 0, chunkCount: chunks.length });
         if(!runOptions.disableTinyFallback && !isEasyWhisperTiny(modelId)){
           await retryEasyWhisperAutomaticallyWithTiny(blob,durSec,{...(runOptions||{}),skipVAD:true},modelId,"empty transcription",fallbackAudioForTiny||audio);
           return;
@@ -16305,6 +16760,7 @@ if (easyLoadHistoryRef.current === null) {
       }
 
       const chineseFormatted = await rdtFormatChineseTranscript(txt,chunks,resp.language);
+      if(transRunRef.current!==runId) return;
       txt = chineseFormatted.text; chunks = chineseFormatted.segments;
       // Clear any stale helper from a previous attempt once real text is available.
       setConfirm(null); setError("");
@@ -16349,7 +16805,7 @@ if (easyLoadHistoryRef.current === null) {
         const retried=await retryEasyWhisperAutomaticallyWithTiny(blob,Number(durEstimate)||0,runOptions,failedModelId,msg,fallbackAudioForTiny);
         if(retried) return;
       }
-      console.error("[easywhisper] failed:", e);
+      console.error("[easywhisper] failed:",sanitizeEasyWhisperDiagnosticValue(e));
       const isRemoteFetchErr = /cors|access-control-allow-origin|failed to fetch|networkerror|network request failed|fetch failed|load failed|net::err_|model relay returned HTTP (?:403|404)|HTTP 40[0-9]/i.test(msg);
       const isMemoryErr = /out of memory|allocation/i.test(msg);
       const _friendly =
@@ -16373,22 +16829,86 @@ if (easyLoadHistoryRef.current === null) {
   }
 
   async function transcribeLiveChunk(blob){
-    if(rdtIsHushMode()&&transcriptionBackend!=="easywhisper"){const protectedServer=hushServerProtectionRef.current;if(!protectedServer||protectedServer.backendId!==selectedId||protectedServer.url!==baseUrl||protectedServer.token!==backendToken){rdtToast(tr("Hush is on, but this server has not been approved for this Hush session. The live audio chunk was not uploaded."));return;}}
+    if(!rdtHushServerPermission()){
+      rdtToast(tr("Hush is on, but this server has not been approved for this Hush session. The live audio chunk was not uploaded."));
+      return;
+    }
+
+    const generation=liveChunkGenerationRef.current;
+    const controller=new AbortController();
+    controller.rdtJobId=newJobId();
+    controller.rdtBaseUrl=String(baseUrl||"").replace(/\/+$/,"");
+    controller.rdtCancelHeaders=rdtAuthHeaders(backendToken);
+    controller.rdtServerCancelRequested=false;
+    liveChunkAbortControllersRef.current.add(controller);
+    const isCurrent=()=>generation===liveChunkGenerationRef.current && !controller.signal.aborted;
 
     try{
-      const fd=new FormData(); fd.append("file",blob,"chunk_"+Date.now()+".webm"); fd.append("model",model); fd.append("response_format","verbose_json"); fd.append("private_mode", rdtIsHushMode() ? "true" : "false"); if(lang!=="auto") fd.append("language",lang); if(audioCachePath) fd.append("audio_cache_dir",audioCachePath);
-      const resp=await fetch(baseUrl+"/v1/audio/transcriptions",{method:"POST",headers:backendToken?{"Authorization":"Bearer "+backendToken}:{},body:fd});
-      if(!resp.ok){const t=await resp.text(); throw new Error(resp.status+" "+t.slice(0,200));}
-      const data=await resp.json(); if(!data.text && (!data.segments||data.segments.length===0)) return;
-      const offset=liveOffsetRef.current; const rawSegs=(data.segments||[]).filter(s=>s && s.text && String(s.text).trim()); let segs=rawSegs.map(s=>({id:makeSegId(),start:Number(s.start||0)+offset,end:Number(s.end||0)+offset,text:String(s.text||"").trim()})); let txt=rdtMaskProfanity((data.text||"").trim());
-      const chineseFormatted = await rdtFormatChineseTranscript(txt,segs,data.language);
-      txt = chineseFormatted.text; segs = chineseFormatted.segments;
-      if(segs.length>0){ insertSegmentsAtCursor(segs); liveSegsRef.current=[...liveSegsRef.current,...segs]; setSegments([...liveSegsRef.current]); }
-      if(txt){ insertTextAtCursor(txt); setOriginal(prev=>prev?prev+" "+txt:txt); }
-      const inc=Number(data.duration_original??data.duration_filtered??(blob.size/16000)) || (blob.size/16000); liveOffsetRef.current+=inc; totalDurationRef.current=liveOffsetRef.current; setDuration(totalDurationRef.current);
-    }catch(e){ setError("LIVE chunk failed: "+(e.message||"").slice(0,80)); setTimeout(()=>setError(""),2500); }
-  }
+      const fd=new FormData();
+      fd.append("job_id",controller.rdtJobId);
+      fd.append("file",blob,"chunk_"+Date.now()+".webm");
+      fd.append("model",model);
+      fd.append("response_format","verbose_json");
+      fd.append("private_mode",rdtIsHushMode() ? "true" : "false");
+      if(lang!=="auto") fd.append("language",lang);
+      if(audioCachePath) fd.append("audio_cache_dir",audioCachePath);
 
+      const resp=await fetch(controller.rdtBaseUrl+"/v1/audio/transcriptions",{
+        method:"POST",
+        headers:controller.rdtCancelHeaders,
+        body:fd,
+        signal:controller.signal
+      });
+      if(!isCurrent()) return;
+
+      if(!resp.ok){
+        const t=await resp.text();
+        if(!isCurrent()) return;
+        throw new Error(resp.status+" "+t.slice(0,200));
+      }
+
+      const data=await resp.json();
+      if(!isCurrent()) return;
+      if(!data.text && (!data.segments||data.segments.length===0)) return;
+
+      const offset=liveOffsetRef.current;
+      const rawSegs=(data.segments||[]).filter(s=>s && s.text && String(s.text).trim());
+      let segs=rawSegs.map(s=>({
+        id:makeSegId(),
+        start:Number(s.start||0)+offset,
+        end:Number(s.end||0)+offset,
+        text:String(s.text||"").trim()
+      }));
+      let txt=rdtMaskProfanity((data.text||"").trim());
+
+      const chineseFormatted=await rdtFormatChineseTranscript(txt,segs,data.language);
+      if(!isCurrent()) return;
+      txt=chineseFormatted.text;
+      segs=chineseFormatted.segments;
+
+      if(!isCurrent()) return;
+      if(segs.length>0){
+        insertSegmentsAtCursor(segs);
+        liveSegsRef.current=[...liveSegsRef.current,...segs];
+        setSegments([...liveSegsRef.current]);
+      }
+      if(txt){
+        insertTextAtCursor(txt);
+        setOriginal(prev=>prev?prev+" "+txt:txt);
+      }
+      const inc=Number(data.duration_original??data.duration_filtered??(blob.size/16000)) || (blob.size/16000);
+      liveOffsetRef.current+=inc;
+      totalDurationRef.current=liveOffsetRef.current;
+      setDuration(totalDurationRef.current);
+    }catch(e){
+      if(isCurrent() && e && e.name!=="AbortError"){
+        setError("LIVE chunk failed: "+(e.message||"").slice(0,80));
+        setTimeout(()=>setError(""),2500);
+      }
+    }finally{
+      liveChunkAbortControllersRef.current.delete(controller);
+    }
+  }
 
   function rdtBuildPcm16WavBlob(chunks,sampleRate=16000){
     if(!Array.isArray(chunks)||!Number.isInteger(sampleRate)||sampleRate<=0) return null;
@@ -16736,7 +17256,7 @@ async function startBatchRec(micStartAttempt){
         }else if(captureError){
           rdtCaptureDiag("capture_error_blocked_empty_blob",{blobBytes:blob.size,durationSeconds:dur,errorName:captureError});
           rdtClearTranscriptionGuardIfIdle("batch-recorder-reset"); resetRecordingUiState();
-          setConfirm({action:"recordingFailure",title:"⚠️ Recording stopped to protect your audio",desc:"The recorder reported an error and supplied no audio data. "+microphoneRecoveryHint(),payload:null,dur});
+          setConfirm({action:"recordingFailure",title:"⚠️ Recording stopped to protect your audio",desc:rdtLocalizeTranscriptionBackendError("The recorder reported an error and supplied no audio data. "+microphoneRecoveryHint()),payload:null,dur});
           return;
         }
         if(recordingCancelledRef.current){rdtClearTranscriptionGuardIfIdle("cancelled-before-blob-processing");return;}
@@ -16803,7 +17323,7 @@ async function startBatchRec(micStartAttempt){
           }catch(err){
             try{ await saveBrowserRecording(blob,actualDur||dur,"transcription-start-failed"); }catch(e){}
             rdtError("Transcription could not start. Your recording was not lost.", (err&&err.message)||"");
-            setConfirm({action:"alert",title:tr("Transcription could not start"),desc:"Your audio is safe. Save it now, then retry. Details: "+String((err&&err.message)||err||"unknown").slice(0,300),payload:blob,dur:actualDur||dur});
+            setConfirm({action:"alert",title:tr("Transcription could not start"),desc:rdtLocalizeTranscriptionBackendError("Your audio is safe. Save it now, then retry. Details: "+String((err&&err.message)||err||"unknown").slice(0,300)),payload:blob,dur:actualDur||dur});
           }finally{
             resetRecordingUiState({keepError:true});
           }
@@ -16923,9 +17443,9 @@ async function startBatchRec(micStartAttempt){
           const recordNextChunk = () => {
           if(!liveLoopActiveRef.current) return; chunksRef.current=[]; const opts={}; if(mime && MediaRecorder.isTypeSupported(mime)) opts.mimeType=mime; else if(MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) opts.mimeType="audio/webm;codecs=opus"; const rec=new MediaRecorder(stream,opts); recorderRef.current=rec;
           rec.ondataavailable=(ev)=>{if(ev.data.size>0){ capturedBytesRef.current+=ev.data.size; chunksRef.current.push(ev.data); }};
-          rec.onstop=async()=>{ const blob=new Blob(chunksRef.current,{type:rec.mimeType||"audio/webm"}); if(blob.size>900){ liveAccumRef.current.push(blob); setSizeBytes(prev=>prev+blob.size); await transcribeLiveChunk(blob); } if(liveLoopActiveRef.current){ recordNextChunk(); }else{ releaseMicrophone(); if(liveAccumRef.current.length>0 && liveSegsRef.current.length===segments.length && !dev){ const bigBlob=new Blob(liveAccumRef.current,{type:rec.mimeType||"audio/webm"}); if(bigBlob.size>2000) await transcribeBatch(bigBlob,(Date.now()-startRef.current)/1000); } if(audioCtxRef.current && audioCtxRef.current.state!=="closed"){ try{ await audioCtxRef.current.close(); }catch(e){} } audioCtxRef.current=null; analyserRef.current=null; setIsRec(false); } };
+          const chunkGeneration=liveChunkGenerationRef.current; rec.onstop=async()=>{ if(chunkGeneration!==liveChunkGenerationRef.current)return; const blob=new Blob(chunksRef.current,{type:rec.mimeType||"audio/webm"}); if(blob.size>900){ liveAccumRef.current.push(blob); setSizeBytes(prev=>prev+blob.size); await transcribeLiveChunk(blob); } if(chunkGeneration!==liveChunkGenerationRef.current)return; if(liveLoopActiveRef.current){ recordNextChunk(); }else{ releaseMicrophone(); if(liveAccumRef.current.length>0 && liveSegsRef.current.length===segments.length && !dev){ const bigBlob=new Blob(liveAccumRef.current,{type:rec.mimeType||"audio/webm"}); if(bigBlob.size>2000) await transcribeBatch(bigBlob,(Date.now()-startRef.current)/1000); } if(audioCtxRef.current && audioCtxRef.current.state!=="closed"){ try{ await audioCtxRef.current.close(); }catch(e){} } audioCtxRef.current=null; analyserRef.current=null; setIsRec(false); } };
           rec.start(); setTimeout(()=>{ if(rec.state!=="inactive" && liveLoopActiveRef.current){ try{rec.stop();}catch(e){} } },2500);
-          }; recordNextChunk(); startCaptureWatchdog(stream, true);
+          }; liveChunkGenerationRef.current++; recordNextChunk(); startCaptureWatchdog(stream, true);
       }catch(e){ if(!rdtMicStartAttemptIsCurrent(micStartAttempt)){rdtCancelStaleMicStart(micStartAttempt,stream,ctx,"live-setup-error-after-invalidation");return;} const msg=readableMicError(e); resetRecordingUiState(); setError(msg); }
     }
   function triggerHiddenEffect(){
@@ -17294,6 +17814,8 @@ setEasyDownloadModelId(modelId);
       if(autoOpen) setShowEasyDownloadModal(true);
       cumulativeLoadedRef.current = 0;
       lastLoadedByFileRef.current = {};
+      downloadProgressHighWaterRef.current = 0;
+      downloadExpectedFilesRef.current = {};
       dlSamplesRef.current = []; dlStartRef.current = Date.now(); dlSpeedRef.current = 0; dlEtaRef.current = null; dlTickRef.current = Date.now();
       lastDownloadUpdateRef.current = 0;
       setEasyDownloadSpeed(0); setEasyDownloadEta(null); setEasyDownloadAverageSpeed(0); dlDownloadStartedAtRef.current=0; dlDownloadAverageSpeedRef.current=0; setEasyDownloadPhase("connecting"); setEasyDownloadFile("Checking model setup"); setEasyDownloadStalled(false);
@@ -17309,6 +17831,8 @@ setEasyDownloadModelId(modelId);
         easyLoadHistoryRef.current.finish(historyAttemptId,"failed",{stage:"manifest-lookup",errorName:e && e.name,error:e});
         clearPendingMicAfterLoadIntent();
         setEasyDownloadStatus("error");
+        setEasyDownloadPhase("error");
+        setEasyDownloadFile("Model manifest unavailable");
         setEasyDownloadError("Manifest unavailable: " + (e && e.message ? e.message : e));
         return;
       }
@@ -17317,12 +17841,29 @@ setEasyDownloadModelId(modelId);
         easyLoadHistoryRef.current.finish(historyAttemptId,"failed",{stage:"manifest-lookup",error:"Model not in pinned manifest."});
         clearPendingMicAfterLoadIntent();
         setEasyDownloadStatus("error");
+        setEasyDownloadPhase("error");
+        setEasyDownloadFile("Model missing from pinned manifest");
         setEasyDownloadError("Model not in pinned manifest: " + modelId);
         return;
       }
+      if(!/^[0-9a-f]{40}$/i.test(String(entry.revision||"")) ||
+         !Array.isArray(entry.files) || !entry.files.length){
+        easyLoadHistoryRef.current.finish(historyAttemptId,"failed",{
+          stage:"manifest-entry-validation",
+          error:"Pinned manifest entry is missing its immutable revision or expected files."
+        });
+        clearPendingMicAfterLoadIntent();
+        setEasyDownloadStatus("error");
+        setEasyDownloadPhase("error");
+        setEasyDownloadFile("Pinned model manifest entry is invalid");
+        setEasyDownloadError("The selected model has an invalid pinned revision or file list.");
+        return;
+      }
+      setEasyDownloadPhase("preparing");
+      setEasyDownloadFile("Preparing model download");
       const device0 = easyWhisperDeviceForModel(modelId);
       const variant = easyWhisperVariantForModel(modelId, device0);
-      let totalBytes = computeExpectedTotalBytes(entry, device0, modelId, variant);
+      let totalBytes = rememberDownloadVariantFiles(entry, device0, modelId, variant, downloadExpectedFilesRef);
       setEasyDownloadTotalBytes(totalBytes);
 
       const device = device0;
@@ -17624,17 +18165,22 @@ setEasyDownloadModelId(modelId);
             return;
           }
           if(msg.phase === "cache-miss"){
-            setEasyDownloadPhase("connecting"); setEasyDownloadFile("Connecting to Hugging Face");
+            const hasPriorBytes=cumulativeLoadedRef.current>0;
+            setEasyDownloadPhase(hasPriorBytes?"downloading":"connecting");
+            setEasyDownloadFile(hasPriorBytes?"Checking remaining model files":"Connecting to Hugging Face");
             return;
           }
           if(msg.phase === "cache-partial"){
-            setEasyDownloadPhase("connecting"); setEasyDownloadFile("Checking cached model files");
+            const hasPriorBytes=cumulativeLoadedRef.current>0;
+            setEasyDownloadPhase(hasPriorBytes?"downloading":"connecting");
+            setEasyDownloadFile(hasPriorBytes?"Checking remaining model files":"Checking cached model files");
             return;
           }
           if(msg.phase === "model-file-preflight"){
-            // File preflight is not ONNX session initialization.
-            setEasyDownloadPhase("connecting");
-            setEasyDownloadFile(msg.note || ("Checking " + String(msg.file||"model file").split("/").pop()));
+            // Keep visible byte progress while another file is checked or prepared.
+            const hasPriorBytes=cumulativeLoadedRef.current>0;
+            setEasyDownloadPhase(hasPriorBytes?"downloading":"connecting");
+            setEasyDownloadFile(msg.note || (hasPriorBytes?"Preparing remaining model files":"Checking " + String(msg.file||"model file").split("/").pop()));
             return;
           }
           if(msg.phase === "network-stream-progress" || msg.phase === "model-file-prefetch-progress"){
@@ -17648,7 +18194,11 @@ setEasyDownloadModelId(modelId);
             let cum = 0;
             for (const key in byFile) cum += Math.max(0, Number(byFile[key]) || 0);
 
-            if (loaded > 0 && cum > 0) {
+            cumulativeLoadedRef.current = Math.max(
+              Number(cumulativeLoadedRef.current)||0, cum
+            );
+            const stableLoaded = cumulativeLoadedRef.current;
+            if (loaded > 0 && stableLoaded > 0) {
               const elapsedMs = Math.max(0, Number(msg.elapsedMs) || 0);
               const observedFirstByteAt = now - elapsedMs;
               if (!dlDownloadStartedAtRef.current ||
@@ -17657,7 +18207,7 @@ setEasyDownloadModelId(modelId);
               }
               const elapsed = (now - dlDownloadStartedAtRef.current) / 1000;
               if (elapsed > 0) {
-                const average = cum / elapsed;
+                const average = stableLoaded / elapsed;
                 dlDownloadAverageSpeedRef.current = average;
                 setEasyDownloadAverageSpeed(average);
               }
@@ -17665,20 +18215,24 @@ setEasyDownloadModelId(modelId);
               setEasyDownloadFile(tr("Downloading model"));
             }
 
-            setEasyDownloadLoadedBytes(cum);
+            setEasyDownloadLoadedBytes(stableLoaded);
             setEasyDownloadTotalBytes(totalBytes);
-            if (totalBytes > 0 && cum > 0) {
-              setEasyDownloadPct(Math.min(99, Math.floor(cum / totalBytes * 100)));
+            if (totalBytes > 0 && stableLoaded > 0) {
+              const candidatePct=Math.min(99,Math.floor(stableLoaded/totalBytes*100));
+              downloadProgressHighWaterRef.current=Math.max(
+                downloadProgressHighWaterRef.current,candidatePct
+              );
+              setEasyDownloadPct(downloadProgressHighWaterRef.current);
             }
 
             if (now - lastDownloadUpdateRef.current >= 1000) {
               lastDownloadUpdateRef.current = now;
               const samples = dlSamplesRef.current;
-              samples.push({t: now, b: cum});
+              samples.push({t: now, b: stableLoaded});
               while (samples.length > 2 && now - samples[0].t > 6000) samples.shift();
               const dt = (samples[samples.length - 1].t - samples[0].t) / 1000;
               if (dt >= 1.5) {
-                const instant = (samples[samples.length - 1].b - samples[0].b) / dt;
+                const instant = Math.max(0,(samples[samples.length - 1].b - samples[0].b) / dt);
                 dlSpeedRef.current = dlSpeedRef.current
                   ? dlSpeedRef.current * 0.7 + instant * 0.3 : instant;
               }
@@ -17696,24 +18250,38 @@ setEasyDownloadModelId(modelId);
           }
           if(msg.phase === "fallback" && msg.note){
             if(/Light WebGPU variant unavailable/i.test(msg.note)){
-              totalBytes=computeExpectedTotalBytes(entry,"webgpu",modelId,"mobile-standard");
+              totalBytes=rememberDownloadVariantFiles(entry,"webgpu",modelId,"mobile-standard",downloadExpectedFilesRef);
             }else if(/switching to WASM/i.test(msg.note)){
-              totalBytes=computeExpectedTotalBytes(entry,"wasm",modelId,null);
+              totalBytes=rememberDownloadVariantFiles(entry,"wasm",modelId,null,downloadExpectedFilesRef);
             }
-            // A failed variant's partial bytes are not part of the replacement download.
-            lastLoadedByFileRef.current={}; cumulativeLoadedRef.current=0;
+            // Progress is a load-session high-water mark. A provider/variant
+            // switch may add files, but it must not erase completed or observed bytes.
+            let retainedLoaded=0;
+            for(const key in lastLoadedByFileRef.current){
+              retainedLoaded+=Math.max(0,Number(lastLoadedByFileRef.current[key])||0);
+            }
+            cumulativeLoadedRef.current=Math.max(cumulativeLoadedRef.current,retainedLoaded);
+            setEasyDownloadLoadedBytes(cumulativeLoadedRef.current);
+            setEasyDownloadTotalBytes(totalBytes);
+            if(totalBytes>0 && cumulativeLoadedRef.current>0){
+              const candidatePct=Math.min(99,Math.floor(cumulativeLoadedRef.current/totalBytes*100));
+              downloadProgressHighWaterRef.current=Math.max(downloadProgressHighWaterRef.current,candidatePct);
+              setEasyDownloadPct(downloadProgressHighWaterRef.current);
+            }
             dlSamplesRef.current=[]; dlSpeedRef.current=0; dlEtaRef.current=null;
             dlDownloadStartedAtRef.current=0; dlDownloadAverageSpeedRef.current=0; setEasyDownloadAverageSpeed(0);
-            setEasyDownloadLoadedBytes(0); setEasyDownloadTotalBytes(totalBytes);
-            setEasyDownloadSpeed(0); setEasyDownloadEta(null); setEasyDownloadPct(0);
-            setEasyDownloadFile(msg.note); setEasyDownloadPhase("preparing"); return;
+            setEasyDownloadSpeed(0); setEasyDownloadEta(null);
+            setEasyDownloadFile(msg.note);
+            setEasyDownloadPhase(cumulativeLoadedRef.current>0?"downloading":"preparing");
+            return;
           }
           if((msg.phase === "initiate" || msg.phase === "download") && msg.file){
-            // Request initiation and response headers do not prove that a body
-            // byte has arrived. Stay Connecting until the stream reports data.
+            // A new file may be connecting while previous files already made
+            // progress. Never return an active load session to zero/Connecting.
             if(easyDownloadPhase !== "downloading"){
-              setEasyDownloadPhase("connecting");
-              setEasyDownloadFile("Connecting to Hugging Face");
+              const hasPriorBytes=cumulativeLoadedRef.current>0;
+              setEasyDownloadPhase(hasPriorBytes?"downloading":"connecting");
+              setEasyDownloadFile(hasPriorBytes?"Downloading remaining model files":"Connecting to Hugging Face");
             }
             return;
           }
@@ -17728,6 +18296,7 @@ setEasyDownloadModelId(modelId);
             return;
           }
           if(msg.phase === "ready"){
+            downloadProgressHighWaterRef.current=100;
             setEasyDownloadPct(100);
           }
         };
@@ -17745,19 +18314,20 @@ setEasyDownloadModelId(modelId);
             recreateWorkerRef.current();
           },
           onRetry:({replacementWorker,failedRequestId})=>{
-            // The failed file's partial in-memory bytes were never committed to
-            // Cache Storage by Transformers.js. Keep progress for other files.
+            // Keep the load-session byte high-water mark. The failed file's
+            // incomplete bytes are not a cache hit, but their observed transfer
+            // history must not make the UI jump backwards when recovery starts.
             const failedFile = lastLoadProgressFile;
-            if(failedFile) delete lastLoadedByFileRef.current[failedFile];
-
             let retainedLoaded = 0;
             for(const key in lastLoadedByFileRef.current) {
               retainedLoaded += Math.max(0,Number(lastLoadedByFileRef.current[key]) || 0);
             }
-            cumulativeLoadedRef.current = retainedLoaded;
-            setEasyDownloadLoadedBytes(retainedLoaded);
+            cumulativeLoadedRef.current = Math.max(cumulativeLoadedRef.current,retainedLoaded);
+            setEasyDownloadLoadedBytes(cumulativeLoadedRef.current);
             if(totalBytes > 0) {
-              setEasyDownloadPct(Math.min(99,Math.floor(retainedLoaded / totalBytes * 100)));
+              const candidatePct=Math.min(99,Math.floor(cumulativeLoadedRef.current/totalBytes*100));
+              downloadProgressHighWaterRef.current=Math.max(downloadProgressHighWaterRef.current,candidatePct);
+              setEasyDownloadPct(downloadProgressHighWaterRef.current);
             }
 
             loadRequestId = "";
@@ -17772,7 +18342,7 @@ setEasyDownloadModelId(modelId);
             setEasyDownloadSpeed(0);
             setEasyDownloadAverageSpeed(0);
             setEasyDownloadEta(null);
-            setEasyDownloadPhase("connecting");
+            setEasyDownloadPhase(cumulativeLoadedRef.current>0?"downloading":"connecting");
             setEasyDownloadFile("Retrying interrupted model file");
             setEasyDownloadStalled(false);
 
@@ -17902,19 +18472,26 @@ setEasyDownloadModelId(modelId);
             rdtGpuGuardMarkCrashed(modelId, recoveryPayload, reason);
 
             const wasmPayload = { ...recoveryPayload, device:"wasm", variant:null };
-            totalBytes = computeExpectedTotalBytes(entry, "wasm", modelId, null);
-            lastLoadedByFileRef.current = {};
-            cumulativeLoadedRef.current = 0;
+            totalBytes = rememberDownloadVariantFiles(entry, "wasm", modelId, null, downloadExpectedFilesRef);
+            let priorLoaded=0;
+            for(const key in lastLoadedByFileRef.current){
+              priorLoaded+=Math.max(0,Number(lastLoadedByFileRef.current[key])||0);
+            }
+            cumulativeLoadedRef.current=Math.max(cumulativeLoadedRef.current,priorLoaded);
             loadRequestId = "";
             lastLoadProgressFile = "";
-            setEasyDownloadLoadedBytes(0);
+            setEasyDownloadLoadedBytes(cumulativeLoadedRef.current);
             setEasyDownloadTotalBytes(totalBytes);
-            setEasyDownloadPct(0);
+            if(totalBytes>0 && cumulativeLoadedRef.current>0){
+              const candidatePct=Math.min(99,Math.floor(cumulativeLoadedRef.current/totalBytes*100));
+              downloadProgressHighWaterRef.current=Math.max(downloadProgressHighWaterRef.current,candidatePct);
+              setEasyDownloadPct(downloadProgressHighWaterRef.current);
+            }
             setEasyDownloadSpeed(0);
             setEasyDownloadAverageSpeed(0);
             setEasyDownloadEta(null);
-            setEasyDownloadPhase("preparing");
-            setEasyDownloadFile("");
+            setEasyDownloadPhase(cumulativeLoadedRef.current>0?"downloading":"preparing");
+            setEasyDownloadFile("Switching to CPU/WASM; retaining downloaded files");
             updateLoadHistory({
               stage:"automatic-wasm-fallback",
               phase:"automatic-wasm-fallback",
@@ -18941,7 +19518,7 @@ setEasyDownloadModelId(modelId);
         let w = _quick;
         if(_quick === null){
           window.__rdtWarmupInFlight = _wp.then(x=>x,()=>null).finally(()=>{ window.__rdtWarmupInFlight=null; });
-          _wp.then(r=>{ if(r && !r.ok){ try{ setConfirm({action:"alert", title:tr("EasyWhisper model not ready"),desc:r.error + "\n\nTip: switch to Local Server in Settings if your backend is running."}); }catch(e){} } }).catch(()=>{});
+          _wp.then(r=>{ if(r && !r.ok){ try{ setConfirm({action:"alert", title:tr("EasyWhisper model not ready"),desc:rdtLocalizeTranscriptionBackendError(r.error + "\n\nTip: switch to Local Server in Settings if your backend is running.")}); }catch(e){} } }).catch(()=>{});
           w = {ok:true, background:true};
         }
         if(!rdtMicStartAttemptIsCurrent(micStartAttempt)) {
@@ -18951,7 +19528,7 @@ setEasyDownloadModelId(modelId);
         setIsWarming(false);
         if(!w.ok){
           setIsWarming(false); setIsMicStarting(false);
-          setConfirm({action:"alert", title:tr("EasyWhisper model not ready"),desc:w.error + "\n\nTip: switch to Local Server in Settings if your backend is running."});
+          setConfirm({action:"alert", title:tr("EasyWhisper model not ready"),desc:rdtLocalizeTranscriptionBackendError(w.error + "\n\nTip: switch to Local Server in Settings if your backend is running.")});
           return;
         }
       }
@@ -19207,22 +19784,11 @@ setEasyDownloadModelId(modelId);
     return ()=>window.removeEventListener("beforeunload", onBeforeUnload);
   },[]);
 
-  // Minimize the empty editor; with text, grow up to the enlarged resize cap and respect a manually chosen height.
+  // Keep programmatic transcript edits and direct typing on the same height policy.
   useEffect(()=>{
     const el=textareaRef.current;
     if(!el) return;
-    if(!edited || !edited.trim()){
-      try{ el.style.height="46px"; setIsTrayBig(false); }catch(e){}
-      return;
-    }
-    try{
-      const maxHeight=clampEditorH(Math.round((window.innerHeight||800)*2.4));
-      const preferredHeight=Number(userEditorHRef.current)||0;
-      el.style.height="auto";
-      const newH=Math.min(maxHeight, Math.max(46, el.scrollHeight, preferredHeight));
-      el.style.height=newH+"px";
-      setIsTrayBig(newH>280);
-    }catch(e){}
+    try{ rdtFitEditorHeight(el,edited); }catch(e){}
   },[edited]);
 
   // Clipboard permission cache - query once per session to avoid repeated prompts
@@ -19417,7 +19983,7 @@ setEasyDownloadModelId(modelId);
         }catch(rearmError){
           setRdtAutoClearAllEnabled(false);
           try{localStorage.setItem(enabledKey,"0");localStorage.removeItem(lastKey);}catch(e){}
-          setConfirm({action:"alert",title:tr("Automatic reset completed, but its schedule could not be restored"),desc:tr("Your selected local data was reset, but the automatic reset schedule could not be saved. Re-enable it in Settings.")+" "+String((rearmError&&rearmError.message)||rearmError||"")});
+          setConfirm({action:"alert",title:tr("Automatic reset completed, but its schedule could not be restored"),desc:rdtLocalizeTranscriptionBackendError(tr("Your selected local data was reset, but the automatic reset schedule could not be saved. Re-enable it in Settings.")+" "+String((rearmError&&rearmError.message)||rearmError||""))});
           return;
         }
         location.reload();
@@ -19425,7 +19991,7 @@ setEasyDownloadModelId(modelId);
         if(!cancelled){
           setRdtAutoClearAllEnabled(false);
           try{localStorage.setItem(enabledKey,"0");localStorage.removeItem(lastKey);}catch(e){}
-          setConfirm({action:"alert",title:tr("Automatic deletion could not finish"),desc:tr("Some RDT Voice local data could not be deleted. The automatic delete switch has been turned off. Review your data before trying again.")+" "+String((error&&error.message)||error||"")});
+          setConfirm({action:"alert",title:tr("Automatic deletion could not finish"),desc:rdtLocalizeTranscriptionBackendError(tr("Some RDT Voice local data could not be deleted. The automatic delete switch has been turned off. Review your data before trying again.")+" "+String((error&&error.message)||error||""))});
         }
       }
     };
@@ -19516,6 +20082,103 @@ setEasyDownloadModelId(modelId);
     setSettingsFactoryResetting(true);
     window.setTimeout(()=>{try{window.location.reload();}catch(e){location.reload();}},1750);
   }
+  function rdtCancelActiveTranscription(expected){
+    const target=expected||{};
+    const sameAttempt=target.micAttempt===micStartAttemptRef.current;
+    const sameTranscription=target.runId===transRunRef.current&&sameAttempt;
+    const sameRecording=!!target.recorder&&target.recorder===recorderRef.current&&sameAttempt;
+    if(!sameTranscription&&!sameRecording) return false;
+
+    const cancelledRunId=transRunRef.current;
+    const backend=transcriptionBackend;
+    const activeLiveControllers=liveChunkAbortControllersRef.current;
+    const hasActiveLiveServerJob=backend!=="easywhisper"&&
+      activeLiveControllers&&
+      Array.from(activeLiveControllers).some(controller=>!!(controller&&controller.rdtJobId));
+    const serverRequestActive=backend!=="easywhisper"&&
+      (!!abortRef.current||!!hasActiveLiveServerJob);
+    const serverJobId=serverRequestActive&&abortRef.current?abortRef.current.rdtJobId:null;
+    const pendingWorkerJobs=backend==="easywhisper"&&workerPendingRef.current
+      ? Number(workerPendingRef.current.size)||0 : 0;
+
+    // Invalidate every continuation before abort events or worker promise rejections run.
+    transRunRef.current=cancelledRunId+1;
+    transcriptionOutcomeRef.current={runId:cancelledRunId,ok:false,cancelled:true,phase:"user-cancelled"};
+    recordingCancelledRef.current=true;
+
+    if(serverJobId){
+      try{fetch(baseUrl+"/v1/transcription/cancel/"+encodeURIComponent(serverJobId),{method:"POST",headers:rdtAuthHeaders(backendToken),keepalive:true}).catch(()=>{});}catch(e){}
+    }
+    if(liveChunkGenerationRef){
+      liveChunkGenerationRef.current++;
+    }
+    if(activeLiveControllers && typeof activeLiveControllers.forEach==="function"){
+      const sendLiveServerCancel=(controller)=>{
+        if(!controller || !controller.rdtJobId || controller.rdtServerCancelRequested) return;
+        controller.rdtServerCancelRequested=true;
+        const cancelUrl=String(controller.rdtBaseUrl||baseUrl||"").replace(/\/+$/,"")+
+          "/v1/transcription/cancel/"+encodeURIComponent(controller.rdtJobId);
+        const cancelHeaders=controller.rdtCancelHeaders||rdtAuthHeaders(backendToken);
+        const send=(attempt)=>{
+          let pending;
+          try{
+            pending=fetch(cancelUrl,{method:"POST",headers:cancelHeaders,keepalive:true});
+          }catch(e){
+            if(attempt<2) setTimeout(()=>send(attempt+1),150*(attempt+1));
+            return;
+          }
+          Promise.resolve(pending).then(response=>{
+            if(response && response.status===404 && attempt<2){
+              setTimeout(()=>send(attempt+1),150*(attempt+1));
+            }
+          }).catch(()=>{
+            if(attempt<2) setTimeout(()=>send(attempt+1),150*(attempt+1));
+          });
+        };
+        send(0);
+      };
+      liveChunkAbortControllersRef.current.forEach(controller=>{
+        if(backend!=="easywhisper") sendLiveServerCancel(controller);
+        try{controller.abort();}catch(e){}
+      });
+      // Each request removes only its own controller in finally.
+    }
+    if(recorderRef.current) recorderRef.current.onstop=null;
+    try{ if(abortRef.current) abortRef.current.abort(); }catch(e){}
+    abortRef.current=null;
+
+    let workerCancellationAttempted=false;
+    if(backend==="easywhisper"&&pendingWorkerJobs>0&&recreateWorkerRef.current){
+      try{
+        recreateWorkerRef.current();
+        workerCancellationAttempted=true;
+      }catch(e){
+        console.warn("[easywhisper] worker cancellation failed",e);
+      }
+    }
+
+    transcriptionActiveRef.current=false;
+    recordingHandoffRef.current=false;
+    activeTranscriptionBlobRef.current=null;
+    activeTranscriptionDurationRef.current=0;
+    transcriptionStartedAtRef.current=0;
+
+    // This releases microphone, recorder, progress, and busy UI state for this task.
+    resetRecordingUiState();
+
+    if(backend==="easywhisper"){
+      const message=workerCancellationAttempted
+        ? "EasyWhisper cancellation completed in this tab. Pending worker cancellation was triggered; late results will be ignored."
+        : "EasyWhisper preparation or transcription was cancelled in this tab. Late results will be ignored.";
+      rdtToast(tr(message));
+    }else if(serverRequestActive){
+      rdtToast(tr("The browser transcription request was cancelled. The server may continue processing if inference had already started; this page will ignore any late result."));
+    }else{
+      rdtToast(tr("Transcription cancelled before the server upload began. No audio was uploaded by this attempt."));
+    }
+    return true;
+  }
+
   function doConfirm(){
     if(!confirm) return;
     if(confirm.action==="clear"){ 
@@ -19536,14 +20199,10 @@ setEasyDownloadModelId(modelId);
       }
     }
     else if(confirm.action==="cancel"){
-      // Invalidate any already-running onstop continuation before cleanup.
-      recordingCancelledRef.current=true;
-      if(recorderRef.current) recorderRef.current.onstop=null;
-      // If an EasyWhisper job is in flight, hard-cancel it by replacing the worker.
-      if(transcriptionBackend === "easywhisper" && workerPendingRef.current.size > 0 && recreateWorkerRef.current){
-        try{ recreateWorkerRef.current(); }catch(e){ console.warn("worker cancel failed", e); }
+      const cancelled=rdtCancelActiveTranscription(confirm.payload||{});
+      if(!cancelled){
+        rdtToast(tr("That cancellation confirmation is out of date. The active recording or transcription was not changed."));
       }
-      resetRecordingUiState();
     }
     else if(confirm.action==="hushExit"){
       if(hushExitDontWarnAgain){ try{localStorage.setItem("rdt_warn_hush_exit","0");}catch(e){} setHushExitWarningEnabled(false); }
@@ -19621,7 +20280,7 @@ setEasyDownloadModelId(modelId);
       // Keep the modal open while we wipe; the reload replaces the page.
       performDeleteAll(includeModels,!!deleteAllIncludeServerRecordings).then(()=>{
         try{ location.reload(); }catch(e){ setConfirm(null); }
-      }).catch(e=>{ setConfirm({action:"alert",title:tr("Deletion incomplete"),desc:tr("Some browser data could not be deleted. Close other RDT Voice tabs and retry.")+" "+String((e&&e.message)||e||"")}); });
+      }).catch(e=>{ setConfirm({action:"alert",title:tr("Deletion incomplete"),desc:rdtLocalizeTranscriptionBackendError(tr("Some browser data could not be deleted. Close other RDT Voice tabs and retry.")+" "+String((e&&e.message)||e||""))}); });
       return; // skip trailing setConfirm(null) so modal stays visible
     }
     else if(confirm.action==="resetStats"){ localStorage.removeItem("rdt_lifetime_v1"); location.reload(); }
@@ -20383,21 +21042,35 @@ setEasyDownloadModelId(modelId);
     recordingsLastFetchRef.current=now;
     if(!silent){ setRecordingsRefreshing(true); setRecordingsRefreshError(""); }
     try{
-      const endpoints=[baseUrl+"/v1/recordings/list",baseUrl+"/v1/recordings",baseUrl+"/recordings"];
-      let found=false;
-      for(let ep of endpoints){
-        if(controller.signal.aborted) break;
-        try{
-          const r=await fetch(ep+"?path="+encodeURIComponent(audioCachePath||"./recordings"),{headers:rdtAuthHeaders(backendToken),signal:controller.signal});
-          if(r.ok){
-            const data=await r.json().catch(async()=>{const t=await r.text(); return {files:t.split("\n").filter(Boolean)};});
-            if(data.files||Array.isArray(data)){ setRecordingsList(data.files||data); found=true; break; }
-          }
-        }catch(e){ if(e && e.name==="AbortError") break; }
+      // RDT Voice has one canonical server recording-list API. Do not probe
+      // legacy aliases after auth, CORS, TLS, or network failures: that creates
+      // noisy redirects/404s and hides the actual backend problem.
+      const endpoint=String(baseUrl||"").replace(/\/+$/,"")+"/v1/recordings/list";
+      const response=await fetch(endpoint,{headers:rdtAuthHeaders(backendToken),cache:"no-store",signal:controller.signal});
+      if(controller.signal.aborted) return;
+      if(response.status===401 || response.status===403){
+        if(!silent){
+          setRecordingsList([]);
+          const tokenPresent=!!String(backendToken||"").trim();
+          setRecordingsRefreshError(tokenPresent
+            ? "The server is reachable, but it rejected this browser's backend token (HTTP "+response.status+"). Update Settings → Backend token key, or pair this browser in RDT Connect."
+            : "The server is reachable, but this browser has no backend token (HTTP "+response.status+"). Add the token in Settings → Backend token key, or pair this browser in RDT Connect.");
+        }
+        return;
       }
-      if(!found && !silent && !controller.signal.aborted){ setRecordingsList([]); setRecordingsRefreshError("Server did not return a recording list."); }
+      if(!response.ok){
+        if(!silent){ setRecordingsList([]); setRecordingsRefreshError("Server did not return a recording list. (HTTP "+response.status+")."); }
+        return;
+      }
+      const data=await response.json();
+      const rows=data && Array.isArray(data.files) ? data.files : (Array.isArray(data) ? data : null);
+      if(!rows) throw new Error("invalid_recording_list_response");
+      setRecordingsList(rows);
     }catch(e){
-      if(!silent && !(e && e.name==="AbortError")){ setRecordingsList([]); setRecordingsRefreshError((e&&e.message)||"Refresh failed"); }
+      if(!silent && !(e && e.name==="AbortError")){
+        setRecordingsList([]);
+        setRecordingsRefreshError("Could not access server recordings. Check the server URL, HTTPS certificate, and backend CORS allowlist.");
+      }
     }finally{
       if(recordingsFetchAbortRef.current===controller) recordingsFetchAbortRef.current=null;
       if(!silent) setRecordingsRefreshing(false);
@@ -20966,7 +21639,7 @@ setEasyDownloadModelId(modelId);
     }
     if(hushAutoClearReminderEnabled && window.__rdtHushMode){
       setHushAutoClearDontShowAgain(false);
-      setConfirm({action:"hushAutoClearReminder",title:tr("Hush Mode auto-clear reminder"),desc:tr("Hush clears only the active working draft and attachments after the configured inactivity period. Saved History and Recordings remain intact. Hush never deletes files, models, or archives belonging to RDT Connect or any user-started backend.")});
+      setConfirm({action:"hushAutoClearReminder",title:tr("Hush Mode auto-clear reminder"),desc:tr("Hush clears only the active unsaved draft and its attachments after the configured inactivity period. In brief: only that draft and its attachments are cleared; saved History and Recordings remain, and models, server archives, and RDT Connect files are not deleted.")});
     }
   }
   function clearDraftAfterInactivity(){
@@ -20987,6 +21660,19 @@ setEasyDownloadModelId(modelId);
   }
 
     function disableHushAndClearDraft(){
+    // Keep the Hush privacy boundary latched until every capture/transcription path is idle.
+    const hushExitHasActiveWork=!!(
+      isRec || isTrans || isMicStarting || isWarming || recordingHandoff ||
+      transcriptionActiveRef.current || micStartInFlightRef.current ||
+      (workerPendingRef.current && workerPendingRef.current.size>0) ||
+      audioQueueBusyRef.current ||
+      (audioQueueRef.current && audioQueueRef.current.length>0)
+    );
+    if(hushExitHasActiveWork){
+      rdtToast(tr("Finish or cancel the current recording or wait for processing and queued audio to finish before turning Hush off."));
+      return false;
+    }
+
     setHushOffAnimating(true);window.setTimeout(()=>setHushOffAnimating(false),240);
     const hadContent=!!(String(edited||"").trim()||String(original||"").trim()||String(livePreview||"").trim()||(segments&&segments.length)||(attachments&&attachments.length));
     try{attachments.forEach(att=>{if(att&&att.url)URL.revokeObjectURL(att.url);});}catch(e){}
@@ -21309,7 +21995,7 @@ setEasyDownloadModelId(modelId);
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
@@ -21603,7 +22289,7 @@ setEasyDownloadModelId(modelId);
                         ),
                         React.createElement("div", {className:"header-center-title", style:{position:"absolute",left:"50%",top:"50%",transform:"translate(-50%,-50%)"}},
                           React.createElement("a", {href:"https://rolandoristech.github.io/rdt-voice/",target:"_blank",rel:"noopener noreferrer",style:{position:"relative",display:"inline-block",textDecoration:"none",cursor:"pointer"},title:"RDT Voice home"},
-                                              React.createElement("span", {style:{fontSize:"22px",fontWeight:800,letterSpacing:"0.02em",lineHeight:"1",color:"#F2F2F2",WebkitTextFillColor:"#F2F2F2",textShadow:"0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 3px rgba(0,212,255,0.40),0 0 9px rgba(0,212,255,0.18)"},onMouseEnter:(e)=>{e.currentTarget.style.textShadow = waveHoverEnabled ? "0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 5px rgba(0,212,255,0.65),0 0 13px rgba(0,212,255,0.32)" : "0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 2px rgba(0,212,255,0.30),0 0 6px rgba(0,212,255,0.14)";},onMouseLeave:(e)=>{e.currentTarget.style.textShadow="0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 3px rgba(0,212,255,0.40),0 0 9px rgba(0,212,255,0.18)";}},tr("RDT VOICE")),                                            React.createElement("span", {className:"rdt-version-build-wrap",ref:versionBuildWrapRef,role:"button",tabIndex:0,"aria-label":tr("Show version and build"),"aria-expanded":versionBuildOpen,title:tr("Show version and build"),onClick:(e)=>{e.preventDefault();e.stopPropagation();setVersionBuildOpen(v=>!v);},onKeyDown:(e)=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();setVersionBuildOpen(v=>!v);}else if(e.key==="Escape"){e.preventDefault();setVersionBuildOpen(false);}},style:{position:"absolute",left:"96%",top:"72%",transform:"translateY(calc(-50% - 2px))",marginLeft:"11px",fontSize:"11px",color:"#7A7A7A",fontWeight:500,letterSpacing:"0.02em",lineHeight:"1",whiteSpace:"nowrap",cursor:"pointer",pointerEvents:"auto",zIndex:100}},React.createElement("span",{className:"mono version-badge"},BO),versionBuildOpen&&React.createElement("span",{className:"rdt-version-build-popover",onClick:(e)=>{e.preventDefault();e.stopPropagation();}},React.createElement("span",null,BO),React.createElement("span", {"aria-hidden":"true"},"·"),React.createElement("strong",null,RDT_BUILD)))
+                                              React.createElement("span", {style:{fontSize:"22px",fontWeight:800,letterSpacing:"0.02em",lineHeight:"1",color:"#F2F2F2",WebkitTextFillColor:"#F2F2F2",textShadow:"0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 3px rgba(0,212,255,0.40),0 0 9px rgba(0,212,255,0.18)"},onMouseEnter:(e)=>{e.currentTarget.style.textShadow = waveHoverEnabled ? "0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 5px rgba(0,212,255,0.65),0 0 13px rgba(0,212,255,0.32)" : "0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 2px rgba(0,212,255,0.30),0 0 6px rgba(0,212,255,0.14)";},onMouseLeave:(e)=>{e.currentTarget.style.textShadow="0 1px 0 #2a2a2a,0 2px 0 #1a1a1a,0 3px 0 #0d0d0d,0 6px 7px rgba(0,0,0,0.65),0 0 3px rgba(0,212,255,0.40),0 0 9px rgba(0,212,255,0.18)";}},tr("RDT VOICE")),                                            React.createElement("span", {className:"rdt-version-build-wrap",ref:versionBuildWrapRef,role:"button",tabIndex:0,"aria-label":tr("Show version and build"),"aria-expanded":versionBuildOpen,title:tr("Show version and build"),onClick:(e)=>{e.preventDefault();e.stopPropagation();setVersionBuildOpen(v=>!v);},onKeyDown:(e)=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();setVersionBuildOpen(v=>!v);}else if(e.key==="Escape"){e.preventDefault();setVersionBuildOpen(false);}},style:{position:"absolute",left:"96%",top:"72%",transform:"translateY(calc(-50% - 2px))",marginLeft:"11px",fontSize:"11px",color:"#7A7A7A",fontWeight:500,letterSpacing:"0.02em",lineHeight:"1",whiteSpace:"nowrap",cursor:"pointer",pointerEvents:"auto",zIndex:100}},React.createElement("span",{className:"mono version-badge"},BO),versionBuildOpen&&React.createElement("span",{className:"rdt-version-build-popover",onClick:(e)=>{e.preventDefault();e.stopPropagation();}},React.createElement("span",null,React.createElement("strong",null,RDT_BUILD)),React.createElement("span",{"aria-hidden":"true",style:{margin:"0 4px"}},"·"),React.createElement("strong",{className:"rdt-ver-html",style:{color:"#60A5FA",fontWeight:800}},RDT_HTML_VERSION)))
                           ),
                         ),
                         React.createElement("div", {className:"flex items-center gap-2 shrink-0 header-right-buttons", style:{paddingRight:"2px"}},
@@ -21751,7 +22437,12 @@ setEasyDownloadModelId(modelId);
                               )
           ),
                             React.createElement("button", {
-                              onClick:()=>{ if(cancelAvailable) setConfirm({action:"cancel",title:(isRec||isMicStarting)?"Cancel recording?":"Cancel transcription?",desc:"Cancel the active recording or transcription and discard this in-progress audio."}); },
+                              onClick:()=>{ if(cancelAvailable) setConfirm({
+                                action:"cancel",
+                                title:(isRec||isMicStarting)?"Cancel recording?":"Cancel transcription?",
+                                desc:"Cancel the active recording or transcription and discard this in-progress audio.",
+                                payload:{runId:transRunRef.current,micAttempt:micStartAttemptRef.current,recorder:recorderRef.current}
+                              }); },
                               disabled: !cancelAvailable,
                               className:"px-4 py-2 rounded-full font-bold tracking-wide shrink-0 flex items-center justify-center gap-1.5 cancel-btn" + (easyCopyMode && !cancelAvailable ? " easy-copy-grayed" : ""),
                               style:{
@@ -22344,26 +23035,12 @@ setEasyDownloadModelId(modelId);
                                                           React.createElement("div", {
                 ref:textareaRef,
                 contentEditable:true,
-                onPointerDownCapture:rdtGuardEditorPointerPlacement,
                 onInput:(e)=>{
                   const el=e.currentTarget;
                   const text=el.innerText||"";
                   setEdited(text);
                   saveCursorPos();
-                  // Auto-grow to the available viewport (up to the enlarged resize cap), preserving a manually resized height.
-                  try{
-                    if(!text.trim()){
-                      el.style.height="48px";
-                      setIsTrayBig(false);
-                    } else {
-                      const maxHeight=clampEditorH(Math.round((window.innerHeight||800)*2.4));
-                      const preferredHeight=Number(userEditorHRef.current)||0;
-                      el.style.height="auto";
-                      const nextHeight=Math.min(maxHeight,Math.max(48,el.scrollHeight,preferredHeight));
-                      el.style.height=nextHeight+"px";
-                      setIsTrayBig(nextHeight>280);
-                    }
-                  }catch(e){}
+                  rdtFitEditorHeight(el,text);
                 },
                 onWheel:(e)=>{ e.stopPropagation(); },
                 onSelect:saveCursorPos,
@@ -22926,10 +23603,10 @@ setEasyDownloadModelId(modelId);
       React.createElement("span", {className:"rdt-hush-banner-dot","aria-hidden":"true"}),
       React.createElement("strong", null,tr("HUSH ON")),
       React.createElement("span", {className:"rdt-hush-banner-copy"},
-        hushBackendStatus==="local" ? tr("· on-device · saved History and Recordings preserved") : hushBackendStatus==="protected" && hushServerProofCurrent ? tr("· new Hush audio not retained · existing files preserved") : hushBackendStatus==="user-approved" && hushServerProofCurrent ? tr("· server audio allowed for this session · may be retained") : hushBackendStatus==="checking" ? tr("· checking server privacy…") : tr("· server no-retention not confirmed · uploads blocked")
+        hushBackendStatus==="local" ? tr("· on-device · New History entries and Recordings are not saved") : hushBackendStatus==="protected" && hushServerProofCurrent ? tr("· new Hush audio not retained · existing files preserved") : hushBackendStatus==="user-approved" && hushServerProofCurrent ? tr("· server audio allowed for this session · may be retained") : hushBackendStatus==="checking" ? tr("· checking server privacy…") : tr("· server no-retention not confirmed · uploads blocked")
       ),
       hushBackendStatus==="unsupported" && React.createElement("span", {className:"rdt-hush-banner-warning"},tr("· review in Settings")),
-      React.createElement("button", {type:"button",className:"rdt-hush-banner-dismiss",onClick:()=>setHushBannerDismissed(true),title:tr("Dismiss this reminder for the current Hush session"),"aria-label":tr("Acknowledge and dismiss Hush server reminder")}, "✓")
+      React.createElement("button", {type:"button",className:"rdt-hush-banner-dismiss",onClick:()=>setHushBannerDismissed(true),title:tr("Dismiss this reminder for the current Hush session"),"aria-label":tr("Dismiss this reminder for the current Hush session")}, "×")
     ),
     showFloatingWork && (editorRenderedLines>=13 || recordingHandoff || (isTrans && activeTranscriptionDurationRef.current>=300)) && (isRec || isTrans || recordingHandoff || isMicStarting) && React.createElement("button", {
       type:"button",
@@ -23867,7 +24544,7 @@ React.createElement("div", {className:"pt-4 border-t border-[#333] rdt-server-ar
                                                               )
                                                             )),
     React.createElement("div", {className:"mt-1 opacity-60 leading-relaxed",style:{fontSize:"10px"}},tr("When Settings opens, the age limit changes, or the selected backend changes, remove only expired recordings from the active store and expired saved History/transcripts from this browser tab. EasyWhisper affects this tab’s browser recordings; other backends affect only their own recording archive. Server cleanup skips empty files, non-audio files, unsafe names, and entries without a trustworthy modification time. Hush never runs this cleanup. Models, caches, RDT Connect application files, and data on other backends are not affected.")),
-    React.createElement("div", {className:"mt-1 opacity-75 leading-relaxed rdt-settings-selectable",style:{fontSize:"10px"}},tr("TL;DR: Deletes expired recordings and clears their saved History/transcripts."))
+    React.createElement("div", {className:"mt-1 opacity-75 leading-relaxed rdt-settings-selectable",style:{fontSize:"10px",color:"#F4D36B"}},tr("TL;DR: Deletes expired recordings and clears their saved History/transcripts."))
   ),
 React.createElement("div", {className:"mt-4 pt-4 pb-2 border-t border-[#333] rdt-storage-manager-section"},
 React.createElement("div", {className:"flex items-center justify-between"},
@@ -24033,7 +24710,7 @@ React.createElement("div", {className:"mt-2 opacity-75",style:{fontSize:"11px",l
       React.createElement("p", null, tr("Hush never lists, deletes, or purges the selected backend’s existing recording archive. Hush performs no server DELETE or filesystem operation.")),
       React.createElement("p", {className:"mt-2"}, tr("For server transcription, Hush checks the selected backend’s read-only health capability. Hush stays available when a backend cannot confirm no-retention; uploads remain blocked until you explicitly approve that exact backend for this Hush session. An approved backend may retain audio under its own settings.")),
       React.createElement("p", {className:"mt-2"}, tr("Saved server recordings, model files, RDT Connect application files, and files belonging to other backends are never deleted by Hush. The separate Delete After policy affects only expired items returned by the selected backend’s recording-list endpoint.")),
-      React.createElement("p", {className:"mt-2 opacity-70"}, tr("Current status:")+" "+(hushBackendStatus==="local"?tr("on-device; saved History and Recordings preserved"):hushBackendStatus==="protected"&&hushServerProofCurrent?tr("new Hush audio no-retention confirmed; existing files untouched"):hushBackendStatus==="user-approved"&&hushServerProofCurrent?tr("server audio allowed for this Hush session; may be retained"):hushBackendStatus==="checking"?tr("checking server privacy"):tr("server no-retention not confirmed; uploads blocked"))),
+      React.createElement("p", {className:"mt-2 opacity-70"}, tr("Current status:")+" "+(hushBackendStatus==="local"?tr("on-device; new History entries and Recordings are not saved; existing items remain untouched"):hushBackendStatus==="protected"&&hushServerProofCurrent?tr("new Hush audio no-retention confirmed; existing files untouched"):hushBackendStatus==="user-approved"&&hushServerProofCurrent?tr("server audio allowed for this Hush session; may be retained"):hushBackendStatus==="checking"?tr("checking server privacy"):tr("server no-retention not confirmed; uploads blocked"))),
       hushMode && transcriptionBackend!=="easywhisper" && !hushServerProofCurrent && React.createElement("button", {type:"button",onClick:()=>setConfirm({action:"hushServerConsent",title:tr("Allow server audio in Hush Mode?"),desc:tr("This backend has not confirmed that it will avoid retaining audio. Hush remains on, but server uploads stay blocked unless you explicitly approve this exact backend for this Hush session. If approved, this backend may store the audio under its own retention settings. Hush will not delete server files."),payload:{backendId:selectedId,url:baseUrl,token:backendToken}}),className:"mt-3 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-950/30 text-amber-100 font-bold",style:{fontSize:"11px",lineHeight:"1.4"}},tr("Allow server audio for this Hush session"))
     ))),
 React.createElement("div", {className:"pt-4 border-t border-[#333]"},
@@ -24074,7 +24751,76 @@ React.createElement("div", {className:"pt-4 border-t border-[#333]"},
                         React.createElement("label", {className:"flex items-center justify-start gap-2 cursor-pointer"},
                           React.createElement("input", {type:"checkbox",checked:rdtAutoClearAllEnabled,onChange:e=>{
                             if(e.target.checked){
-                              setConfirm({action:"enableRdtAutoClearAll",title:tr("Enable automatic local data reset?"),desc:tr("Close all other RDT Voice tabs before enabling this. After the chosen period with no activity, this browser deletes RDT Voice History and transcripts, working drafts and attachments, browser recordings, settings, credentials, and language snapshots. The model option also deletes downloaded models and this website’s local model cache. Server archives, external backup files, the browser-wide website-file cache, and the application files needed to run this page remain. Other open or suspended RDT Voice tabs pause the reset.")});
+                              setConfirm({action:"enableRdtAutoClearAll",title:tr("Enable automatic local data reset?"),desc:(()=>{
+/* V71 LOCAL-ONLY REVIEW CANDIDATE: grouped copy is localized in all supported Alpha dictionaries. */
+const rdtAutoResetSection=(heading,items,accent)=>
+  React.createElement(
+    "div",
+    {className:"rdt-auto-reset-scope-section",style:{marginTop:"10px"}},
+    React.createElement(
+      "h5",
+      {style:{fontSize:"12px",fontWeight:800,marginBottom:"4px",color:accent}},
+      tr(heading)
+    ),
+    React.createElement(
+      "ul",
+      {className:"rdt-auto-reset-scope-list",style:{margin:"0 0 0 18px",padding:"0",listStyle:"none"}},
+      items.map((item,index)=>
+        React.createElement(
+          "li",
+          {key:"rdt-auto-reset-"+index,className:"rdt-auto-reset-scope-item",style:{marginBottom:"3px"}},
+          tr(item)
+        )
+      )
+    )
+  );
+
+return React.createElement(
+  "div",
+  {className:"rdt-auto-reset-description"},
+  React.createElement(
+    "div",
+    {style:{color:"#F4D36B",fontWeight:700,marginBottom:"10px"}},
+    tr("TL;DR: Automatically clears this browser’s RDT Voice data after the idle period; model/cache deletion is optional.")
+  ),
+  rdtAutoResetSection(
+    "01 · Before you enable",
+    [
+      "Close other RDT Voice tabs before enabling.",
+      "Any other open or suspended RDT Voice tab pauses the reset."
+    ],
+    "#60A5FA"
+  ),
+  rdtAutoResetSection(
+    "02 · Removed from this browser",
+    [
+      "RDT Voice History and transcripts",
+      "Working drafts and attachments",
+      "Saved browser recordings",
+      "Settings, saved credentials/tokens, and language snapshots/preferences"
+    ],
+    "#F87171"
+  ),
+  rdtAutoResetSection(
+    "03 · Optional: downloaded models",
+    [
+      "Downloaded EasyWhisper models and this website's local model cache are removed only when you select the existing model option.",
+      "You can download the models again later."
+    ],
+    "#C4B5FD"
+  ),
+  rdtAutoResetSection(
+    "04 · Not removed",
+    [
+      "Server archives, including remote/shared archives, and external backup files",
+      "Browser-wide website-file cache",
+      "Application files needed to run this page"
+    ],
+    "#6EE7B7"
+  )
+);
+/* END V71 AUTO-RESET DESCRIPTION */
+})()});
                             }else{
                               setRdtAutoClearAllEnabled(false);
                               try{localStorage.setItem("rdt_auto_clear_all_enabled","0");localStorage.removeItem("rdt_auto_clear_all_last_activity");}catch(e){}
@@ -24082,8 +24828,15 @@ React.createElement("div", {className:"pt-4 border-t border-[#333]"},
                           },"aria-label":tr("Enable automatic local data reset")}),
                           React.createElement("span", {className:"tracking-widest opacity-85 font-bold",style:{fontSize:"10px",color:"#F47770"}},tr("AUTOMATIC LOCAL DATA RESET"))
                         ),
-                        React.createElement("div", {className:"mt-2 opacity-65 leading-relaxed",style:{fontSize:"11px"}},tr("After the selected idle period in RDT Voice, this browser automatically deletes History and transcripts, working drafts and attachments, browser recordings, settings, credentials, and language snapshots. Select the checkbox below to also delete downloaded models and this website’s local model cache. The browser-wide website-file cache, application files needed to run this page, external backup files, and server archives remain.")),
-                        React.createElement("div", {className:"mt-1 opacity-75 leading-relaxed rdt-settings-selectable",style:{fontSize:"10px"}},tr("TL;DR: Automatically clears this browser’s RDT Voice data after the idle period; model/cache deletion is optional.")),
+                        React.createElement("div", {className:"mt-2 opacity-65 leading-relaxed",style:{fontSize:"11px"}},tr("Close all other RDT Voice tabs before enabling this. After the chosen period with no activity, this browser deletes RDT Voice History and transcripts, working drafts and attachments, browser recordings, settings, credentials, and language snapshots. The model option also deletes downloaded models and this website’s local model cache. Server archives, external backup files, the browser-wide website-file cache, and the application files needed to run this page remain. Other open or suspended RDT Voice tabs pause the reset.")),
+                        React.createElement("div", {className:"mt-1 opacity-75 leading-relaxed rdt-settings-selectable",style:{fontSize:"10px",color:"#F4D36B"}},tr("TL;DR: Automatically clears this browser’s RDT Voice data after the idle period; model/cache deletion is optional.")),
+                        rdtAutoClearAllEnabled&&React.createElement("label",{id:"rdt-auto-reset-models",className:"mt-3 flex items-start gap-2 cursor-pointer",style:{fontSize:"11px"}},
+                            React.createElement("input",{type:"checkbox",checked:rdtAutoClearAllIncludeModels,onChange:e=>{const value=!!e.target.checked;setRdtAutoClearAllIncludeModels(value);try{localStorage.setItem("rdt_auto_clear_all_include_models",value?"1":"0");}catch(e){}} ,style:{marginTop:"2px",accentColor:"#F47770"}}),
+                            React.createElement("span",null,
+                              React.createElement("span",{className:"font-bold"},tr("Also delete downloaded models and their model cache")),
+                              React.createElement("span",{className:"block mt-1 opacity-65",style:{display:"block",lineHeight:"1.5"}},tr("Deletes downloaded EasyWhisper models from this site’s Transformers cache and their related database entries. You will need to download them again. Your selected model-backup folder, other website caches, browser-wide cache, app files, and server archives are kept."))
+                            )
+                          ),
                         rdtAutoClearAllEnabled&&React.createElement(React.Fragment,null,
                           React.createElement("div", {className:"mt-2 opacity-65 leading-relaxed",style:{fontSize:"10px"}},tr("This automatic reset stays enabled after it runs and starts a new inactivity period.")),
                           React.createElement("div", {className:"mt-3 grid grid-cols-3 gap-2",style:{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:"8px"}},
@@ -24092,14 +24845,7 @@ React.createElement("div", {className:"pt-4 border-t border-[#333]"},
                               React.createElement("input", {type:"text",inputMode:"numeric",pattern:"[0-9]*",maxLength:9,autoComplete:"off",value,onChange:e=>rdtUpdateAutoClearAllPart(index,e.target.value),className:"w-full min-w-0 px-3 py-2.5 rounded-xl bg-[#242424] border border-[#444] outline-none prompt-modal-input mono rdt-local-data-retention-input",style:{fontSize:"12px",colorScheme:"dark",caretColor:"#F47770",userSelect:"text",WebkitUserSelect:"text"},"aria-label":tr("Local data auto-delete ")+tr(label)})
                             ))),
                           React.createElement("div", {className:"mt-2 opacity-70 leading-relaxed",style:{fontSize:"10px"}},(rdtGetAutoClearAllRawMinutes()===null?tr("Enter a valid duration."):rdtFormatDuration(rdtGetAutoClearAllRawMinutes()))),
-                          (rdtGetAutoClearAllRawMinutes()===null||rdtGetAutoClearAllRawMinutes()<1||rdtGetAutoClearAllRawMinutes()>RDT_LOCAL_AUTO_CLEAR_MAX_MINUTES)&&React.createElement("div",{className:"mt-1",style:{fontSize:"10px",color:"#FCA5A5"}},tr("Choose a retention duration of at least one minute and no more than 366 days.")),
-                          React.createElement("label",{className:"mt-3 flex items-start gap-2 cursor-pointer",style:{fontSize:"11px"}},
-                            React.createElement("input",{type:"checkbox",checked:rdtAutoClearAllIncludeModels,onChange:e=>{const value=!!e.target.checked;setRdtAutoClearAllIncludeModels(value);try{localStorage.setItem("rdt_auto_clear_all_include_models",value?"1":"0");}catch(e){}} ,style:{marginTop:"2px",accentColor:"#F47770"}}),
-                            React.createElement("span",null,
-                              React.createElement("span",{className:"font-bold"},tr("Also delete downloaded models and their model cache")),
-                              React.createElement("span",{className:"block mt-1 opacity-65",style:{lineHeight:"1.5"}},tr("Deletes downloaded EasyWhisper models from this site’s Transformers cache and their related database entries. You will need to download them again. Your selected model-backup folder, other website caches, browser-wide cache, app files, and server archives are kept."))
-                            )
-                          )
+                          (rdtGetAutoClearAllRawMinutes()===null||rdtGetAutoClearAllRawMinutes()<1||rdtGetAutoClearAllRawMinutes()>RDT_LOCAL_AUTO_CLEAR_MAX_MINUTES)&&React.createElement("div",{className:"mt-1",style:{fontSize:"10px",color:"#FCA5A5"}},tr("Choose a retention duration of at least one minute and no more than 366 days."))
                         )
                       ),
                       React.createElement("div", {className:"mt-2"},
@@ -24107,7 +24853,20 @@ React.createElement("div", {className:"pt-4 border-t border-[#333]"},
                           onClick:()=>{setDeleteAllIncludeServerRecordings(false);setConfirm({
                             action:"deleteAll",
                             title:tr("Delete ALL RDT Voice data?"),
-                            desc:tr("Deletes this browser’s RDT Voice History, transcripts, working draft and attachments, browser recordings, backend profiles, tokens, settings, and language snapshots. The model/cache checkbox also deletes downloaded EasyWhisper models and their Transformers model cache. The local Connect archive is separate and optional; remote/shared archives are excluded. The browser-wide website-file cache and the app files needed to run this page are not deleted.")
+                            desc:React.createElement("div",{className:"rdt-delete-scope"},
+                              React.createElement("section",{className:"rdt-delete-scope-section",style:{marginTop:"8px"}},
+                                React.createElement("h5",{style:{fontSize:"12px",fontWeight:800,color:"#F87171",marginBottom:"4px"}},tr("Deleted from this browser")),
+                                React.createElement("ul",{style:{margin:"0 0 0 18px",padding:0}},
+                                  ["RDT Voice History and transcripts","Working drafts and attachments","Saved browser recordings","Settings, saved credentials/tokens, and language snapshots/preferences"].map((item,index)=>React.createElement("li",{key:"rdt-delete-browser-"+index},tr(item))))),
+                              React.createElement("section",{className:"rdt-delete-scope-section",style:{marginTop:"10px"}},
+                                React.createElement("h5",{style:{fontSize:"12px",fontWeight:800,color:"#C4B5FD",marginBottom:"4px"}},tr("Optional deletions use separate checkboxes")),
+                                React.createElement("ul",{style:{margin:"0 0 0 18px",padding:0}},
+                                  React.createElement("li",null,tr("Downloaded EasyWhisper models and this website's local model cache are removed only when you select the existing model option.")),
+                                  React.createElement("li",null,tr("The local RDT Connect recording archive is removed only when you select its separate archive option. This option appears only when using a local Connect server.")))),
+                              React.createElement("section",{className:"rdt-delete-scope-section",style:{marginTop:"10px"}},
+                                React.createElement("h5",{style:{fontSize:"12px",fontWeight:800,color:"#6EE7B7",marginBottom:"4px"}},tr("Always kept")),
+                                React.createElement("ul",{style:{margin:"0 0 0 18px",padding:0}},
+                                  ["Remote/shared server archives and external backup files","Browser-wide website-file cache","Application files needed to run this page"].map((item,index)=>React.createElement("li",{key:"rdt-delete-kept-"+index},tr(item))))) )
                           });},
                           className:"w-full py-2.5 rounded-full font-bold tracking-widest rdt-delete-all-btn",
                           style:{fontSize:"11px", background: waveHoverEnabled ? "#FF4D4D" : "#B84A4A", color:"#ffffff", border:"1px solid transparent"}
@@ -24291,7 +25050,7 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     schema:"rdt-easywhisper-diagnostic-report-v1",
                     capturedAt:new Date().toISOString(),
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],hushModeEnabled:rdtIsHushMode(),hushBackendStatus:String(hushBackendStatus||"unknown"),modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
                     loadUi:{modelId:easyDownloadModelId||null,status:String(easyDownloadStatus||"idle"),phase:String(easyDownloadPhase||"idle"),progressPct:Number.isFinite(Number(easyDownloadPct))?Math.max(0,Math.min(100,Number(easyDownloadPct))):null,loadedBytes:Number.isFinite(Number(easyDownloadLoadedBytes))?Number(easyDownloadLoadedBytes):null,totalBytes:Number.isFinite(Number(easyDownloadTotalBytes))?Number(easyDownloadTotalBytes):null,stalled:!!easyDownloadStalled,elapsedSeconds:Number(easyDownloadElapsedSeconds)||0,slowDeviceProfile:!!(easyDownloadModelId==="onnx-community/whisper-tiny" && rdtShouldUseExtendedTinyValidationTimeout(easyDownloadModelId,easyWhisperDeviceForModel(easyDownloadModelId))),errorPresent:!!easyDownloadError},
                     loadAttempts:easyLoadHistoryRef.current.snapshot(),
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
@@ -24522,7 +25281,7 @@ report.decoderProbeHostDiagnosticsV2={
                           if(RDT_CONNECT_EASYWHISPER_DISABLED){finish({schema:"rdt-easywhisper-ort-decoder-probe-v1",capturedAt:new Date().toISOString(),result:{status:"skipped-connect-offline",message:"EasyWhisper is disabled in this offline build."}});return;}
  recordProbeHostEvent("worker-construction","start",{code:"PROBE_WORKER_CONSTRUCTION"});
 try{
-  probeWorker=new Worker(new URL("./rdt-easywhisper-decoder-probe-worker.js?v=2026-12-21-v64-r99-local-origin-download-guard",location.href),{type:"module"});
+  probeWorker=new Worker(new URL("./rdt-easywhisper-decoder-probe-worker.js?v=2026-12-23-v68-r99-streamed-onnx-cache-sha256",location.href),{type:"module"});
   recordProbeHostEvent("worker-construction","success",{code:"PROBE_WORKER_CONSTRUCTED"});
 }catch(constructionError){
   recordProbeHostEvent("worker-construction","failure",{
@@ -24551,7 +25310,7 @@ try{
     });
   }else if(msg.type==="stage"){
     recordProbeHostEvent(
-      safeText(msg.stage,80)||"worker-stage",
+      (typeof msg.stage==="string" && msg.stage) || "worker-stage",
       "received",
       {
         code:"PROBE_WORKER_STAGE_RECEIVED",
@@ -24662,8 +25421,8 @@ report.decoderProbeHostDiagnosticsV2=probeHostDiagnosticSnapshot();
                     }
                     setEasyWhisperLoadedModel("");setActiveModelName("");
                     if(e&&e.clientTimeout) easyWhisperClientTimeoutRef.current=e.clientTimeout;
-                    setEasyWhisperDiagnosticReport(prev=>({...((prev&&typeof prev==="object")?prev:{}),lastClientTimeout:e&&e.clientTimeout||prev&&prev.lastClientTimeout||null,preflight:{status:"failed",at:new Date().toISOString(),error:String((e&&e.message)||e).slice(0,500),diagnosticId:e&&e.diagnostic&&e.diagnostic.diagnosticId||null,clientTimeout:e&&e.clientTimeout||null}}));
-                    console.error("[RDT EasyWhisper preflight failure]",e,e&&e.diagnostic||null);
+                    setEasyWhisperDiagnosticReport(prev=>({...((prev&&typeof prev==="object")?prev:{}),lastClientTimeout:e&&e.clientTimeout||prev&&prev.lastClientTimeout||null,preflight:{status:"failed",at:new Date().toISOString(),error:redactEasyWhisperDiagnosticText((e&&e.message)||e,500),diagnosticId:e&&e.diagnostic&&e.diagnostic.diagnosticId||null,clientTimeout:e&&e.clientTimeout||null}}));
+                    console.error("[RDT EasyWhisper preflight failure]",sanitizeEasyWhisperDiagnosticValue(e),sanitizeEasyWhisperDiagnosticValue(e&&e.diagnostic||null));
                     rdtToast("Preflight failed. Open diagnostics and copy the report.");
                   }
                 },className:"px-2 py-2 rounded-full font-bold",style:{fontSize:"10px",background:"#4B1D25",border:"1px solid #7F1D1D",color:"#FECACA"}},"TEST LOAD + PREFLIGHT"),
@@ -24839,8 +25598,27 @@ report.decoderProbeHostDiagnosticsV2=probeHostDiagnosticSnapshot();
     ),
 
                              dev && React.createElement("div", {className:"dev-card p-3 rounded-xl border-[#FFEB00]/30 mt-4 dev-release-notes", style:{}},
-                         React.createElement("div", {className:"font-black tracking-widest text-[#FFEB00] mb-3", style:{fontSize:"12px"}},tr("RELEASE NOTES • COMPLETE HISTORY")),
-                         React.createElement("div", {className:"space-y-3 leading-relaxed", style:{fontSize:"10px"}},
+                         React.createElement("div", {className:"font-black tracking-widest text-[#FFEB00] mb-2", style:{fontSize:"10px"}},tr("RELEASE NOTES • COMPLETE HISTORY")),
+                         React.createElement("div", {className:"space-y-2 leading-snug rdt-release-history", style:{fontSize:"9px",lineHeight:"1.35"}},
+
+React.createElement("div", {className:"rdt-release-group rdt-release-group-dec23","data-release-group":"2026-12-23-dev13-r99-v70",style:{borderLeft:"2px solid #38BDF8",paddingLeft:"8px",marginBottom:"7px"}},
+React.createElement("div", {className:"rdt-release-group-heading font-black tracking-wide",style:{fontSize:"9px",lineHeight:"1.2",marginBottom:"4px",color:"#38BDF8"}},tr("December 23, 2026 • Dev13 / Build R99 • Alpha V70")),
+React.createElement("div", {style:{paddingBottom:"5px",borderBottom:"1px solid #444"}},
+  React.createElement("div", {className:"font-black text-[#38BDF8] inline mr-1"},
+    "Transcription diagnostics — 2026-12-23"),
+  React.createElement("div", {style:{display:"inline",marginTop:"0",opacity:0.9}},
+    "Improved transcription diagnostics for clearer troubleshooting. This source update does not change the product's transcription workflow.")),
+React.createElement("div", {style:{paddingBottom:"5px",borderBottom:"1px solid #444"}},React.createElement("div", {className:"font-black text-[#38BDF8] inline mr-1"}, "Empty transcription results — 2026-12-23"),React.createElement("div", {style:{display:"inline",marginTop:"0",opacity:0.9}}, "Improved status reporting when a transcription produces no text. This source update is not a release-qualification claim.")),
+React.createElement("div", {style:{paddingBottom:"5px",borderBottom:"1px solid #444"}},React.createElement("div", {className:"font-black text-[#38BDF8] inline mr-1"}, "Connect cancellation reliability — 2026-12-23"),React.createElement("div", {style:{display:"inline",marginTop:"0",opacity:0.9}}, "Improved coordination between cancellation and completion so cancelled jobs do not return late results. Repeated cancellation requests are handled consistently. Local source tests passed; device and deployment qualification remain separate.")),
+React.createElement("div", {style:{paddingBottom:"5px",borderBottom:"1px solid #444"}},React.createElement("div", {className:"font-black text-[#38BDF8] inline mr-1"}, "Hush and Connect cancellation — 2026-12-23"),React.createElement("div", {style:{display:"inline",marginTop:"0",opacity:0.9}}, "Improved cancellation handling across Hush and Connect Apple transcription. Native inference already in progress may finish before its result is discarded. End-to-end device and deployment qualification remain pending."))
+),
+React.createElement("div", {className:"rdt-release-group rdt-release-group-v71","data-release-group":"v71-node-suite-validation",style:{borderLeft:"2px solid #FFEB00",paddingLeft:"8px",marginBottom:"7px"}},
+React.createElement("div", {className:"rdt-release-group-heading font-black tracking-wide",style:{fontSize:"9px",lineHeight:"1.2",marginBottom:"4px",color:"#FFEB00"}},tr("V71 • Voice Node Suite / Validation")),
+React.createElement("div", {style:{paddingBottom:"5px",borderBottom:"1px solid #444"}},React.createElement("div", {className:"font-black text-[#38BDF8] inline mr-1"}, "V71 • COMPLETE VOICE NODE SUITE — 2026-12-23"),React.createElement("div", {style:{display:"inline",marginTop:"0",opacity:0.9}}, "The complete RDT Voice Node test suite, run with node --test tests/*.cjs, passed locally on 2026-12-23. This confirms local automated tests only; physical-device qualification, Alpha redeployment, and release qualification remain pending.")),
+React.createElement("div", {style:{paddingBottom:"5px",borderBottom:"1px solid #444"}},React.createElement("div", {className:"font-black text-[#38BDF8] inline mr-1"}, "V71 piecewise validation — 2026-12-23"),React.createElement("div", {style:{display:"inline",marginTop:"0",opacity:0.9}}, "The focused 1,561-key V71 localization contract passed locally on 2026-12-23. Its Chinese spacing checks now distinguish adjacent Han-character spacing from normal menu-arrow spacing, and both Simplified and Traditional Chinese menu-path assertions pass. The complete repository suite, Alpha redeployment, and release qualification remain pending.")),
+React.createElement("div", {style:{paddingBottom:"5px",borderBottom:"1px solid #444"}},React.createElement("div", {className:"font-black text-[#38BDF8] inline mr-1"}, "V71 • DEV13 / R99 / V70 — 2026-12-23"),React.createElement("div", {style:{display:"inline",marginTop:"0",opacity:0.9}}, "Localization batch: six summary lead-ins updated across all 26 locales; 21 French Hush/privacy phrases corrected; artificial spacing around the Hush label removed in Simplified and Traditional Chinese. Targeted localization contract and the complete RDT Voice Node test suite passed locally on 2026-12-23. The 25 previously missing static UI strings have been translated and added to all 26 locale dictionaries; expanded regression validation is in progress. Alpha redeployment and release qualification remain pending."))
+),
+React.createElement("div", {className:"rdt-release-group rdt-release-current-build","data-release-group":"current-r99",style:{borderLeft:"2px solid #FFEB00",paddingLeft:"8px",marginBottom:"8px"}},
 React.createElement("div", null,
   React.createElement("div", {className:"font-bold text-[#00D4FF] mb-1"}, "Build R99 • v0.2.0-dev.13 (current)"),
   React.createElement("ul", {className:"list-disc pl-4 space-y-1 opacity-80"},
@@ -24866,7 +25644,10 @@ React.createElement("div", null,
     React.createElement("li", null, tr("Draft auto-clear: Normal and Hush modes now use flexible Days, Hours, and Minutes fields, with a 30-day maximum.")),
     React.createElement("li", null, tr("Automatic Local Data Reset supports up to 366 days and can optionally remove downloaded EasyWhisper models and their model cache.")),
     React.createElement("li", null, tr("History and transcripts are removed together with browser recordings; server archives remain a separate, explicit deletion.")),
-    React.createElement("li", null, tr("The update panel shows the product version, R99 build number, and timestamped HTML source build separately.")))
+    React.createElement("li", null, tr("The update panel shows the product version, R99 build number, and timestamped HTML source build separately.")), React.createElement("li",null,"V70 follow-up: No-speech guidance is localized and keeps captured audio available; long confirmation warnings and errors retain their full text and add a localized amber summary; the update panel distinguishes product version, Alpha HTML V70, and native Build r99."),React.createElement("li",null,'V70 security follow-up: Hush cannot be disabled while recording, microphone startup, transcription, worker work, or queued audio is active; the privacy state remains enabled until that work finishes. Server follow-up: transcription requests are authenticated and body-size bounded before multipart parsing; purge covers a separately configured recording cache root.'),
+    React.createElement("li", null, "Check Updates now displays the current build and Alpha HTML page version.")
+)
+)
 ),
 React.createElement("div", null,
   React.createElement("div", {className:"font-bold text-[#00D4FF] mb-1"}, "Build R83 • v0.2.0-dev.12 (previous)"),
@@ -24875,7 +25656,7 @@ React.createElement("div", null,
     React.createElement("li", null, "RDT Voice build identifier updated to R83; product version remains v0.2.0-dev.12.")
   )
 ),
-                           React.createElement("div", null,
+React.createElement("div", null,
   React.createElement("div", {className:"font-bold text-[#00D4FF] mb-1"}, "Build R82 • v0.2.0-dev.12 (previous)"),
   React.createElement("ul", {className:"list-disc pl-4 space-y-1 opacity-80"},
     React.createElement("li", null, "Recording recovery now explains that private browsing is unsupported and tells users to open a regular browser window or allow site storage."),
@@ -24924,7 +25705,7 @@ React.createElement("div", null,
     React.createElement("li", null,tr("Recordings: duration metadata fills incrementally during idle; list polling pauses during recording/transcription. Mobile panel swipes follow the finger and spring back when canceled."))
   )
 ),
-                           React.createElement("div", null,
+React.createElement("div", null,
                              React.createElement("div", {className:"font-bold text-[#00D4FF] mb-1"},tr("v0.2-dev.3 (previous)")),
                              React.createElement("ul", {className:"list-disc pl-4 space-y-1 opacity-80"},
                                React.createElement("li", null,tr("Recordings: selectable rows, shift/Command/Ctrl multi-select, confirmed bulk delete, in-panel playback, newest-first and safe date metadata")),
@@ -24934,7 +25715,7 @@ React.createElement("div", null,
                                React.createElement("li", null,tr("Storage Manager scans smoothly without reading entire cached model blobs into memory"))
                              )
                            ),
-                           React.createElement("div", null,
+React.createElement("div", null,
                              React.createElement("div", {className:"font-bold text-[#00D4FF] mb-1"},tr("v0.2-dev.1")),
                              React.createElement("ul", {className:"list-disc pl-4 space-y-1 opacity-80"},
                                                  React.createElement("li", null,tr("Settings: section headers rebuilt as full-border chips; numeric prefixes and subtitles removed")),
@@ -24947,7 +25728,7 @@ React.createElement("div", null,
                                                  React.createElement("li", null,tr("Mobile/editor: reduced focus zoom, tighter layout, resize and trash-can polish"))
                              )
                            ),
-                           React.createElement("div", null,
+React.createElement("div", null,
                              React.createElement("div", {className:"font-bold text-[#38BDF8] mb-1"},tr("v0.1-alpha.1")),
                              React.createElement("ul", {className:"list-disc pl-4 space-y-1 opacity-70"},
                                                  React.createElement("li", null,tr("Initial public alpha: BATCH/LIVE modes, Easy Copy, attachments, timestamp editor, history")),
@@ -24977,16 +25758,16 @@ React.createElement("h4", null,
                                    "Update check failed"
                                  ),
 React.createElement("div", {className:"rdt-up-current-version mono",role:"note","aria-label":"Current version and build"},
-                                   React.createElement("span", {className:"rdt-up-current-version-label"}, "VERSION"),
-                                   React.createElement("span", {className:"rdt-up-current-version-value"}, BO),
+                                   React.createElement("span", {className:"rdt-up-current-version-label"}, "VERSION"), React.createElement("span", {className:"rdt-up-current-version-value"}, BO),
                                    React.createElement("span", {className:"rdt-up-current-separator","aria-hidden":"true"}, "·"),
-                                   React.createElement("span", {className:"rdt-up-current-version-label"}, "BUILD"),
-                                   React.createElement("span", {className:"rdt-up-current-version-value"}, String(RDT_BUILD).replace(/^Build\s*/i,""))
+                                   React.createElement("span", {className:"rdt-up-current-version-value rdt-up-yellow"}, RDT_BUILD),
+                                   React.createElement("span", {className:"rdt-up-current-separator","aria-hidden":"true"}, "·"),
+                                   React.createElement("span", {className:"rdt-up-current-version-value rdt-up-blue"}, RDT_HTML_VERSION)
                                  ),
 React.createElement("div", {className:"rdt-up-html-build mono",role:"note",style:{marginTop:"10px",padding:"8px 10px",borderRadius:"8px",background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",fontSize:"10px",lineHeight:"1.55",color:"#B7C7D2",overflowWrap:"anywhere"}},
     React.createElement("div", {className:"opacity-55 tracking-widest font-bold",style:{fontSize:"9px"}},tr("HTML BUILD")),
-    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d"),
-    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 21, 2026 · 1:44:24 AM CT")
+    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-190946-c291107e66"),
+    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 23, 2026 · 7:09:46 PM CT")
   ),
 updateInfo.kind === "behind" && React.createElement("div", {className:"rdt-up-body"},
                                    React.createElement("div", {style:{marginTop:"8px",lineHeight:"1.5"}}, "A newer release is available:"),
@@ -25058,14 +25839,50 @@ React.createElement("div", {style:{marginTop:"10px", fontSize:"10px", opacity:0.
                              ),
                              confirm && React.createElement("div", {className:"fixed inset-0 z-[60] flex items-center justify-center p-4"},
       React.createElement("div", {className:"absolute inset-0 bg-black/60 backdrop-blur-sm",onClick:()=>setConfirm(null)}),
-      React.createElement("div", {className:"relative w-full max-w-md rounded-xl bg-[#2A2A2A] border border-[#444] p-5 shadow-2xl mx-auto", style:{maxWidth:"420px"}},
+      React.createElement("div", {className:"relative w-full max-w-md rounded-xl bg-[#2A2A2A] border border-[#444] p-5 shadow-2xl mx-auto", style:{maxWidth:"420px",maxHeight:"calc(100dvh - 2rem)",overflowY:"auto",overscrollBehavior:"contain",WebkitOverflowScrolling:"touch",minHeight:0,boxSizing:"border-box"}},
                           React.createElement("h4", {className:"font-bold", style:{fontSize:"14px"}}, confirm.title),
-                          React.createElement("p", {className:"mt-2 opacity-70 leading-relaxed", style:{fontSize:"12px"}}, confirm.desc),
-                          confirm.action === "enableRdtAutoClearAll" && React.createElement("p", {className:"mt-2 opacity-80 leading-relaxed rdt-settings-selectable",style:{fontSize:"11px",color:"#F4D36B"}},tr("TL;DR: After the idle period, this browser’s RDT Voice data is cleared; other open tabs pause the reset.")),
+                          React.createElement("div", {className:"mt-2 opacity-70 leading-relaxed", style:{fontSize:"12px"}}, React.createElement(React.Fragment,null,
+        (function(message, explicitSummary, suppressSummary) {
+    if (typeof message !== "string") return message;
+    if (suppressSummary) return message;
+
+    var normalized = message.replace(/\s+/g, " ").trim();
+    var summary = typeof explicitSummary === "string" ? explicitSummary.trim() : "";
+
+    if (!summary && normalized.length >= 140) {
+        var sentences = normalized.match(/[^.!?。！？]+[.!?。！？]+|[^.!?。！？]+$/gu) || [normalized];
+
+        var critical = sentences.slice(1).find(function(sentence) {
+            return /(upload|uploaded|uploading|not uploaded|before upload|blocked|hush|server audio|retention|retained|server|captured audio|audio remains available|could not confirm|unconfirmed|not confirmed|unable to verify|not cleared|was not sent|skipped wasm|wasm retry)/i.test(sentence);
+        });
+
+        var selected = critical ? [sentences[0], critical] : sentences.slice(0, 2);
+        summary = selected.join(" ").trim();
+    }
+
+    if (!summary) return message;
+
+    var sample = String(tr("TL;DR: Deletes only the selected local Connect " + "recording archive."));
+    var labelMatch = sample.match(/^.{1,40}?[:：]\s*/u);
+    var label = labelMatch ? labelMatch[0] : "In brief: ";
+
+    return React.createElement(
+        React.Fragment,
+        null,
+        message,
+        React.createElement(
+            "div",
+            {className:"rdt-confirm-summary",role:"note"},
+            React.createElement("strong",null,label),
+            summary
+        )
+    );
+})(confirm.desc, confirm.summary, confirm.action === "enableRdtAutoClearAll" || confirm.action === "hushAutoClearReminder")
+    )),
+                          confirm.action === "enableRdtAutoClearAll" && null,
                           confirm.action === "deleteAll" && React.createElement("div", {className:"mt-3 rounded-lg border border-[#333] bg-[#171717] p-3"},
-                            React.createElement("p", {className:"opacity-70 leading-relaxed",style:{fontSize:"11px"}},tr("This removes RDT Voice data stored by this website. It does not delete browser-wide cached website files, the application files needed to run RDT Voice, or remote server archives. A local Connect archive remains a separate, explicit deletion action.")),
-                            React.createElement("details", {className:"mt-3"},
-                              React.createElement("summary", {className:"cursor-pointer font-bold",style:{fontSize:"11px",color:"#D1D5DB"}},tr("Show browser cache instructions")),
+                            React.createElement("details", {className:"rdt-delete-cache-instructions"},
+                              React.createElement("summary", {className:"cursor-pointer font-bold rdt-delete-cache-instructions-toggle",style:{fontSize:"11px",color:"#D1D5DB"}},tr("Show browser cache instructions")),
                               React.createElement("div", {className:"mt-2 opacity-75 leading-relaxed",style:{fontSize:"10.5px"}},tr("Your browser temporarily saves copies of website files, such as images, scripts, and styles, so pages open faster. RDT Voice cannot clear this browser-managed cache. Closing this tab or quitting the browser does not reliably clear it. In Chrome, open the three-dot menu > Delete browsing data, set Time range to All time, select Cached images and files, then choose Delete data. Leave Cookies and other site data unchecked to keep website sign-ins and settings. Other browsers have similar controls. Clearing this cache can affect cached files for other websites too."))
                             )
                           ),
@@ -25100,9 +25917,7 @@ React.createElement("div", {style:{marginTop:"10px", fontSize:"10px", opacity:0.
                               style:{ marginTop:"2px", width:"14px", height:"14px", accentColor:"#FF4D4D", cursor:"pointer" }
                             }),
                             React.createElement("div", {style:{fontSize:"11px"}},
-                              React.createElement("div", {className:"font-bold", style:{color:"#F0F0F0"}},tr("Also delete downloaded models and their model cache")),
-                              React.createElement("div", {className:"opacity-65 mt-1", style:{lineHeight:"1.55"}},tr("Deletes downloaded EasyWhisper models from this site’s Transformers cache and their related database entries. You will need to download them again. Your selected model-backup folder, other website caches, browser-wide cache, app files, and server archives are kept.")),
-                              React.createElement("div", {className:"opacity-75 mt-1 rdt-settings-selectable",style:{lineHeight:"1.45"}},tr("TL;DR: Removes downloaded EasyWhisper models and their Transformers cache; you can download them again."))
+                              React.createElement("div", {className:"font-bold", style:{color:"#F0F0F0"}},tr("Also delete downloaded models and their model cache"))
                             )
                           ),
                           confirm.action === "deleteAll" && transcriptionBackend!=="easywhisper" && isLocalConnectBackend() && React.createElement("label", {
@@ -25112,8 +25927,7 @@ React.createElement("div", {style:{marginTop:"10px", fontSize:"10px", opacity:0.
                             React.createElement("input", {type:"checkbox",checked:deleteAllIncludeServerRecordings,onChange:()=>setDeleteAllIncludeServerRecordings(v=>!v),style:{marginTop:"2px",width:"14px",height:"14px",accentColor:"#FF4D4D",cursor:"pointer"}}),
                             React.createElement("div", {style:{fontSize:"11px"}},
                               React.createElement("div", {className:"font-bold",style:{color:"#F0F0F0"}}, tr("Also delete this device’s local RDT Connect recording archive")),
-                              React.createElement("div", {className:"opacity-65 mt-1",style:{lineHeight:"1.55"}}, tr("Permanently deletes all recordings on the active local Connect server. This is separate from browser data and cannot be undone. Remote/shared servers are excluded.")),
-                              React.createElement("div", {className:"opacity-75 mt-1 rdt-settings-selectable",style:{lineHeight:"1.45"}},tr("TL;DR: Deletes only the selected local Connect recording archive."))
+                              React.createElement("div", {className:"opacity-65 mt-1",style:{lineHeight:"1.55"}}, tr("Permanently deletes all recordings on the active local Connect server. This is separate from browser data and cannot be undone. Remote/shared servers are excluded."))
                             )
                           ),
                                   confirm.action === "deleteAll" && React.createElement("p", {className:"mt-3 opacity-85 leading-relaxed rdt-settings-selectable",style:{fontSize:"11px",color:"#F4D36B"}},tr("TL;DR: Deletes RDT Voice data in this browser; downloaded models and the local Connect archive are optional.")),
@@ -25344,7 +26158,7 @@ React.createElement("div", {className:"mt-5 flex flex-wrap justify-center gap-2 
                                  )
                                )
                              ),
-                             inactivitySecondsLeft!==null && React.createElement("div", {className:"rdt-inactivity-countdown",role:"status","aria-live":"polite"},
+                             !confirm && inactivitySecondsLeft!==null && React.createElement("div", {className:"rdt-inactivity-countdown",role:"status","aria-live":"polite"},
                                React.createElement("div", {style:{fontSize:"10px",fontWeight:800,letterSpacing:".15em",color:"#FBBF24",marginBottom:"7px"}},tr("DRAFT AUTO-CLEAR")),
                                React.createElement("div", {className:"rdt-countdown-time"}, String(Math.floor(inactivitySecondsLeft/60)).padStart(2,"0")+":"+String(inactivitySecondsLeft%60).padStart(2,"0")),
                                React.createElement("div", {style:{fontSize:"10px",color:"#C5C5C5",marginTop:"7px"}},tr("Activity resets this timer"))
@@ -25599,20 +26413,22 @@ React.createElement("div", {className:"mt-5 flex flex-wrap justify-center gap-2 
       )
     ),
 
-    (easyDownloadStatus === "downloading" && !showEasyDownloadModal) && React.createElement("button", {
-      className:"rdt-download-pill",
+    ((easyDownloadStatus === "downloading" || easyDownloadStatus === "loading-cached") && !showEasyDownloadModal) && React.createElement("button", {
+      className:"rdt-download-pill" + (easyDownloadStatus === "loading-cached" ? " rdt-download-pill-cached" : ""),
       onClick:()=>setShowEasyDownloadModal(true),
-      title: easyDownloadPhase === "preparing" ? "Almost ready \u2014 click for details" : fmtDlEta(easyDownloadEta) + " \u2014 click for details"
+      title: easyDownloadStatus === "loading-cached" ? "Model is cached and loading into memory — click for details" : (easyDownloadPhase === "preparing" ? "Almost ready — click for details" : fmtDlEta(easyDownloadEta) + " — click for details"),
+      "aria-label": easyDownloadStatus === "loading-cached" ? tr("Open cached model initialization status") : tr("Open model download status")
     },
-      React.createElement("span", null, "\u2B07 " + ((EASYWHISPER_MODELS.find(m=>m.id===easyDownloadModelId)||{}).label || "Model")),
+      React.createElement("span", null, (easyDownloadStatus === "loading-cached" ? "⚡ " : "⬇ ") + ((EASYWHISPER_MODELS.find(m=>m.id===easyDownloadModelId)||{}).label || "Model")),
       React.createElement("span", {className:"rdt-dl-pill-bar"},
-        React.createElement("span", {className:"rdt-dl-pill-fill" + (easyDownloadPhase === "preparing" ? " rdt-dl-prep" : ""), style:{display:"block", width: (easyDownloadPhase === "preparing" ? 100 : easyDownloadPct) + "%"}})
+        React.createElement("span", {className:"rdt-dl-pill-fill" + (easyDownloadPhase === "preparing" || easyDownloadStatus === "loading-cached" ? " rdt-dl-prep" : ""), style:{display:"block", width: (easyDownloadPhase === "preparing" || easyDownloadStatus === "loading-cached" ? 100 : easyDownloadPct) + "%"}})
       ),
       React.createElement("span", {className:"rdt-dl-pill-txt"},
-        easyDownloadPhase === "preparing" ? "Almost ready"
+        easyDownloadStatus === "loading-cached" ? "Cached · Loading"
+        : easyDownloadPhase === "preparing" ? "Almost ready"
         : (easyDownloadTotalBytes > 0 && easyDownloadLoadedBytes > 0)
-          ? easyDownloadPct + "%" + (easyDownloadEta != null ? " \u00B7 " + fmtDlEta(easyDownloadEta).replace("About ", "~").replace(" left", "") : "")
-          : "Starting\u2026")
+          ? easyDownloadPct + "%" + (easyDownloadEta != null ? " · " + fmtDlEta(easyDownloadEta).replace("About ","~").replace(" left","") : "")
+          : "Starting…")
     ),
 
     showEasySetup && React.createElement("div", {className:"fixed inset-0 flex items-center justify-center", style:{zIndex:90, padding:"24px"}},
@@ -26194,6 +27010,66 @@ const root=ReactDOM.createRoot(document.getElementById("root"));
     showRdtConnectHandoffError(RDT_IS_MOBILE_CLIENT ? tr("Secure server handoff failed.") : tr("RDT Connect could not complete the secure browser handoff."), handoffError);
   }
 })();
+;
+(function(){
+  const marker="dev13-r99-v70-live-chunk-server-cancel";
+  const historySelector=".rdt-release-history";
+  const groupSelector='[data-release-group="2026-12-23-dev13-r99-v70"]';
+  const titleText="Live transcription cancellation — 2026-12-23";
+  const detailText="Cancellation requests are handled consistently. If cancellation wins, late output is discarded; native inference already in progress may finish before its result is discarded. Hush and private-mode behavior remain unchanged.";
+
+  function mountHistoryEntry(){
+    if(document.querySelector('[data-rdt-live-cancel-history="'+marker+'"]')) return true;
+    const history=document.querySelector(historySelector);
+    const group=history&&history.querySelector(groupSelector);
+    if(!group) return false;
+
+    const entry=document.createElement("div");
+    entry.className="rdt-release-entry";
+    entry.setAttribute("data-rdt-live-cancel-history",marker);
+    entry.style.paddingBottom="5px";
+    entry.style.borderBottom="1px solid #444";
+    entry.style.fontSize="inherit";
+    entry.style.lineHeight="inherit";
+
+    const title=document.createElement("span");
+    title.textContent=titleText;
+    title.style.fontWeight="900";
+    title.style.color="#38BDF8";
+    title.style.fontSize="inherit";
+    title.style.marginRight="4px";
+
+    const detail=document.createElement("span");
+    detail.textContent=detailText;
+    detail.style.display="inline";
+    detail.style.opacity="0.9";
+    detail.style.fontSize="inherit";
+    detail.style.lineHeight="inherit";
+
+    entry.append(title,detail);
+    group.append(entry);
+    return true;
+  }
+
+  function install(){
+    if(mountHistoryEntry()) return;
+    const root=document.documentElement||document.body;
+    if(!root || typeof MutationObserver!=="function") return;
+    const observer=new MutationObserver(function(){
+      if(mountHistoryEntry()) observer.disconnect();
+    });
+    observer.observe(root,{childList:true,subtree:true,characterData:true});
+  }
+
+  if(document.readyState==="loading"){
+    document.addEventListener("DOMContentLoaded",install,{once:true});
+  }else{
+    install();
+  }
+})();
 </script>
+
+
+
 </body>
 </html>

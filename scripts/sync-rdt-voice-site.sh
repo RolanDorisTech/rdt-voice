@@ -29,7 +29,7 @@ from pathlib import Path
 source, destination = map(Path, sys.argv[1:3])
 mode = sys.argv[3]
 excluded_dirs = {
-    ".git", "node_modules", "__pycache__", ".cache",
+    ".git", "node_modules", "__pycache__", ".cache", ".wrangler", "build",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", "__MACOSX",
 }
 suffixes = (".tmp", ".temp", ".swp", ".swo", ".bak", ".orig", ".rej", "~")
@@ -92,6 +92,8 @@ echo "No destructive --delete. Unexpected destination-only files stop the sync."
 
 rsync -a --checksum --itemize-changes \
   --exclude='.DS_Store' \
+  --exclude='.wrangler/' \
+  --exclude='build/' \
   --exclude='.private-browsing-i18n-backup-*/' \
   --exclude='.git/' \
   --exclude='node_modules/' \

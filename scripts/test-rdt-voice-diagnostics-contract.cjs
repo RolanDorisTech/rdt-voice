@@ -8,6 +8,9 @@ const workerPath = path.resolve(__dirname, "../site/worker.js");
 const htmlPath = path.resolve(__dirname, "../site/index.html");
 const worker = fs.readFileSync(workerPath, "utf8");
 const html = fs.readFileSync(htmlPath, "utf8");
+const workerVersionMatch = worker.match(/const WORKER_VERSION = "([^"]+)";/);
+assert.ok(workerVersionMatch, "paired worker must declare WORKER_VERSION");
+const workerVersion = workerVersionMatch[1];
 
 function extractWorkerFunction(name) {
   const match = worker.match(new RegExp(
@@ -29,6 +32,10 @@ function loadFunction(source, ...dependencies) {
 const sanitizeSource = extractWorkerFunction("rdtSanitizeWorkerDiagnosticText");
 const errorSanitizerSource = extractWorkerFunction("rdtSanitizeWorkerErrorText");
 const errorDetailsSource = extractWorkerFunction("rdtSafeErrorDetails");
+const diagnosticValueSource = extractWorkerFunction("rdtSanitizeDiagnosticValue");
+const diagnosticRedactorSource = extractWorkerFunction("rdtRedactDiagnosticText");
+const stackPositionSource = extractWorkerFunction("rdtProtectStackFramePositions");
+const numericSequenceSource = extractWorkerFunction("rdtRedactFreeformNumericSequences");
 const byteCountSource = extractWorkerFunction("rdtDiagnosticByteCount");
 const bootstrapSource = extractWorkerFunction("rdtPostWorkerBootstrapDiagnostic");
 const throttleSource = extractWorkerFunction("rdtShouldEmitModelProgressDiagnostic");
@@ -40,9 +47,25 @@ const errorSanitize = loadFunction(errorSanitizerSource, {
   name: "rdtSanitizeWorkerDiagnosticText",
   value: sanitize
 });
+const protectStackPositions = new Function(`return (${stackPositionSource});`)();
+const redactNumericSequences = new Function(`return (${numericSequenceSource});`)();
+const redactDiagnosticText = loadFunction(diagnosticRedactorSource, {
+  name: "rdtProtectStackFramePositions",
+  value: protectStackPositions
+}, {
+  name: "rdtRedactFreeformNumericSequences",
+  value: redactNumericSequences
+});
+const sanitizeDiagnosticValue = loadFunction(diagnosticValueSource, {
+  name: "rdtRedactDiagnosticText",
+  value: redactDiagnosticText
+});
 const safeErrorDetails = loadFunction(errorDetailsSource, {
   name: "rdtSanitizeWorkerErrorText",
   value: errorSanitize
+}, {
+  name: "rdtSanitizeDiagnosticValue",
+  value: sanitizeDiagnosticValue
 });
 
 const diagnosticError = new Error(
@@ -55,15 +78,17 @@ diagnosticError.stack =
 diagnosticError.cause = new Error(
   "nested failure https://cause.invalid/path?token=cause-url-secret client_secret=cause-client-secret set-cookie: session=cause-cookie-secret"
 );
-diagnosticError.cause.stack = "Error: nested raw stack nested-stack-secret";
+diagnosticError.cause.stack = "Error: nested stack https://cause-stack.invalid/path?token=nested-stack-secret Bearer nested-stack-bearer-secret Cookie: session=nested-stack-cookie-secret";
 
 const safeError = safeErrorDetails(diagnosticError);
-assert.equal(safeError.stackIncluded, false);
-assert.equal(Object.hasOwn(safeError, "stack"), false);
+assert.equal(safeError.stackIncluded, true);
+assert.equal(typeof safeError.stack, "string");
+assert.ok(safeError.stack.length <= 360);
 assert.equal(safeError.code, "RDT_TEST_FAILURE");
 assert.equal(safeError.statusCode, 503);
-assert.equal(safeError.cause.stackIncluded, false);
-assert.equal(Object.hasOwn(safeError.cause, "stack"), false);
+assert.equal(safeError.cause.stackIncluded, true);
+assert.equal(typeof safeError.cause.stack, "string");
+assert.ok(safeError.cause.stack.length <= 360);
 assert.ok(safeError.message.includes("[url]"));
 for (const secret of [
   "url-secret",
@@ -77,11 +102,13 @@ for (const secret of [
   "cause-url-secret",
   "cause-client-secret",
   "cause-cookie-secret",
-  "nested-stack-secret"
+  "nested-stack-secret",
+  "nested-stack-bearer-secret",
+  "nested-stack-cookie-secret"
 ]) {
   assert.ok(!JSON.stringify(safeError).includes(secret), `worker diagnostic leaked ${secret}`);
 }
-const numericError = safeErrorDetails(new Error("12345"));
+const numericError = safeErrorDetails(new Error("model execution failed 12345"));
 assert.equal(numericError.numericValue, 12345);
 assert.equal(numericError.numericHex, "0x3039");
 assert.equal(safeErrorDetails(new Error("x".repeat(500))).message.length, 360);
@@ -234,15 +261,15 @@ assert.match(worker.slice(callbackAt, callbackAt + 700), /loaded: p && p\.loaded
 assert.match(worker.slice(callbackAt, callbackAt + 700), /total: p && p\.total/);
 
 assert.match(worker, /rdtModelProgressDiagnosticState = \{ key: "", atMs: null \}/);
-assert.match(worker, /const WORKER_VERSION = "2026-12-21-v64-r99-local-origin-download-guard";/);
+assert.ok(worker.includes(`const WORKER_VERSION = "${workerVersion}";`));
 assert.ok(worker.includes("const cacheErrorMessage = rdtSanitizeWorkerErrorText"));
 assert.ok(worker.includes("const safeMessage = rdtSanitizeWorkerErrorText(rawMessage, 360)"));
 assert.ok(worker.includes("Language detection failed:"));
 assert.ok(!worker.includes("e && e.stack || e.message"));
-assert.ok(!errorDetailsSource.includes("out.stack ="));
+assert.match(errorDetailsSource, /out\.stack = rdtSanitizeWorkerErrorText\(stack, 360\)/);
 assert.ok(worker.includes('err && err.code === "RDT_MODEL_STREAM_INTERRUPTED"'));
 
-assert.ok(worker.includes("message: rdtSanitizeWorkerErrorText(headline, 360)"));
+assert.match(worker, /index === 0\s*\?\s*rdtRedactDiagnosticText\(value, 360\)\s*:\s*rdtSanitizeDiagnosticValue\(value\)/);
 assert.ok(worker.includes("note: rdtSanitizeWorkerErrorText(String(error && error.message || error), 160)"));
 assert.ok(worker.includes("sourceError: rdtSanitizeWorkerErrorText(loadErrorMessage, 180)"));
 assert.ok(worker.includes("benchmarkFallbackError: rdtSanitizeWorkerErrorText(loadErrorMessage, 320)"));
@@ -255,7 +282,7 @@ assert.ok(worker.includes("error: rdtSanitizeWorkerErrorText(detail, 260)"));
 assert.ok(worker.includes("error: rdtSanitizeWorkerErrorText(String(cpuErr && cpuErr.message || cpuErr), 180)"));
 assert.ok(worker.includes("rdtSanitizeWorkerErrorText(String(lowerPowerError && lowerPowerError.message || lowerPowerError), 180)"));
 assert.ok(worker.includes("const loadErrorMessage = String(err && err.message || err || \"\");"));
-console.log("PASS: worker errors and nested causes are sanitized; raw stacks are omitted.");
+console.log("PASS: worker errors and nested causes are sanitized; stacks remain bounded and redacted.");
 console.log("PASS: numeric error details and interrupted-stream error code are preserved.");
 
 const receiverStart = html.indexOf("function recordEasyWhisperDiagnosticEvent(");
@@ -266,12 +293,11 @@ assert.match(receiver, /loadedBytes:numberOrNull\(rawEvent\.loadedBytes\)/);
 assert.match(receiver, /totalBytes:numberOrNull\(rawEvent\.totalBytes\)/);
 assert.match(receiver, /slice\(-120\)/);
 
-const expectedWorkerUrl =
-  "worker.js?v=2026-12-21-v64-r99-local-origin-download-guard";
+const expectedWorkerUrl = `worker.js?v=${workerVersion}`;
 assert.equal(
-  html.split(`new Worker("${expectedWorkerUrl}"`).length - 1,
+  html.split(`new Worker("${expectedWorkerUrl}`).length - 1,
   3,
-  "all three app/benchmark worker constructors must use the new cache identity"
+  "all three app/benchmark worker constructors must use the paired worker version"
 );
 assert.match(
   html,
@@ -340,11 +366,35 @@ const primaryPrivacyStart = html.indexOf("function recordEasyWhisperDiagnosticEv
 const primaryPrivacyEnd = html.indexOf("\n  function ", primaryPrivacyStart + 1);
 assert.ok(primaryPrivacyStart >= 0 && primaryPrivacyEnd > primaryPrivacyStart);
 const primaryPrivacySource = html.slice(primaryPrivacyStart, primaryPrivacyEnd);
+function extractPageFunction(name, nextName) {
+  const start = html.indexOf(`function ${name}(`);
+  const end = html.indexOf(`function ${nextName}(`, start + 1);
+  assert.ok(start >= 0 && end > start, `missing page helper ${name}`);
+  return html.slice(start, end).trim();
+}
+const pageStackPositions = new Function(
+  `return (${extractPageFunction("rdtProtectStackFramePositions", "rdtRedactFreeformNumericSequences")});`
+)();
+const pageNumericRedactor = new Function(
+  `return (${extractPageFunction("rdtRedactFreeformNumericSequences", "redactEasyWhisperDiagnosticText")});`
+)();
+const pageTextRedactorSource = extractPageFunction("redactEasyWhisperDiagnosticText", "sanitizeEasyWhisperDiagnosticValue");
+const pageTextRedactor = loadFunction(pageTextRedactorSource, {
+  name: "rdtProtectStackFramePositions", value: pageStackPositions
+}, {
+  name: "rdtRedactFreeformNumericSequences", value: pageNumericRedactor
+});
 function makeReceiverSafeText(receiverSource, label) {
-  const match = receiverSource.match(/const safeText=\(value,limit=\d+\)=>\{[\s\S]*?\n\s*\};/);
-  assert.ok(match, `${label} safeText helper must exist`);
-  const expression = match[0].slice("const safeText=".length).replace(/;$/, "").trim();
-  return new Function(`return (${expression});`)();
+  const block = receiverSource.match(/const safeText=\(value,limit=\d+\)=>\{[\s\S]*?\n\s*\};/);
+  if (block) {
+    const expression = block[0].slice("const safeText=".length).replace(/;$/, "").trim();
+    return new Function(`return (${expression});`)();
+  }
+  const expression = receiverSource.match(/const safeText=\(value,limit=\d+\)=>[^;]+;/);
+  assert.ok(expression, `${label} safeText helper must exist`);
+  return loadFunction(expression[0].slice("const safeText=".length).replace(/;$/, "").trim(), {
+    name: "redactEasyWhisperDiagnosticText", value: pageTextRedactor
+  });
 }
 const diagnosticSecretFixture = "GET https://diag.invalid/path?token=url-secret Bearer bearer-secret refresh_token=refresh-secret access_token=access-secret token=standalone-secret api_key=api-secret Authorization: Bearer authorization-secret";
 for (const [label, receiverSource] of [
@@ -353,8 +403,9 @@ for (const [label, receiverSource] of [
 ]) {
   const safeText = makeReceiverSafeText(receiverSource, label);
   const sanitized = safeText(diagnosticSecretFixture, 360);
-  assert.ok(sanitized.includes("[url]"), `${label}: URL must be redacted`);
-  assert.ok(sanitized.includes("[redacted]"), `${label}: redaction marker must exist`);
+  const urlMarker = label === "primary" ? "[URL REDACTED]" : "[url]";
+  assert.ok(sanitized.includes(urlMarker), `${label}: URL must be redacted`);
+  assert.ok(/\[(?:REDACTED|redacted)\]/.test(sanitized), `${label}: redaction marker must exist`);
   for (const secret of [
     "url-secret",
     "bearer-secret",

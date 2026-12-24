@@ -27,9 +27,9 @@ const legacyLoader =
 const legacyBinary =
   'const RDT_COMPAT_ORT_WASM_BINARY = new URL("legacy/ort-wasm.wasm", RDT_OFFLINE_RUNTIME_ROOT).href;';
 
-const expectedWorkerVersion =
-  "2026-12-21-v64-r99-local-origin-download-guard";
-
+const workerVersion = source.match(/const WORKER_VERSION = "([^"]+)";/);
+assert.ok(workerVersion, "paired worker must declare WORKER_VERSION");
+const expectedWorkerVersion = workerVersion[1];
 const expectedWorkerUrl = "worker.js?v=" + expectedWorkerVersion;
 
 const expectedBuildIdentity = /dev13-alpha-r99-[A-Za-z0-9._-]+/;
@@ -76,11 +76,9 @@ assert.ok(source.includes("env.allowRemoteModels = true;"));
 assert.ok(source.includes("env.useBrowserCache = true;"));
 assert.ok(source.includes("env.useWasmCache = true;"));
 
-const workerVersion = source.match(/const WORKER_VERSION = "([^"]+)";/);
-assert.ok(workerVersion);
-assert.equal(workerVersion[1], expectedWorkerVersion);
+assert.ok(source.includes(`const WORKER_VERSION = "${expectedWorkerVersion}";`));
 
-assert.equal(occurrences(html, `new Worker("${expectedWorkerUrl}"`), 3,
+assert.equal(occurrences(html, `new Worker("${expectedWorkerUrl}`), 3,
   "All three app/benchmark worker constructors must use the versioned URL.");
 
 assert.equal(html.includes('new Worker("worker.js",'), false,

@@ -12,3 +12,6 @@ scripts/
 **/*.md
 *.backup*
 **/*.backup*
+
+# Local pre-patch snapshots are not deployable website assets.
+/build/

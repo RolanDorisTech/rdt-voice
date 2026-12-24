@@ -18,7 +18,7 @@ if not root.is_dir():
     raise SystemExit(f"FAIL: site directory missing: {root}")
 
 EXCLUDED_DIRS = {
-    ".git", "node_modules", "__pycache__", ".cache",
+    ".git", "node_modules", "__pycache__", ".cache", ".wrangler", "build",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", "__MACOSX",
 }
 EXCLUDED_SUFFIXES = (

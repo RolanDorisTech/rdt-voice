@@ -7,6 +7,32 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { stagePagesSite } = require("./stage-rdt-voice-pages.cjs");
 
+// The source-to-site sync and site validator must use the same local-artifact
+// exclusions as the explicit production artifact stager. The fixture below
+// separately proves these trees are absent from the actual published artifact.
+const syncScript = fs.readFileSync(
+  path.join(__dirname, "sync-rdt-voice-site.sh"), "utf8"
+);
+const validatorScript = fs.readFileSync(
+  path.join(__dirname, "validate-rdt-voice-pages.py"), "utf8"
+);
+for (const directory of [".wrangler", "build"]) {
+  assert.match(
+    syncScript,
+    new RegExp(`\"${directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\"`),
+    `sync inventory excludes ${directory}`
+  );
+  assert.ok(
+    syncScript.includes(`--exclude='${directory}/'`),
+    `rsync excludes ${directory}`
+  );
+  assert.match(
+    validatorScript,
+    new RegExp(`\"${directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\"`),
+    `site validator rejects ${directory} as an excluded entry`
+  );
+}
+
 const ROOT_FILES = [
   "_headers",
   "index.html",

@@ -73,21 +73,78 @@ if (
     raise SystemExit("FAIL: expected 26 matching dictionary/pattern pairs.")
 
 locale_key_counts = []
+pattern_entry_counts = {}
+pattern_contracts = {}
+
+def pattern_json_shape(value):
+    """Describe JSON structure without comparing translated leaf values."""
+    if isinstance(value, dict):
+        if not all(isinstance(key, str) for key in value):
+            raise SystemExit("FAIL: pattern object has a non-string key.")
+        return (
+            "object",
+            tuple(
+                (key, pattern_json_shape(value[key]))
+                for key in sorted(value)
+            ),
+        )
+    if isinstance(value, list):
+        return ("array", tuple(pattern_json_shape(item) for item in value))
+    if value is None:
+        return ("null",)
+    if isinstance(value, bool):
+        return ("boolean",)
+    if isinstance(value, (int, float)):
+        return ("number",)
+    if isinstance(value, str):
+        return ("string",)
+    raise SystemExit(
+        f"FAIL: unsupported pattern JSON value: {type(value).__name__}"
+    )
+
+
+
+if "en" not in dictionaries or "en" not in patterns:
+    raise SystemExit("FAIL: canonical English dictionary/pattern pair is missing.")
+
 for code in sorted(dictionaries):
     try:
         dictionary = json.loads(dictionaries[code].read_text(encoding="utf-8"))
         pattern_list = json.loads(patterns[code].read_text(encoding="utf-8"))
     except Exception as exc:
         raise SystemExit(f"FAIL: locale JSON {code}: {exc}")
+
     if not isinstance(dictionary, dict) or not dictionary:
         raise SystemExit(f"FAIL: invalid or empty dictionary: {code}")
+
+    if not isinstance(pattern_list, list) or not pattern_list:
+        raise SystemExit(f"FAIL: pattern JSON is not a non-empty array: {code}")
+
     locale_key_counts.append(len(dictionary))
-    if not isinstance(pattern_list, list):
-        raise SystemExit(f"FAIL: pattern JSON is not an array: {code}")
+    pattern_entry_counts[code] = len(pattern_list)
+
+    pattern_contracts[code] = pattern_json_shape(pattern_list)
 
 if len(set(locale_key_counts)) != 1:
     raise SystemExit("FAIL: locale dictionaries have inconsistent key counts.")
+
+if len(set(pattern_entry_counts.values())) != 1:
+    raise SystemExit(
+        f"FAIL: locale pattern arrays have inconsistent entry counts: "
+        f"{pattern_entry_counts}"
+    )
+
+reference_contract = pattern_contracts["en"]
+
+for code, contract in sorted(pattern_contracts.items()):
+    if contract != reference_contract:
+        raise SystemExit(
+            f"FAIL: locale pattern structure, IDs, field sets, order, or "
+            f"regex definitions differ from English: {code}"
+        )
+
 locale_key_count = locale_key_counts[0]
+pattern_entry_count = pattern_entry_counts["en"]
 
 manifest = json.loads((root / "models.manifest.json").read_text(encoding="utf-8"))
 if not isinstance(manifest, (dict, list)):
@@ -182,5 +239,6 @@ for item in parser.items:
 
 print("PASS: required files and model manifest")
 print(f"PASS: 26 dictionaries and 26 pattern arrays; {locale_key_count:,} matching keys each")
+print(f"PASS: {pattern_entry_count} pattern entries with matching fields, IDs, order, and regex definitions across all locales")
 print(f"PASS: {checked} external JavaScript files and six inline scripts")
 print("PASS: inline registration parity, versioned COI handshake and six CSP hashes")

@@ -43,7 +43,7 @@ Click either image below to try the live browser demo:
 
 No account is required. No RDT-operated audio-transcription service is required. The browser UI has no build step. The included Python backend is an optional, separate process for Apple Silicon Macs.
 
-> **Current published browser build:** **Build R99** (product version `0.2.0-dev.13`; canonical Alpha HTML source identity `dev13-alpha-r99-v66-arm32-tiny-final-cache-diagnostics-20261221-014424-cbb1e5296d`; model-download worker revision `2026-12-21-v64-r99-local-origin-download-guard`). **Release:** [RDT Voice v0.2.0-dev.13 — Build R99](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-voice-v0.2.0-dev.13) · [Release notes](docs/RELEASES.md). This is a development prerelease, not a stable release.
+> **Current published browser build:** **Build R99 / HTML V70** (product version `0.2.0-dev.13`; canonical Alpha HTML source identity `dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270`; model-download worker revision `2026-12-21-v64-r99-local-origin-download-guard`). **Release:** [RDT Voice v0.2.0-dev.13 — Build R99](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-voice-v0.2.0-dev.13) · [Release notes](docs/RELEASES.md). This is a development prerelease, not a stable release.
 
 > **Model-download behavior:** The v64 worker applies the remote Hugging Face download-origin policy and skips the isolated remote decoder diagnostic probe on untrusted origins. Cached local inference, supported local-backend transports, and supported HTTPS Tailscale access remain available.
 

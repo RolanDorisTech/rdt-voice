@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.13</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-kHWltebBgCboAUnVVWdQQHL/W6DSC1tzLyPZKSqWfHk=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-tFkI1ZsAp3wYooedhbz3u3nEzXXlr2nDghUs9whQed4=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -25877,7 +25877,7 @@ React.createElement("div", {style:{marginTop:"10px", fontSize:"10px", opacity:0.
             summary
         )
     );
-})(confirm.desc, confirm.summary, confirm.action === "enableRdtAutoClearAll" || confirm.action === "hushAutoClearReminder")
+})(confirm.desc, confirm.summary, confirm.action === "enableRdtAutoClearAll" || confirm.action === "hushAutoClearReminder" || confirm.action === "deleteBackendRecordings")
     )),
                           confirm.action === "enableRdtAutoClearAll" && null,
                           confirm.action === "deleteAll" && React.createElement("div", {className:"mt-3 rounded-lg border border-[#333] bg-[#171717] p-3"},

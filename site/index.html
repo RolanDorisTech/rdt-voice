@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.13</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-6Jizqv20RpO4/iPLGZZSvM2R716Hv0FkbJPxpcTZZ8U=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-1Mom2zNAr0qIt7F0q4Di0WAIAPIaKwsDl38Xp+dZK3M=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -7770,7 +7770,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7");
+console.info("[RDT Voice] HTML build: dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-013439-3b17de3623");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -22189,7 +22189,7 @@ setEasyDownloadModelId(modelId);
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-013439-3b17de3623",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
@@ -23861,15 +23861,20 @@ setEasyDownloadModelId(modelId);
                 const orig = btn.textContent;
                 btn.textContent = "CHECKING\u2026";
                 try{
+                  const updateTimeoutMs = 20000;
                   const ctrl = new AbortController();
-                  const to = setTimeout(()=>ctrl.abort(), 8000);
-                  const r = await fetch("https://api.github.com/repos/RolanDorisTech/rdt-voice/releases/latest",{
-                    headers:{"Accept":"application/vnd.github+json"},
-                    signal: ctrl.signal
-                  });
-                  clearTimeout(to);
+                  const to = setTimeout(()=>ctrl.abort(), updateTimeoutMs);
+                  let r, j;
+                  try{
+                    r = await fetch("https://api.github.com/repos/RolanDorisTech/rdt-voice/releases/latest",{
+                      headers:{"Accept":"application/vnd.github+json"},
+                      signal: ctrl.signal
+                    });
+                    if(r.ok) j = await r.json();
+                  }finally{
+                    clearTimeout(to);
+                  }
                   if(!r.ok){ setUpdateInfo({kind:"error", msg:"HTTP "+r.status}); return; }
-                  const j = await r.json();
                   const latestTag = String(j.tag_name||"").trim();
                   // Release labels may be tagged as "voice-v0.1-alpha.1". Preserve
                   // the exact tag for display, but normalize prefixes for comparison.
@@ -25270,7 +25275,7 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     captureDiagnostics:{schema:"rdt-capture-events-v1",eventCount:captureEvents.length,maxEvents:120,events:captureEvents,summary:captureEventCounts,
                       privacy:{rawAudioIncluded:false,pcmSamplesIncluded:false,transcriptIncluded:false,deviceIdentifiersIncluded:false,trackLabelsIncluded:false}},
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],hushModeEnabled:rdtIsHushMode(),hushBackendStatus:String(hushBackendStatus||"unknown"),modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-013439-3b17de3623",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],hushModeEnabled:rdtIsHushMode(),hushBackendStatus:String(hushBackendStatus||"unknown"),modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
                     loadUi:{modelId:easyDownloadModelId||null,status:String(easyDownloadStatus||"idle"),phase:String(easyDownloadPhase||"idle"),progressPct:Number.isFinite(Number(easyDownloadPct))?Math.max(0,Math.min(100,Number(easyDownloadPct))):null,loadedBytes:Number.isFinite(Number(easyDownloadLoadedBytes))?Number(easyDownloadLoadedBytes):null,totalBytes:Number.isFinite(Number(easyDownloadTotalBytes))?Number(easyDownloadTotalBytes):null,stalled:!!easyDownloadStalled,elapsedSeconds:Number(easyDownloadElapsedSeconds)||0,slowDeviceProfile:!!(easyDownloadModelId==="onnx-community/whisper-tiny" && rdtShouldUseExtendedTinyValidationTimeout(easyDownloadModelId,easyWhisperDeviceForModel(easyDownloadModelId))),errorPresent:!!easyDownloadError},
                     loadAttempts:easyLoadHistoryRef.current.snapshot(),
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
@@ -25988,8 +25993,8 @@ React.createElement("div", {className:"rdt-up-current-version mono",role:"note",
                                  ),
 React.createElement("div", {className:"rdt-up-html-build mono",role:"note",style:{marginTop:"10px",padding:"8px 10px",borderRadius:"8px",background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",fontSize:"10px",lineHeight:"1.55",color:"#B7C7D2",overflowWrap:"anywhere"}},
     React.createElement("div", {className:"opacity-55 tracking-widest font-bold",style:{fontSize:"9px"}},tr("HTML BUILD")),
-    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7"),
-    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 25, 2026 · 12:51:31 AM CT")
+    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-013439-3b17de3623"),
+    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 25, 2026 · 1:34:39 AM CT")
   ),
 updateInfo.kind === "behind" && React.createElement("div", {className:"rdt-up-body"},
                                    React.createElement("div", {style:{marginTop:"8px",lineHeight:"1.5"}}, "A newer release is available:"),
@@ -26129,7 +26134,7 @@ React.createElement("div", {style:{marginTop:"10px", fontSize:"10px", opacity:0.
                             React.createElement("span", null,tr("Never show this reminder again (re-enable in Settings → Privacy)"))
                           ),
                           confirm.action === "deleteAll" && React.createElement("label", {
-                            className:"flex items-start gap-2.5 mt-4 p-3 rounded-xl cursor-pointer",
+                            className:"flex items-start gap-2.5 mt-3 p-3 rounded-xl cursor-pointer",
                             style:{ background: "#1A1A1A", border: "1px solid " + (deleteAllIncludeModels ? "rgba(255,77,77,0.55)" : "#333"), transition:"border-color .2s ease" }
                           },
                             React.createElement("input", {

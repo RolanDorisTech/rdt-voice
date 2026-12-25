@@ -421,15 +421,43 @@ def run_json(gh: str, root: Path, args: list[str]) -> Any:
     )
     if result.returncode:
         raise DispatchError(
-            f"gh {' '.join(args[:5])} failed:\n{result.stderr[-2000:]}"
+            f"gh {' '.join(args[:5])} failed:\n"
+            f"{result.stderr[-1600:]}"
         )
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as exc:
+        stdout_preview = result.stdout[:500].replace("\n", "\\n")
+        stderr_preview = result.stderr[:500].replace("\n", "\\n")
         raise DispatchError(
-            f"GitHub CLI returned invalid JSON for: {' '.join(args[:4])}"
+            f"GitHub CLI returned invalid JSON for: {' '.join(args[:4])}; "
+            f"stdout={stdout_preview!r}; stderr={stderr_preview!r}"
         ) from exc
 
+
+def filter_workflow_runs(
+    payload: Any, workflow: str, branch: str
+) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict):
+        raise DispatchError("Actions API response is not a JSON object.")
+    rows = payload.get("workflow_runs")
+    if not isinstance(rows, list):
+        raise DispatchError(
+            "Actions API response is missing its workflow_runs array."
+        )
+
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("path") != workflow:
+            continue
+        if row.get("head_branch") != branch:
+            continue
+        if row.get("event") != "workflow_dispatch":
+            continue
+        result.append(row)
+    return result
 
 def gh_text(gh: str, root: Path, args: list[str]) -> str:
     result = subprocess.run(
@@ -442,14 +470,21 @@ def gh_text(gh: str, root: Path, args: list[str]) -> str:
     return result.stdout.strip()
 
 
-def run_rows(gh: str, root: Path, workflow: str, branch: str) -> list[dict[str, Any]]:
-    return run_json(gh, root, [
-        "run", "list", "--repo", REPO,
-        "--workflow", workflow, "--branch", branch,
-        "--limit", "50",
-        "--json", "databaseId,headSha,headBranch,event,url",
+def run_rows(
+    gh: str, root: Path, workflow: str, branch: str
+) -> list[dict[str, Any]]:
+    # Use the REST endpoint for a specific workflow file. This avoids
+    # depending on gh run list's CLI JSON formatting and --workflow parsing.
+    workflow_file = Path(workflow).name
+    payload = run_json(gh, root, [
+        "api",
+        f"repos/{REPO}/actions/workflows/{workflow_file}/runs",
+        "-X", "GET",
+        "-f", f"branch={branch}",
+        "-f", "event=workflow_dispatch",
+        "-F", "per_page=100",
     ])
-
+    return filter_workflow_runs(payload, workflow, branch)
 
 def register_run(
     gh: str,

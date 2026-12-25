@@ -102,6 +102,60 @@ class FourTargetDispatcherContractTests(unittest.TestCase):
             "x64",
         )
 
+    def test_actions_api_filters_exact_workflow_branch_and_event(self):
+        payload = {
+            "workflow_runs": [
+                {
+                    "id": 101,
+                    "path": ".github/workflows/linux-native-qualification.yml",
+                    "head_branch": "feature/dev13",
+                    "event": "workflow_dispatch",
+                },
+                {
+                    "id": 102,
+                    "path": ".github/workflows/windows-x64-installer.yml",
+                    "head_branch": "feature/dev13",
+                    "event": "workflow_dispatch",
+                },
+                {
+                    "id": 103,
+                    "path": ".github/workflows/linux-native-qualification.yml",
+                    "head_branch": "another-branch",
+                    "event": "workflow_dispatch",
+                },
+                {
+                    "id": 104,
+                    "path": ".github/workflows/linux-native-qualification.yml",
+                    "head_branch": "feature/dev13",
+                    "event": "push",
+                },
+            ]
+        }
+        result = dispatch.filter_workflow_runs(
+            payload,
+            ".github/workflows/linux-native-qualification.yml",
+            "feature/dev13",
+        )
+        self.assertEqual([row["id"] for row in result], [101])
+
+    def test_actions_api_empty_workflow_runs_is_valid(self):
+        self.assertEqual(
+            dispatch.filter_workflow_runs(
+                {"workflow_runs": []},
+                ".github/workflows/windows-arm64-installer.yml",
+                "feature/dev13",
+            ),
+            [],
+        )
+
+    def test_actions_api_rejects_missing_workflow_runs_array(self):
+        with self.assertRaises(dispatch.DispatchError):
+            dispatch.filter_workflow_runs(
+                {"total_count": 0},
+                ".github/workflows/windows-arm64-installer.yml",
+                "feature/dev13",
+            )
+
     def test_ambiguous_linux_selector_fails_closed(self):
         with self.assertRaises(dispatch.DispatchError):
             dispatch.find_linux_arch_selector({

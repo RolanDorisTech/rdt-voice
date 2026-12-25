@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dev13_four_target_dispatch as dispatch
+
+
+class FourTargetDispatcherContractTests(unittest.TestCase):
+    def test_linux_choice_selector_distinguishes_both_architectures(self):
+        schema = {
+            "linux_architecture": {
+                "type": "choice",
+                "options": ["linux-arm64-sbsa", "linux-x86_64"],
+            }
+        }
+        selector = dispatch.find_linux_arch_selector(schema)
+        self.assertEqual(selector["kind"], "choice")
+        self.assertEqual(
+            dispatch.choose_arch_option(selector["options"], "arm64"),
+            "linux-arm64-sbsa",
+        )
+        self.assertEqual(
+            dispatch.choose_arch_option(selector["options"], "x64"),
+            "linux-x86_64",
+        )
+
+    def test_linux_boolean_pair_runs_only_selected_architecture(self):
+        schema = {
+            "run_linux_arm64": {"type": "boolean"},
+            "run_linux_x64": {"type": "boolean"},
+        }
+        selector = dispatch.find_linux_arch_selector(schema)
+        arm = dispatch.build_dispatch_values(
+            schema, "linux-arm64", "arm64", selector
+        )
+        x64 = dispatch.build_dispatch_values(
+            schema, "linux-x64", "x64", selector
+        )
+        self.assertEqual(arm, {
+            "run_linux_arm64": "true",
+            "run_linux_x64": "false",
+        })
+        self.assertEqual(x64, {
+            "run_linux_arm64": "false",
+            "run_linux_x64": "true",
+        })
+
+    def test_reuse_policy_overrides_unsafe_defaults(self):
+        schema = {
+            "reuse_only": {"type": "boolean", "default": "false"},
+            "allow_arm64_cuda_worker_build": {
+                "type": "boolean", "default": "true"
+            },
+            "require_worker_component_cache_hits": {
+                "type": "boolean", "default": "false"
+            },
+        }
+        values = dispatch.build_dispatch_values(
+            schema, "windows-arm64", None, None
+        )
+        self.assertEqual(values["reuse_only"], "true")
+        self.assertEqual(values["allow_arm64_cuda_worker_build"], "false")
+        self.assertEqual(values["require_worker_component_cache_hits"], "true")
+
+    def test_github_expression_resolves_input_before_fallback(self):
+        schemas = {
+            "allow_arm64_cuda_worker_build": {"default": "true"}
+        }
+        result = dispatch.resolve_expression(
+            "${{ inputs.allow_arm64_cuda_worker_build || 'false' }}",
+            {"allow_arm64_cuda_worker_build": "false"},
+            schemas,
+        )
+        self.assertEqual(result, "false")
+
+    def test_github_expression_uses_false_fallback_when_input_absent(self):
+        result = dispatch.resolve_expression(
+            "${{ inputs.allow_arm64_cuda_worker_build || false }}",
+            {},
+            {},
+        )
+        self.assertEqual(result, "false")
+
+    def test_arch_class_recognizes_prefixed_input_names(self):
+        self.assertEqual(
+            dispatch.arch_class("run_linux_arm64"),
+            "arm64",
+        )
+        self.assertEqual(
+            dispatch.arch_class("run_linux_x64"),
+            "x64",
+        )
+        self.assertEqual(
+            dispatch.arch_class("build_target_linux_aarch64"),
+            "arm64",
+        )
+        self.assertEqual(
+            dispatch.arch_class("build_target_linux_amd64"),
+            "x64",
+        )
+
+    def test_ambiguous_linux_selector_fails_closed(self):
+        with self.assertRaises(dispatch.DispatchError):
+            dispatch.find_linux_arch_selector({
+                "linux_architecture": {
+                    "type": "choice",
+                    "options": ["arm64", "x64"],
+                },
+                "target_arch": {
+                    "type": "choice",
+                    "options": ["arm64", "x64"],
+                },
+            })
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

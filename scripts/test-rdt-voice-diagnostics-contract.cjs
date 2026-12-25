@@ -301,7 +301,23 @@ assert.equal(
 );
 assert.match(
   html,
-  /privacy:\{audioIncluded:false,transcriptIncluded:false,authenticationValuesIncluded:false,completePageUrlIncluded:false\}/
+  /privacy:\{audioIncluded:false,transcriptIncluded:false,authenticationValuesIncluded:false,completePageUrlIncluded:false,\s*captureDiagnosticsIncluded:true,captureAudioIncluded:false,capturePcmSamplesIncluded:false,captureTranscriptIncluded:false,\s*captureDeviceIdentifiersIncluded:false,captureTrackLabelsIncluded:false\}/,
+  "the report must preserve baseline privacy and explicitly exclude audio, PCM samples, transcripts and identifying fields"
+);
+assert.match(
+  html,
+  /captureDiagnostics:\{schema:"rdt-capture-events-v1",eventCount:captureEvents.length,maxEvents:120,events:captureEvents,summary:captureEventCounts,\s*privacy:\{rawAudioIncluded:false,pcmSamplesIncluded:false,transcriptIncluded:false,deviceIdentifiersIncluded:false,trackLabelsIncluded:false\}\}/,
+  "capture diagnostics must explicitly exclude raw audio, PCM samples, transcripts, device identifiers and track labels"
+);
+assert.match(
+  html,
+  /const captureEvents=rdtCaptureDiagEventsRef\.current\.slice\(-120\)/,
+  "capture diagnostics export must be bounded to the latest 120 events"
+);
+assert.match(
+  html,
+  /rdtCaptureDiagEventsRef\.current\.push\(row\)/,
+  "capture events must pass through the sanitized event recorder"
 );
 
 // Exercise the isolated benchmark-worker diagnostic receiver.

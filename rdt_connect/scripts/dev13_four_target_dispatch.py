@@ -415,6 +415,16 @@ def discover(root: Path) -> list[dict[str, Any]]:
     return plans
 
 
+ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))"
+)
+
+
+def strip_terminal_escapes(value: str) -> str:
+    """Remove ANSI CSI/OSC terminal formatting before machine parsing."""
+    return ANSI_ESCAPE_RE.sub("", value)
+
+
 def run_json(gh: str, root: Path, args: list[str]) -> Any:
     result = subprocess.run(
         [gh, *args], cwd=root, text=True, capture_output=True
@@ -425,10 +435,11 @@ def run_json(gh: str, root: Path, args: list[str]) -> Any:
             f"{result.stderr[-1600:]}"
         )
     try:
-        return json.loads(result.stdout)
+        clean_stdout = strip_terminal_escapes(result.stdout)
+        return json.loads(clean_stdout)
     except json.JSONDecodeError as exc:
-        stdout_preview = result.stdout[:500].replace("\n", "\\n")
-        stderr_preview = result.stderr[:500].replace("\n", "\\n")
+        stdout_preview = strip_terminal_escapes(result.stdout)[:500].replace("\n", "\\n")
+        stderr_preview = strip_terminal_escapes(result.stderr)[:500].replace("\n", "\\n")
         raise DispatchError(
             f"GitHub CLI returned invalid JSON for: {' '.join(args[:4])}; "
             f"stdout={stdout_preview!r}; stderr={stderr_preview!r}"

@@ -138,6 +138,21 @@ class FourTargetDispatcherContractTests(unittest.TestCase):
         )
         self.assertEqual([row["id"] for row in result], [101])
 
+    def test_json_parser_strips_forced_terminal_color_sequences(self):
+        decorated = (
+            "\x1b[1;37m{\x1b[m\n"
+            '  \x1b[1;34m"total_count"\x1b[m\x1b[1;37m:\x1b[m 0,\n'
+            '  \x1b[1;34m"workflow_runs"\x1b[m\x1b[1;37m:\x1b[m '
+            "\x1b[1;37m[\x1b[m]\n"
+            "\x1b[1;37m}\x1b[m\n"
+        )
+        clean = dispatch.strip_terminal_escapes(decorated)
+        self.assertEqual(
+            clean,
+            '{\n  "total_count": 0,\n  "workflow_runs": []\n}\n',
+        )
+        self.assertNotIn("\x1b", clean)
+
     def test_actions_api_empty_workflow_runs_is_valid(self):
         self.assertEqual(
             dispatch.filter_workflow_runs(

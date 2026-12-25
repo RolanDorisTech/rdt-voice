@@ -146,9 +146,8 @@
     "assets/rdt-voice-ui.png": "dbdf9559025e69e45c0e57311914ed37e36ceb8f965a16fe2a58ae1409d2d461",
     "assets/rdt_logo_BIG_yellow_halo_trans_bg.png": "02a6425f42de6d24a51bf174a434ae541542db370ccaf68dcd687d22d1badd26"
   },
-  "file_count": 84,
+  "file_count": 81,
   "files": {
-    ".assetsignore": "768cf160998fa8196c8e010355725dcc590cac7bca8c8238f88ef7db5d1049cc",
     "_headers": "401cee68df5967f0aa509a1b978a83f06e8e830deca1433964703e7a1ac2c646",
     "assets/RDT_Connect_Installation_Guide.png": "380c8cd5f179b65830338c01804e6186a57cade3d99c0e361568eb142c4d3012",
     "assets/logo.png": "7716e498ccc1e25719db1df34f8fb1d909595b53112d41d970a59f377b4f2128",
@@ -169,7 +168,6 @@
     "assets/rdt-voice-ui.png": "dbdf9559025e69e45c0e57311914ed37e36ceb8f965a16fe2a58ae1409d2d461",
     "assets/rdt_logo_BIG_yellow_halo_trans_bg.png": "02a6425f42de6d24a51bf174a434ae541542db370ccaf68dcd687d22d1badd26",
     "index.html": "7ceee9cd0b3b885870ea2fdbb7032aa8cf501cebbfaed5d95f7ed308deccd7b9",
-    "index.html.orig": "27f4b2116e9c792489a16df71ba8b42ef45257ece26be5e25ceac490487a68c9",
     "locales/ar.json": "1d1b303ec8bb5363b686a6f8e037f7ec8628496fa3474bdc91a9b2e32d41a0d5",
     "locales/ar.patterns.json": "a83b237b2820cee945b9821bc063323a1039b603f4d73683222efc0f9a106304",
     "locales/cs.json": "1f2727196286072188c8e15f44a6c351091d49eb0d3fc8114278be1b44e1a7ff",
@@ -229,7 +227,6 @@
     "rdt-easywhisper-benchmark-core.js": "3bc7b27b3b875b30b66de2dfd2ed2d373f1c00b812c7c546777f060b2a52effa",
     "rdt-easywhisper-compat-sequential-r71.min.js": "fa4920ab9a38da96ace2e08d2c0e36d9bf936787c4782308237ff1f6b79f3b3c",
     "rdt-easywhisper-decoder-probe-worker.js": "da788a4254ece1f6033eb1fcf4d4ee320fb8653f81eb98db20912616b3987caa",
-    "runtime-assets.manifest.json": "1166f4adcc863821f634567930da56cb55ec0065c599b39cd7279ba210dd83c0",
     "transformers-compat-r60.min.js": "6d9e58d06bfd6fcf9ff2fede232989fd370ac4d698dba5f4146c9e2a35a014b1",
     "worker.js": "69c589de062f3830940441e888b8208332666b45966e8bd6f8d92ad76216f675"
   },

@@ -65,6 +65,65 @@ class EmbeddedVoiceResourceGeneratorTests(unittest.TestCase):
             self.assertEqual(attributes[(path, "text")], "unset", path)
             self.assertEqual(attributes[(path, "eol")], "unspecified", path)
 
+    def test_final_embedded_inventory_excludes_source_metadata_and_backups(self):
+        import json
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[3]
+        manifest_path = (
+            repo / "rdt_connect/src-tauri/resources/rdt_voice_web_manifest.json"
+        )
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        files = manifest["files"]
+
+        self.assertEqual(manifest["file_count"], 81)
+        self.assertEqual(len(files), 81)
+        self.assertNotIn(".assetsignore", files)
+        self.assertNotIn("index.html.orig", files)
+        self.assertNotIn("runtime-assets.manifest.json", files)
+
+        alpha = manifest["alpha_source_files"]
+        support = manifest["connect_support_files"]
+        self.assertEqual(len(alpha), 65)
+        self.assertEqual(len(support), 7)
+        self.assertEqual(
+            sum(
+                name.startswith("locales/") and name.lower().endswith(".json")
+                for name in alpha
+            ),
+            52,
+        )
+
+    def test_generator_excludes_only_the_windows_platform_badge(self):
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[3]
+        generator_path = repo / "rdt_connect/scripts/generate-embedded-rdt-voice.py"
+        spec = importlib.util.spec_from_file_location(
+            "rdt_connect_resource_generator_test", generator_path
+        )
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "assets"
+            destination = Path(temporary) / "embedded-assets"
+            badges = root / "badges"
+            badges.mkdir(parents=True)
+
+            (root / "logo.png").write_bytes(b"logo-fixture")
+            (badges / "windows.svg").write_text("<svg>windows</svg>", encoding="utf-8")
+            (badges / "macos.svg").write_text("<svg>macos</svg>", encoding="utf-8")
+
+            generator.copy_repository_assets(root, destination)
+
+            self.assertEqual((destination / "logo.png").read_bytes(), b"logo-fixture")
+            self.assertTrue((destination / "badges/macos.svg").is_file())
+            self.assertFalse((destination / "badges/windows.svg").exists())
     def test_generator_uses_root_assets_and_pinned_support_map(self):
         self.assertIn('root_assets = repo / "assets"', self.source)
         self.assertIn("connect_support_files", self.source)

@@ -255,7 +255,7 @@ class WindowsVersionStampContractTests(unittest.TestCase):
             r"'--platform', 'windows', '--architecture', 'ARM64', '--marker', '2[A-KM-Z][0-9]{2}'",
         )
         self.assertEqual((connect / "build-id-sequence-linux.txt").read_text(encoding="utf-8").strip(), "4L001")
-        self.assertEqual((connect / "build-id-sequence.txt").read_text(encoding="utf-8").strip(), "1D54")
+        self.assertEqual((connect / "build-id-sequence.txt").read_text(encoding="utf-8").strip(), "1D55")
 
     def test_windows_workflows_stamp_before_native_build(self) -> None:
         workflows = [

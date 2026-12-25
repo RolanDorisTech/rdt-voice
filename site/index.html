@@ -16,7 +16,7 @@ Built by Rolan & Doris Tech
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>RDT Voice v0.2.0-dev.13</title>
         <meta name="referrer" content="no-referrer">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-tWmjIc6SUhFIe25mETK6JD/SRON1LtHYufaSYRuXgxQ=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wMugwPuhSkbmA0+BH7dS8lhyxoekkR/DNO6/Xm8JBEU=' 'sha256-+BAa1y5b5+2gLbJPM9fxsX3RY8/XKzfoM/zbhkCE440=' 'sha256-CyQHeVNll6eW3399U1Jt/c+8D+qfkoiiOHi/e0MrtbY=' 'sha256-EKA1q/IJOaKWyX7GFOnUaLdj5ROlWLiXE/5N/9MzOKE=' 'sha256-rUiwJz55LMEVnRX95YNDABeHGi37sxuncprnmaKvWio=' 'sha256-6Jizqv20RpO4/iPLGZZSvM2R716Hv0FkbJPxpcTZZ8U=' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: http://127.0.0.1:* http://localhost:* https://*.ts.net:* https://*.tailscale.net:*; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* https://*.ts.net:* https://*.tailscale.net:* blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
             <script>
 /* Registers the RDT Voice COI worker and reloads only after it controls this page.
    Opt out: localStorage rdt_coi_disable = "1". */
@@ -7770,7 +7770,7 @@ const LOGO_DATA_URI_PLACEHOLDER = "data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAG
 </script>
 <!-- RDT:EASYWHISPER:CORE:END -->
 <script>
-console.info("[RDT Voice] HTML build: dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270");
+console.info("[RDT Voice] HTML build: dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7");
 const RDT_CONNECT_EASYWHISPER_DISABLED = (()=>{const m=document.querySelector('meta[name="rdt-connect-offline-easywhisper"]');return !!m && m.getAttribute("content")==="disabled";})();
 // Use the actual visible viewport for the Dev Lab drawer on older mobile browsers
 // where 100dvh is unsupported and 100vh may extend behind browser chrome.
@@ -10474,11 +10474,11 @@ if (easyLoadHistoryRef.current === null) {
   function rdtCaptureDiag(event, detail={}){
     try{
       const row={at:new Date().toISOString(),event:String(event).slice(0,64)};
-      const strings=["mimeType","errorName","reason","decision","backend","errorCategory","recorderState","audioContextState","jobId","hushStatus","hushGateStage","hushCapability"];
-      const numbers=["blobBytes","durationSeconds","chunkCount","totalChunkBytes","chunkBytes","elapsedMs","timerSeconds","decodedSeconds","thresholdSeconds","maxDifferenceSeconds","httpStatus","pollCount","trackSampleRate","trackChannelCount","audioContextSampleRate"];
+      const strings=["mimeType","errorName","reason","decision","backend","errorCategory","recorderState","audioContextState","jobId","hushStatus","hushGateStage","hushCapability","source","trackReadyState","processorType"];
+      const numbers=["blobBytes","durationSeconds","chunkCount","totalChunkBytes","chunkBytes","elapsedMs","timerSeconds","decodedSeconds","thresholdSeconds","maxDifferenceSeconds","httpStatus","pollCount","trackSampleRate","trackChannelCount","audioContextSampleRate","frameLength","inputRateHz","pcmInputBatches","pcmInputValues","afterMs","pcmRms","pcmPeak","sampleCount"];
       strings.forEach(k=>{if(typeof detail[k]==="string")row[k]=detail[k].replace(/[^A-Za-z0-9_.:/+-]/g,"_").slice(0,100);});
       numbers.forEach(k=>{if(typeof detail[k]==="number"&&Number.isFinite(detail[k]))row[k]=detail[k];});
-      ["captureError","suspicious","wouldHaveBlocked","checked","echoCancellation","noiseSuppression","autoGainControl","trackEnabled","trackMuted","hushEnabled","privateModeRequested","privateModeNoSaveAdvertised","hushProofPresent","hushProofMatchesBackend"].forEach(k=>{if(typeof detail[k]==="boolean")row[k]=detail[k];});
+      ["captureError","suspicious","wouldHaveBlocked","checked","echoCancellation","noiseSuppression","autoGainControl","trackEnabled","trackMuted","streamActive","trackLive","audioContextRunning","pcmGraphConnected","recorderRecording","hushEnabled","privateModeRequested","privateModeNoSaveAdvertised","hushProofPresent","hushProofMatchesBackend"].forEach(k=>{if(typeof detail[k]==="boolean")row[k]=detail[k];});
       rdtCaptureDiagEventsRef.current.push(row);
       if(rdtCaptureDiagEventsRef.current.length>120)rdtCaptureDiagEventsRef.current.splice(0,rdtCaptureDiagEventsRef.current.length-120);
     }catch(e){}
@@ -11591,10 +11591,36 @@ if (easyLoadHistoryRef.current === null) {
     try{
       const tr=stream && stream.getAudioTracks && stream.getAudioTracks()[0];
       if(!tr) return;
+      const logTrackState=(event)=>{
+        try{
+          const ctx=audioCtxRef.current;
+          const recorder=recorderRef.current;
+          rdtCaptureDiag(event,{
+            trackReadyState:String(tr.readyState||"unknown"),trackEnabled:tr.enabled!==false,
+            trackMuted:tr.muted===true,trackLive:tr.readyState==="live",streamActive:!!(stream&&stream.active),
+            audioContextState:String(ctx&&ctx.state||"unavailable"),audioContextRunning:!!(ctx&&ctx.state==="running"),
+            recorderState:String(recorder&&recorder.state||"unavailable"),recorderRecording:!!(recorder&&recorder.state==="recording")
+          });
+        }catch(e){}
+      };
+      logTrackState("capture_track_attached");
       const onMute=()=>{
         if(!isRecRef.current || startRef.current!==t0) return;
+        logTrackState("capture_track_muted");
         setError("Microphone input paused — checking the capture…");
         if(micMuteTimerRef.current) clearTimeout(micMuteTimerRef.current);
+        micMuteTimerRef.current=null;
+        // During startup, wait for the browser/OS input source to unmute. The
+        // existing 15-second watchdog remains the hard stop if it never does.
+        if(rdtShouldDeferStartupTrackMute(tr,recordingCaptureStartedRef.current,false)){
+          rdtCaptureDiag("capture_track_mute_startup_grace",{
+            trackReadyState:String(tr.readyState||"unknown"),trackEnabled:tr.enabled!==false,
+            trackMuted:tr.muted===true,trackLive:tr.readyState==="live",streamActive:!!(stream&&stream.active)
+          });
+          return;
+        }
+        // Once capture was established, retain the existing 1.5-second
+        // protection against a microphone that becomes unavailable mid-recording.
         micMuteTimerRef.current=setTimeout(()=>{
           try{
             if(tr.muted || tr.readyState!=="live") failRecording("The microphone input became unavailable during recording.");
@@ -11602,11 +11628,15 @@ if (easyLoadHistoryRef.current === null) {
         },1500);
       };
       const onUnmute=()=>{
+        logTrackState("capture_track_unmuted");
         if(micMuteTimerRef.current) clearTimeout(micMuteTimerRef.current);
         micMuteTimerRef.current=null;
         setError("");
       };
-      const onEnded=()=>failRecording("The microphone connection ended unexpectedly during recording.");
+      const onEnded=()=>{
+        logTrackState("capture_track_ended");
+        failRecording("The microphone connection ended unexpectedly during recording.");
+      };
       tr.addEventListener("mute",onMute);
       tr.addEventListener("unmute",onUnmute);
       tr.addEventListener("ended",onEnded);
@@ -11635,8 +11665,38 @@ if (easyLoadHistoryRef.current === null) {
       setTimeout(()=>{
         if(!isRecRef.current || attempt!==micStartAttemptRef.current) return;
         if(recorderRef.current && recorderRef.current.state==="paused") return;
-        let muted=false; try{ const tr=stream.getAudioTracks()[0]; muted=!tr||tr.muted===true||tr.enabled===false||tr.readyState!=="live"; }catch(e){muted=true;}
-        if(muted) return failRecording("The microphone input became unavailable during recording.");
+        let muted=false; let track=null;
+        try{ track=stream.getAudioTracks()[0]||null; muted=!track||track.muted===true||track.enabled===false||track.readyState!=="live"; }catch(e){muted=true;}
+        const deferStartupMutedTrack=rdtShouldDeferStartupTrackMute(track,recordingCaptureStartedRef.current,stopIfNoBytes);
+        const ctx=audioCtxRef.current;
+        const recorder=recorderRef.current;
+        const diagState=rdtCaptureDiagStateRef.current||{};
+        let reason="capture_ready";
+        let decision="continue";
+        if(!track) reason="track_missing";
+        else if(track.readyState!=="live") reason="track_not_live";
+        else if(track.enabled===false) reason="track_disabled";
+        else if(track.muted===true) reason="track_muted";
+        else if(!recordingCaptureStartedRef.current) reason="capture_not_confirmed";
+        else if(checkBytes&&capturedBytesRef.current<300) reason="recorder_bytes_below_threshold";
+        if(deferStartupMutedTrack) decision="wait_startup_track_mute";
+        else if(muted) decision="stop_unavailable_track";
+        else if(!recordingCaptureStartedRef.current) decision=stopIfNoBytes?"stop_capture_not_ready":"wait_capture_not_ready";
+        else if(checkBytes&&capturedBytesRef.current<300) decision=stopIfNoBytes?"stop_recorder_bytes_below_threshold":"wait_recorder_bytes";
+        rdtCaptureDiag("capture_watchdog_check",{
+          afterMs:Number(afterMs)||0,reason,decision,
+          trackReadyState:String(track&&track.readyState||"missing"),trackEnabled:!!(track&&track.enabled),
+          trackMuted:!!(track&&track.muted),trackLive:!!(track&&track.readyState==="live"),streamActive:!!(stream&&stream.active),
+          audioContextState:String(ctx&&ctx.state||"unavailable"),audioContextRunning:!!(ctx&&ctx.state==="running"),
+          pcmGraphConnected:diagState.pcmGraphConnected===true,processorType:String(diagState.processorType||"unknown"),
+          pcmInputBatches:Number(diagState.pcmInputBatches)||0,pcmInputValues:Number(diagState.pcmInputValues)||0,
+          recorderState:String(recorder&&recorder.state||"unavailable"),recorderRecording:!!(recorder&&recorder.state==="recording")
+        });
+        if(muted && !deferStartupMutedTrack) return failRecording("The microphone input became unavailable during recording.");
+        if(deferStartupMutedTrack){
+          setError(prev=>prev || ("Still waiting for audio from the microphone. Recording is not active yet. "+microphoneRecoveryHint()));
+          return;
+        }
         if(!recordingCaptureStartedRef.current){
           if(stopIfNoBytes) return failRecording("Microphone capture did not become ready within 15 seconds. No recording was started.");
           setError(prev=>prev || ("Still waiting for audio from the microphone. Recording is not active yet. "+microphoneRecoveryHint()));
@@ -11671,16 +11731,41 @@ if (easyLoadHistoryRef.current === null) {
       return !!(track && track.readyState==="live" && track.enabled!==false && track.muted!==true);
     }catch(e){return false;}
   }
-  function rdtCaptureReadinessAllowed(source,state){
-    if(!state || !rdtCaptureTrackIsReady(state.stream)) return false;
+  function rdtCaptureReadinessReason(source,state){
+    if(!state) return "capture_state_missing";
+    const stream=state.stream;
+    if(!stream || !stream.active || typeof stream.getAudioTracks!=="function") return "stream_inactive";
+    let track=null;
+    try{track=stream.getAudioTracks()[0]||null;}catch(e){return "track_state_unavailable";}
+    if(!track) return "track_missing";
+    if(track.readyState!=="live") return "track_not_live";
+    if(track.enabled===false) return "track_disabled";
+    if(track.muted===true) return "track_muted";
     if(source==="pcm-input-frame" || source==="pcm"){
-      return !!(state.audioContext && state.audioContext.state==="running" && state.pcmGraphConnected===true && state.recorder && state.recorder.state==="recording");
+      if(!state.audioContext || state.audioContext.state!=="running") return "audio_context_not_running";
+      if(state.pcmGraphConnected!==true) return "pcm_graph_not_connected";
+      if(!state.recorder) return "recorder_missing";
+      if(state.recorder.state!=="recording") return "recorder_not_recording";
+      return null;
     }
     if(source==="media-recorder-start" || source==="media-recorder-data"){
-      return !!(state.pcmGraphConnected!==true && state.recorder && state.recorder.state==="recording");
+      if(state.pcmGraphConnected===true) return "pcm_graph_connected_fallback_disallowed";
+      if(!state.recorder) return "recorder_missing";
+      if(state.recorder.state!=="recording") return "recorder_not_recording";
+      return null;
     }
-    if(source==="speech-recognition-start") return state.mode==="live";
-    return false;
+    if(source==="speech-recognition-start") return state.mode==="live"?null:"speech_recognition_not_live";
+    return "unknown_capture_source";
+  }
+  function rdtCaptureReadinessAllowed(source,state){
+    return rdtCaptureReadinessReason(source,state)===null;
+  }
+  // A live, enabled track may be temporarily muted while a Windows audio
+  // endpoint finishes opening. Defer only this startup condition; never defer
+  // an ended, disabled, or missing track, an already-started recording, or
+  // the final watchdog decision.
+  function rdtShouldDeferStartupTrackMute(track,captureReady,finalCheck){
+    return !captureReady && !finalCheck && !!track && track.readyState==="live" && track.enabled!==false && track.muted===true;
   }
   async function getMicPermissionState(){
     if(!navigator.permissions?.query) return "unknown";
@@ -17001,6 +17086,7 @@ async function startBatchRec(micStartAttempt){
     let stream = null, ctx = null;
     let pcmCaptureGraph=null;
     let pcmCaptureGraphConnected=false;
+    let captureProcessorType="unavailable";
     try{
       stream = await getOrCreateMicrophoneStream();
       try{ if(window.__rdtMicT&&window.__rdtMicT.gumMs==null) window.__rdtMicT.gumMs=Math.round(performance.now()-window.__rdtMicT.click); }catch(e){}
@@ -17067,9 +17153,29 @@ async function startBatchRec(micStartAttempt){
         try{
           const markRecordingCaptureStarted=(source,capturedAtOverride)=>{
             const activeRecorder=recorderRef.current;
-            if(recordingCaptureStartedRef.current || Number(micStartAttemptRef.current)!==Number(micStartAttempt) || recordingCancelledRef.current || !isRecRef.current || !activeRecorder || activeRecorder.state!=="recording") return false;
-            if(!rdtCaptureReadinessAllowed(source,{stream,audioContext:ctx,pcmGraphConnected:pcmCaptureGraphConnected,recorder:activeRecorder,mode:modeRef.current})) return false;
+            if(recordingCaptureStartedRef.current || Number(micStartAttemptRef.current)!==Number(micStartAttempt) || recordingCancelledRef.current || !isRecRef.current) return false;
+            const captureState={stream,audioContext:ctx,pcmGraphConnected:pcmCaptureGraphConnected,recorder:activeRecorder,mode:modeRef.current};
+            const rejectionReason=rdtCaptureReadinessReason(source,captureState);
+            if(rejectionReason){
+              const diagState=rdtCaptureDiagStateRef.current||(rdtCaptureDiagStateRef.current={});
+              const rejectionKey=String(source)+":"+rejectionReason;
+              if(!diagState.readinessRejections) diagState.readinessRejections=Object.create(null);
+              if(!Object.prototype.hasOwnProperty.call(diagState.readinessRejections,rejectionKey)){
+                diagState.readinessRejections[rejectionKey]=true;
+                const track=stream&&stream.getAudioTracks?stream.getAudioTracks()[0]||null:null;
+                rdtCaptureDiag("capture_readiness_rejected",{
+                  source,reason:rejectionReason,trackReadyState:String(track&&track.readyState||"missing"),
+                  trackEnabled:!!(track&&track.enabled),trackMuted:!!(track&&track.muted),trackLive:!!(track&&track.readyState==="live"),
+                  streamActive:!!(stream&&stream.active),audioContextState:String(ctx&&ctx.state||"unavailable"),
+                  audioContextRunning:!!(ctx&&ctx.state==="running"),pcmGraphConnected:pcmCaptureGraphConnected===true,
+                  processorType:String(captureProcessorType||"unknown"),recorderState:String(activeRecorder&&activeRecorder.state||"unavailable"),
+                  recorderRecording:!!(activeRecorder&&activeRecorder.state==="recording")
+                });
+              }
+              return false;
+            }
             recordingCaptureStartedRef.current=true;
+            rdtCaptureDiag("capture_readiness_accepted",{source,processorType:String(captureProcessorType||"unknown"),pcmGraphConnected:pcmCaptureGraphConnected===true});
             const capturedAt=Number.isFinite(Number(capturedAtOverride))
               ? Number(capturedAtOverride) : Date.now();
             recordingClockStartRef.current=capturedAt;
@@ -17094,6 +17200,23 @@ async function startBatchRec(micStartAttempt){
             try{
               const timing=window.__rdtMicT;
               if(timing && timing.firstPcmBlockMs==null) timing.firstPcmBlockMs=firstBlockMs;
+              const diagState=rdtCaptureDiagStateRef.current||(rdtCaptureDiagStateRef.current={});
+              diagState.pcmInputBatches=(Number(diagState.pcmInputBatches)||0)+1;
+              diagState.pcmInputValues=(Number(diagState.pcmInputValues)||0)+(Number(ch&&ch.length)||0);
+              if(diagState.pcmInputBatches===1){
+                let sumSquares=0; let peak=0;
+                for(let i=0;i<ch.length;i++){
+                  const sample=Number(ch[i])||0;
+                  const magnitude=Math.abs(sample);
+                  if(magnitude>peak) peak=magnitude;
+                  sumSquares+=sample*sample;
+                }
+                const sampleCount=Number(ch.length)||0;
+                rdtCaptureDiag("pcm_input_first_batch",{
+                  frameLength:sampleCount,sampleCount,inputRateHz:Number(ctx&&ctx.sampleRate)||0,
+                  pcmRms:sampleCount?Math.sqrt(sumSquares/sampleCount):0,pcmPeak:peak
+                });
+              }
             }catch(e){}
             markRecordingCaptureStarted("pcm",Date.now()-firstBlockMs);
             pcmTotalSamplesRef.current += pcm.length;
@@ -17117,9 +17240,11 @@ async function startBatchRec(micStartAttempt){
           if(pcmWorkletReadyRef.current && ctx.audioWorklet){
             try{
               proc = new AudioWorkletNode(ctx, "rdt-pcm-capture", {numberOfInputs:1, numberOfOutputs:1, channelCount:1, channelCountMode:"explicit"});
+              captureProcessorType="audio-worklet";
               proc.port.onmessage = (e)=>{
                 const data=e && e.data;
                 if(data && data.type==="capture-ready"){
+                  rdtCaptureDiag("worklet_input_ready",{frameLength:Number(data.frameCount)||0,processorType:captureProcessorType});
                   markRecordingCaptureStarted("pcm-input-frame",Date.now());
                   return;
                 }
@@ -17127,10 +17252,12 @@ async function startBatchRec(micStartAttempt){
               };
             }catch(workletErr){
               console.warn("[PCM] Preloaded AudioWorklet node unavailable; using immediate ScriptProcessor fallback.",workletErr);
+              captureProcessorType="script-processor-fallback";
               proc = ctx.createScriptProcessor(4096, 1, 1);
               proc.onaudioprocess = (e)=>onPcm(e.inputBuffer.getChannelData(0));
             }
           }else{
+            captureProcessorType="script-processor";
             proc = ctx.createScriptProcessor(4096, 1, 1);
             proc.onaudioprocess = (e)=>onPcm(e.inputBuffer.getChannelData(0));
           }
@@ -17146,7 +17273,8 @@ async function startBatchRec(micStartAttempt){
       recorderRef.current=rec;
       recorderErrorRef.current="";
       recorderFirstDataAtRef.current=0;
-      rdtCaptureDiagStateRef.current={startedAt:Date.now(),chunkCount:0,totalBytes:0,mimeType:rec.mimeType||mime||"unknown"};
+      rdtCaptureDiagStateRef.current={startedAt:Date.now(),chunkCount:0,totalBytes:0,mimeType:rec.mimeType||mime||"unknown",
+        pcmInputBatches:0,pcmInputValues:0,readinessRejections:Object.create(null),processorType:String(captureProcessorType||"unavailable"),pcmGraphConnected:false};
       let captureTrackSettings={};
       try{ const captureTrack=stream.getAudioTracks()[0]; if(captureTrack&&typeof captureTrack.getSettings==="function") captureTrackSettings=captureTrack.getSettings()||{}; }catch(e){}
       const captureTrack=stream.getAudioTracks()[0]||null;
@@ -17158,8 +17286,9 @@ async function startBatchRec(micStartAttempt){
         echoCancellation:typeof captureTrackSettings.echoCancellation==="boolean"?captureTrackSettings.echoCancellation:undefined,
         noiseSuppression:typeof captureTrackSettings.noiseSuppression==="boolean"?captureTrackSettings.noiseSuppression:undefined,
         autoGainControl:typeof captureTrackSettings.autoGainControl==="boolean"?captureTrackSettings.autoGainControl:undefined,
-        trackEnabled:!!(captureTrack&&captureTrack.enabled),
-        trackMuted:!!(captureTrack&&captureTrack.muted)
+        trackEnabled:!!(captureTrack&&captureTrack.enabled),trackMuted:!!(captureTrack&&captureTrack.muted),
+        trackReadyState:String(captureTrack&&captureTrack.readyState||"missing"),trackLive:!!(captureTrack&&captureTrack.readyState==="live"),
+        streamActive:!!(stream&&stream.active),processorType:String(captureProcessorType||"unknown"),pcmGraphConnected:false
       });
       transcriptionOutcomeRef.current={ok:false};
       rec.onstart=()=>{
@@ -17237,6 +17366,9 @@ async function startBatchRec(micStartAttempt){
         const captureDiagState=rdtCaptureDiagStateRef.current||{};
         rdtCaptureDiag("recorder_stopped",{blobBytes:blob.size,durationSeconds:dur,
           chunkCount:captureDiagState.chunkCount||0,totalChunkBytes:captureDiagState.totalBytes||0,
+          pcmInputBatches:Number(captureDiagState.pcmInputBatches)||0,pcmInputValues:Number(captureDiagState.pcmInputValues)||0,
+          processorType:String(captureDiagState.processorType||"unknown"),pcmGraphConnected:captureDiagState.pcmGraphConnected===true,
+          audioContextState:String(audioCtxRef.current&&audioCtxRef.current.state||"unavailable"),
           mimeType:rec.mimeType||captureDiagState.mimeType||"unknown",captureError:!!captureError,
           errorName:captureError||"",elapsedMs:captureDiagState.startedAt?Date.now()-captureDiagState.startedAt:0});
         detachCaptureTrackWatchers(stream);
@@ -17367,7 +17499,10 @@ async function startBatchRec(micStartAttempt){
           pcmCaptureGraph.processor.connect(pcmCaptureGraph.silentGain);
           pcmCaptureGraph.silentGain.connect(ctx.destination);
           pcmCaptureGraphConnected=true;
+          if(rdtCaptureDiagStateRef.current) rdtCaptureDiagStateRef.current.pcmGraphConnected=true;
+          rdtCaptureDiag("capture_graph_connected",{pcmGraphConnected:true,processorType:String(captureProcessorType||"unknown"),audioContextState:String(ctx&&ctx.state||"unavailable")});
         }catch(graphError){
+          rdtCaptureDiag("capture_graph_connect_failed",{reason:"connect_threw",errorName:graphError&&graphError.name||"Error",pcmGraphConnected:false,audioContextState:String(ctx&&ctx.state||"unavailable"),processorType:String(captureProcessorType||"unknown")});
           console.warn("[PCM] Capture graph could not connect after recorder start; the MediaRecorder Blob remains available.",graphError);
           try{ pcmCaptureGraph.source.disconnect(pcmCaptureGraph.processor); }catch(e){}
           try{ pcmCaptureGraph.processor.disconnect(); }catch(e){}
@@ -17378,6 +17513,8 @@ async function startBatchRec(micStartAttempt){
       }else{
         pcmCaptureGraph=null;
         pcmCaptureGraphConnected=false;
+        if(rdtCaptureDiagStateRef.current) rdtCaptureDiagStateRef.current.pcmGraphConnected=false;
+        rdtCaptureDiag("capture_graph_unavailable",{reason:!ctx?"audio_context_unavailable":ctx.state!=="running"?"audio_context_not_running":"processor_unavailable",pcmGraphConnected:false,audioContextState:String(ctx&&ctx.state||"unavailable"),processorType:String(captureProcessorType||"unknown")});
       }
       isRecRef.current=true; recordingHandoffRef.current=false; micStartInFlightRef.current=false;
       setIsMicStarting(true);
@@ -22052,7 +22189,7 @@ setEasyDownloadModelId(modelId);
         eventCount:captureEvents.length,
         events:captureEvents
       },
-      app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270",activeBackend:transcriptionBackend,
+      app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7",activeBackend:transcriptionBackend,
         selectedServerId:selectedId||null,selectedServerName:safeText(selected&&selected.name||"",100)||null,
         selectedServerIsActive:transcriptionBackend==="server",serverConnectionState:serverConnectionState||"unknown",
         lastAppCheckAt:activeLastCheck,lastAppLatencyMs:latencyMs!==null&&latencyMs!==undefined&&Number.isFinite(Number(latencyMs))?Number(latencyMs):null,
@@ -25121,11 +25258,19 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                       else{ const L=ad.limits||{}; const lim={}; ["maxBufferSize","maxStorageBufferBindingSize","maxUniformBufferBindingSize","maxComputeWorkgroupStorageSize","maxComputeInvocationsPerWorkgroup","maxStorageBuffersPerShaderStage","maxBindGroups"].forEach(k=>{ if(L[k]!=null) lim[k]=L[k]; }); rdtAdapterProbe={status:"ok",shaderF16:!!(ad.features&&ad.features.has&&ad.features.has("shader-f16")),features:ad.features?Array.from(ad.features).slice(0,40):[],limits:lim}; }
                     }else rdtAdapterProbe={status:"no-webgpu-api"};
                   }catch(e){ rdtAdapterProbe={status:"error",message:String(e&&e.message||e).slice(0,120)}; }
+                  const captureEvents=rdtCaptureDiagEventsRef.current.slice(-120);
+                  const captureEventCounts={};
+                  captureEvents.forEach(item=>{
+                    const eventName=String(item&&item.event||"unknown");
+                    captureEventCounts[eventName]=(captureEventCounts[eventName]||0)+1;
+                  });
                   const report={
                     schema:"rdt-easywhisper-diagnostic-report-v1",
                     capturedAt:new Date().toISOString(),
+                    captureDiagnostics:{schema:"rdt-capture-events-v1",eventCount:captureEvents.length,maxEvents:120,events:captureEvents,summary:captureEventCounts,
+                      privacy:{rawAudioIncluded:false,pcmSamplesIncluded:false,transcriptIncluded:false,deviceIdentifiersIncluded:false,trackLabelsIncluded:false}},
                     gpuLoadGuard:rdtGpuGuardSummary(),gpuBadOutput:rdtGpuBadSummary(),coi:(window.__rdtCoi||null),adapterProbe:rdtAdapterProbe,postStopTimings:(window.__rdtPostStop||null),micTimings:(window.__rdtMicT||null),saveTimings:(window.__rdtSaveTimings||null),
-                    app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],hushModeEnabled:rdtIsHushMode(),hushBackendStatus:String(hushBackendStatus||"unknown"),modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
+                    app:{htmlBuild:"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7",backend:transcriptionBackend,mode:mode,selectedModel:easyWhisperModel||null,uiLoadedModel:easyWhisperLoadedModel||null,consentGiven:!!easyWhisperConsent[easyWhisperModel],hushModeEnabled:rdtIsHushMode(),hushBackendStatus:String(hushBackendStatus||"unknown"),modelCacheStatus:easyWhisperCacheStatus[easyWhisperModel]||null,modelCacheStatusScope:"last read-only cache-status inspection; checkedAt is its inspection time; worker.runtimeCapture.postLoadCacheVerification is the final post-load selected-ONNX verification",warmupCached:!!(easyWarmupCacheRef.current&&easyWarmupCacheRef.current.has(easyWhisperModel)),manifestLoaded:!!manifestRef.current,workerObjectPresent:!!workerRef.current,pendingWorkerJobCount:workerPendingRef.current.size,pendingWorkerJobs:Array.from(workerPendingRef.current.entries()).slice(0,8).map(([jobId,job])=>({id:String(jobId),type:job&&job.type||"unknown",elapsedMs:job&&Number.isFinite(Number(job.startedAt))?Math.max(0,Date.now()-Number(job.startedAt)):null,silentMs:job&&Number.isFinite(Number(job.lastProgressAt))?Math.max(0,Date.now()-Number(job.lastProgressAt)):null,progressCount:job&&Number.isFinite(Number(job.progressCount))?Number(job.progressCount):0,lastProgress:job&&job.lastProgressSummary||null}))},
                     loadUi:{modelId:easyDownloadModelId||null,status:String(easyDownloadStatus||"idle"),phase:String(easyDownloadPhase||"idle"),progressPct:Number.isFinite(Number(easyDownloadPct))?Math.max(0,Math.min(100,Number(easyDownloadPct))):null,loadedBytes:Number.isFinite(Number(easyDownloadLoadedBytes))?Number(easyDownloadLoadedBytes):null,totalBytes:Number.isFinite(Number(easyDownloadTotalBytes))?Number(easyDownloadTotalBytes):null,stalled:!!easyDownloadStalled,elapsedSeconds:Number(easyDownloadElapsedSeconds)||0,slowDeviceProfile:!!(easyDownloadModelId==="onnx-community/whisper-tiny" && rdtShouldUseExtendedTinyValidationTimeout(easyDownloadModelId,easyWhisperDeviceForModel(easyDownloadModelId))),errorPresent:!!easyDownloadError},
                     loadAttempts:easyLoadHistoryRef.current.snapshot(),
                     page:{origin:location.origin,protocol:location.protocol,isSecureContext:!!window.isSecureContext,visibilityState:document.visibilityState,online:!!nav.onLine,userAgent:nav.userAgent||null,platform:nav.platform||null,language:nav.language||null,languages:Array.isArray(nav.languages)?nav.languages:null,deviceMemoryGiB:Number.isFinite(Number(nav.deviceMemory))?Number(nav.deviceMemory):null,hardwareConcurrency:Number.isFinite(Number(nav.hardwareConcurrency))?Number(nav.hardwareConcurrency):null,wasmSIMD:(()=>{try{return typeof WebAssembly!="undefined"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,9,1,7,0,65,0,253,15,26,11]));}catch(e){return null;}})(),webgpuApiAvailable:!!nav.gpu,crossOriginIsolated:!!window.crossOriginIsolated,sharedArrayBufferAvailable:typeof SharedArrayBuffer!=="undefined",serviceWorkerController:!!(nav.serviceWorker&&nav.serviceWorker.controller),connection:nav.connection?{type:nav.connection.type||null,effectiveType:nav.connection.effectiveType||null,rtt:Number.isFinite(Number(nav.connection.rtt))?Number(nav.connection.rtt):null,downlink:Number.isFinite(Number(nav.connection.downlink))?Number(nav.connection.downlink):null,saveData:!!nav.connection.saveData}:null},
@@ -25143,7 +25288,9 @@ React.createElement("button", {type:"button",disabled:easyWhisperDiagnosticBusy|
                     previousWorkerFailure:easyWhisperDiagnosticReport&&easyWhisperDiagnosticReport.workerFailure||null,
                     preflight:easyWhisperDiagnosticReport&&easyWhisperDiagnosticReport.preflight||null,
                     lastClientTimeout:easyWhisperClientTimeoutRef.current||easyWhisperDiagnosticReport&&easyWhisperDiagnosticReport.lastClientTimeout||null,
-                    privacy:{audioIncluded:false,transcriptIncluded:false,authenticationValuesIncluded:false,completePageUrlIncluded:false}
+                    privacy:{audioIncluded:false,transcriptIncluded:false,authenticationValuesIncluded:false,completePageUrlIncluded:false,
+                      captureDiagnosticsIncluded:true,captureAudioIncluded:false,capturePcmSamplesIncluded:false,captureTranscriptIncluded:false,
+                      captureDeviceIdentifiersIncluded:false,captureTrackLabelsIncluded:false}
                   };
                   try{if(nav.storage&&typeof nav.storage.estimate==="function"){const st=await nav.storage.estimate();report.storage={usageBytes:Number.isFinite(Number(st.usage))?Number(st.usage):null,quotaBytes:Number.isFinite(Number(st.quota))?Number(st.quota):null};}}catch(e){report.storage={errorName:e&&e.name||"Error",error:String(e&&e.message||e).slice(0,180)};}
                   try{if(typeof caches!=="undefined"){const names=await caches.keys();report.storage={...(report.storage||{}),cacheStorageAvailable:true,cacheNames:names.map(n=>String(n).slice(0,100))};}}catch(e){report.storage={...(report.storage||{}),cacheStorageAvailable:false,cacheErrorName:e&&e.name||"Error"};}
@@ -25841,8 +25988,8 @@ React.createElement("div", {className:"rdt-up-current-version mono",role:"note",
                                  ),
 React.createElement("div", {className:"rdt-up-html-build mono",role:"note",style:{marginTop:"10px",padding:"8px 10px",borderRadius:"8px",background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",fontSize:"10px",lineHeight:"1.55",color:"#B7C7D2",overflowWrap:"anywhere"}},
     React.createElement("div", {className:"opacity-55 tracking-widest font-bold",style:{fontSize:"9px"}},tr("HTML BUILD")),
-    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261223-212500-0fd65e4270"),
-    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 23, 2026 · 9:25:00 PM CT")
+    React.createElement("div", {className:"mt-1"},"dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-005131-729a40c0e7"),
+    React.createElement("div", {className:"mt-1 opacity-70"},tr("HTML UPDATED")," · ","Dec 25, 2026 · 12:51:31 AM CT")
   ),
 updateInfo.kind === "behind" && React.createElement("div", {className:"rdt-up-body"},
                                    React.createElement("div", {style:{marginTop:"8px",lineHeight:"1.5"}}, "A newer release is available:"),

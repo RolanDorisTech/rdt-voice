@@ -186,6 +186,7 @@ if ! grep -Fq '@app.get("/assets/{asset_path:path}")' "$STAGE/server.py"; then
   echo "ERROR: staged backend is missing the Connect same-origin asset route." >&2
   exit 4
 fi
+"$PY" "$SCRIPT_DIR/test-hush-private-mode-contract.py" --staged-server "$STAGE/server.py"
 echo "PASS: canonical Voice backend staged with Connect desktop adaptations."
 ARGS=(--runtime-hook "$SCRIPT_DIR/pyi_rth_rdt_resource_tracker.py" --noconfirm --clean --onedir --add-data "$REPO_ROOT/backend/rdt_model_lock.json:." --name rdt_voice_backend --distpath "$NEXT_RESOURCES" --workpath "$WORK" --specpath "$SPEC" --collect-all mlx --collect-data mlx_whisper --collect-all fastapi --collect-all uvicorn --collect-all huggingface_hub --collect-all qrcode --collect-all multipart --hidden-import qrcode.image.svg --exclude-module torch)
 if "$PY" -c 'import importlib.util,sys; sys.exit(0 if importlib.util.find_spec("mlx_metal") else 1)'; then ARGS+=(--collect-all mlx_metal); fi

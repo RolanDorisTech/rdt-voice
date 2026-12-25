@@ -1,0 +1,168 @@
+{
+  "schema": "rdt-connect-voice-source-provenance-policy-v1",
+  "source_family": "RDT Voice Dev13 / Native R99 / Alpha V70",
+  "minimum_page_version": 70,
+  "protected_model_manifest_sha256": "85d95a3de65e1824b3ca1882d75be8a6afd5a73b6182cc09fba45a7a1731c8d7",
+  "approved_changes": {
+    "index.html": {
+      "kind": "page_identity",
+      "evidence": "Canonical Alpha page identity supplied and verified by owner terminal output on 2026-12-25. Exactly one valid Dev13/R99 V70-or-newer page label is required. The actual SHA-256 is derived from canonical source."
+    },
+    "worker.js": {
+      "kind": "exact_sha256",
+      "sha256": "cc9e04bb86b0c3043f30b5adbae05ad28241862ce5e6ba0f298a1218f770f787",
+      "required_markers": [
+        "rdtHfProxyUrl",
+        "RDT_HF_MODEL_TRANSPORT_ORIGIN",
+        "rdtNativeFetchWithRetry"
+      ],
+      "forbidden_markers": [
+        "cdn.jsdelivr.net"
+      ],
+      "evidence": "Protected V70 worker identity verified in owner source inventory and December 24/25 V70 records. Historical manifest pin 1705d826... is stale."
+    },
+    "rdt-easywhisper-decoder-probe-worker.js": {
+      "kind": "exact_sha256",
+      "sha256": "da788a4254ece1f6033eb1fcf4d4ee320fb8653f81eb98db20912616b3987caa",
+      "required_markers": [
+        "const RUNTIME_URL = new URL(\"./assets/rdt-offline-runtime/legacy/ort.wasm.min.js\", self.location.href).href;",
+        "const WASM_URL = new URL(\"./assets/rdt-offline-runtime/legacy/ort-wasm.wasm\", self.location.href).href;",
+        "const MODEL_TRANSPORT_URL = `https://rdt-voice-hf-metadata-proxy.rolandoristech.workers.dev/model/${MODEL_ID}/resolve/${REVISION}/${MODEL_PATH}`;"
+      ],
+      "forbidden_markers": [
+        "cdn.jsdelivr.net"
+      ],
+      "evidence": "Exact decoder-probe transport update in archived RDT-Voice-Single-Path-Repair-v67-20261223.patch."
+    },
+    "locales/ar.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "da98fa840897344a539358239eeb9217460e0b5b",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/cs.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "267062bf3957cf7b089e0db9e5e13811337b6946",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/de.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "036c70864a2a6b923d2339f12c28ff7395b81f14",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/en.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "9b9797719c6c109f949ed412beb0894c2a447aab",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/es.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "5c5dabcbb2aaab363dfaff7dcd7d9f57ef539576",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch. Corrected transcription of blob ID; exact bytes were verified by previous owner terminal output."
+    },
+    "locales/fr.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "5d5d6e12bd7810fc7246baf4927960213a300f94",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/hi.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "a389c4ae7c46657f3ceb3a3a9d66ee17401572f4",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/id.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "088a2fd79adbd991303c95f09cab3145ed8ede61",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/it.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "4c3e45df7e8b6902addb4f8493ec6b992a0ab518",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/ja.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "c61b2ba70630800cb83443017681ffbc4efe58d1",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/ko.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "01367f9fe542901b9627696fb26ffacc75d32ee2",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/lo.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "6f1a9746f93f11625de950ab0851915655a33d49",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/ms.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "7afdebd2bddc3f9976acf39f703dd45619c7339c",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/nl.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "610df544937f189207c41a96f115b79918d65d02",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/no.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "9383848d1daa49650df59fdb69822f21d0571464",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/pl.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "08e63ecaa1f9de406f3b703d8c553dec8cdd4133",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/pt.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "7ac07ba85895b1074a6a50401ca84ebb9d7cbc3e",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/ru.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "3178ca497ad71fadaa261e258114df832f0753a7",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/sv.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "b8139b50e7ab4136131f044f8f09a8b5023bb6d6",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/th.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "09e229ed7ea0c6b8b2e5cc5a7c38a49964244770",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/tl.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "4794cb1ea3bfdd665ccc94b9e99ababa93011529",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/tr.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "1dc4e03bb3bfc9374bf33243b63a5232a9ee858f",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/uk.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "4eaac6fc2029cf9094393e31abc3f404fa60409c",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/vi.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "871b2f7a90d80ddb57dcfbfa4543764e14ea2c59",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/zh-CN.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "530e01555516fa95ae03ae0f1388d9d45fb813e1",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    },
+    "locales/zh-TW.json": {
+      "kind": "exact_git_blob_sha1",
+      "git_blob_sha1": "509a2f667de3953534ba342ee9608fe4f1bd25e4",
+      "evidence": "Exact new-side Git blob in archived RDT-Voice-Alpha-UX-Implementation.patch."
+    }
+  }
+}

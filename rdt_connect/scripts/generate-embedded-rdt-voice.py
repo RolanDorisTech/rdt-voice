@@ -492,7 +492,8 @@ Platform-specific backend and worker notices are collected separately by each na
                 changed.append((target, backup, existed))
 
             post_env = os.environ.copy()
-            post_env["RDT_VOICE_WEB_SOURCE"] = str(source)
+            # Final check validates the tracked vendor snapshot.
+            post_env.pop("RDT_VOICE_WEB_SOURCE", None)
             run(["node", str(checker)], cwd=connect, env=post_env)
             run(["node", str(preflight)], cwd=connect, env=post_env)
 

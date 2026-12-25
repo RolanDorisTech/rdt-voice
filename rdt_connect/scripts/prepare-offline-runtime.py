@@ -55,25 +55,199 @@ WORKER_LOCAL_TF_DIST = (
 
 
 def patch_worker_source(worker):
-    for old, new in WORKER_REPLACEMENTS:
-        count = worker.count(old)
-        if count != 1:
-            fail(f"worker patch expected one match, found {count}: {old[:90]}")
-        worker = worker.replace(old, new, 1)
+    """Patch legacy worker assets and accept the exact already-local V70 form.
+
+    All source alternatives are explicit and fail closed. In particular,
+    an already-local Transformers/ONNX runtime does not skip the required
+    compatibility-worker relocation.
+    """
+    import re
+
+    local_patterns = (
+        # V70 resolves the local runtime root once, then resolves both modern
+        # runtime distributions relative to that exact root.
+        re.compile(
+            r'\bconst\s+RDT_OFFLINE_RUNTIME_ROOT\s*=\s*new\s+URL\('
+            r'\s*["\']\./assets/rdt-offline-runtime/["\']\s*,'
+            r'\s*import\.meta\.url\s*\)\s*;'
+        ),
+        re.compile(
+            r'\bconst\s+TF_DIST\s*=\s*new\s+URL\('
+            r'\s*["\']modern/["\']\s*,'
+            r'\s*RDT_OFFLINE_RUNTIME_ROOT\s*\)\.href\s*;'
+        ),
+        re.compile(
+            r'\bconst\s+ORT_WASM_DIST\s*=\s*new\s+URL\('
+            r'\s*["\']modern/["\']\s*,'
+            r'\s*RDT_OFFLINE_RUNTIME_ROOT\s*\)\.href\s*;'
+        ),
+        re.compile(
+            r'\bconst\s+RDT_COMPAT_ORT_WASM_MODULE_URL\s*=\s*new\s+URL\('
+            r'\s*["\']legacy/ort\.wasm\.min\.js["\']\s*,'
+            r'\s*RDT_OFFLINE_RUNTIME_ROOT\s*\)\.href\s*;'
+        ),
+        re.compile(
+            r'\bconst\s+RDT_COMPAT_ORT_WASM_BINARY\s*=\s*new\s+URL\('
+            r'\s*["\']legacy/ort-wasm\.wasm["\']\s*,'
+            r'\s*RDT_OFFLINE_RUNTIME_ROOT\s*\)\.href\s*;'
+        ),
+    )
+
+    if not isinstance(worker, str):
+        fail("worker source must be text")
+
+    # These entries correspond positionally to WORKER_REPLACEMENTS.
+    # For V70 only the first, second, fourth and fifth entries may already be
+    # expressed via RDT_OFFLINE_RUNTIME_ROOT. The compatibility worker path
+    # must still be relocated to the packaged runtime directory.
+    for index, (old, new) in enumerate(WORKER_REPLACEMENTS):
+        old_count = worker.count(old)
+
+        if old_count == 1:
+            worker = worker.replace(old, new, 1)
+            continue
+
+        if old_count > 1:
+            fail(f"worker patch anchor {index} is ambiguous: {old_count} matches")
+
+        # V70's exact modern runtime-root equivalents.
+        if index in (0, 1, 3, 4):
+            pattern = local_patterns[index]
+            matches = list(pattern.finditer(worker))
+            if len(matches) == 1:
+                continue
+            fail(
+                f"worker patch anchor {index}: legacy matches=0, "
+                f"verified V70 local matches={len(matches)}"
+            )
+
+        # The compatibility import is intentionally *not* accepted as an
+        # unmodified path. It must live inside assets/rdt-offline-runtime/modern.
+        if index == 2:
+            already_local = (
+                worker.count(new) == 1
+                and "assets/rdt-offline-runtime/modern/rdt-easywhisper-compat-sequential-r71.min.js"
+                    in new
+            )
+            if already_local:
+                continue
+            fail(
+                "worker compatibility asset is neither the exact legacy path "
+                "nor the verified Connect-local runtime path"
+            )
+
+        fail(f"worker patch anchor {index} has an unrecognized source form")
 
     static_count = worker.count(WORKER_STATIC_IMPORT)
     dynamic_count = worker.count(WORKER_DYNAMIC_IMPORT)
     local_tf_dist_count = worker.count(WORKER_LOCAL_TF_DIST)
+    v70_tf_dist_count = len(list(local_patterns[1].finditer(worker)))
+
+    # V70 declares the bindings before entering its guarded dynamic import:
+    #   let pipeline, env;
+    #   ({ pipeline, env } = await import(TF_DIST + "transformers.min.js"));
+    # Keep this distinct from both the legacy static import and the older
+    # dynamic declaration form. Require each V70 construct exactly once.
+    v70_assignment_import_pattern = re.compile(
+        r'\(\s*\{\s*pipeline\s*,\s*env\s*\}\s*=\s*await\s+import\('
+        r'\s*TF_DIST\s*\+\s*["\']transformers\.min\.js["\']\s*'
+        r'\)\s*\)\s*;'
+    )
+    v70_assignment_import_count = len(
+        list(v70_assignment_import_pattern.finditer(worker))
+    )
+    v70_binding_declaration_count = len(
+        re.findall(r'\blet\s+pipeline\s*,\s*env\s*;', worker)
+    )
 
     if static_count == 1 and dynamic_count == 0:
-        worker = worker.replace(WORKER_STATIC_IMPORT, WORKER_STATIC_IMPORT_LOCAL, 1)
-    elif static_count == 0 and dynamic_count == 1 and local_tf_dist_count == 1:
+        worker = worker.replace(
+            WORKER_STATIC_IMPORT,
+            WORKER_STATIC_IMPORT_LOCAL,
+            1,
+        )
+    elif (
+        static_count == 0
+        and dynamic_count == 1
+        and (local_tf_dist_count == 1 or v70_tf_dist_count == 1)
+    ):
+        # Previously supported Connect dynamic import form.
+        pass
+    elif (
+        static_count == 0
+        and dynamic_count == 0
+        and local_tf_dist_count == 0
+        and v70_tf_dist_count == 1
+        and v70_assignment_import_count == 1
+        and v70_binding_declaration_count == 1
+    ):
+        # Exact V70 assignment import form. Its local module URL has already
+        # been verified above; leave the import expression unchanged.
         pass
     else:
         fail(
             "worker Transformers import form is not uniquely supported "
             f"(static={static_count}, dynamic={dynamic_count}, "
-            f"local_tf_dist={local_tf_dist_count})"
+            f"legacy_local_tf_dist={local_tf_dist_count}, "
+            f"v70_local_tf_dist={v70_tf_dist_count}, "
+            f"v70_assignment_import={v70_assignment_import_count}, "
+            f"v70_binding_declaration={v70_binding_declaration_count})"
+        )
+
+    # Validate resolved local asset declarations, not one particular spelling
+    # of their relative URL. V70 intentionally resolves legacy assets from:
+    #   RDT_OFFLINE_RUNTIME_ROOT = new URL("./assets/rdt-offline-runtime/", import.meta.url)
+    #   new URL("legacy/ort.wasm.min.js", RDT_OFFLINE_RUNTIME_ROOT)
+    # The resulting URL is the same packaged asset as an explicit
+    # "./assets/rdt-offline-runtime/legacy/..." URL.
+    compatibility_worker_reference = WORKER_REPLACEMENTS[2][1]
+    if worker.count(compatibility_worker_reference) != 1:
+        fail(
+            "worker compatibility module must resolve exactly once to the "
+            "Connect-local modern runtime asset"
+        )
+
+    if "transformers.min.js" not in worker:
+        fail("worker is missing the pinned local Transformers.js module reference")
+
+    legacy_module_reference_count = (
+        worker.count(WORKER_REPLACEMENTS[3][1])
+        + len(list(local_patterns[3].finditer(worker)))
+    )
+    legacy_binary_reference_count = (
+        worker.count(WORKER_REPLACEMENTS[4][1])
+        + len(list(local_patterns[4].finditer(worker)))
+    )
+    if legacy_module_reference_count != 1:
+        fail(
+            "worker legacy ONNX module must resolve exactly once through a "
+            "pinned local runtime URL "
+            f"(found {legacy_module_reference_count})"
+        )
+    if legacy_binary_reference_count != 1:
+        fail(
+            "worker legacy ONNX binary must resolve exactly once through a "
+            "pinned local runtime URL "
+            f"(found {legacy_binary_reference_count})"
+        )
+
+    if "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" in worker:
+        fail("worker retains a Transformers.js CDN dependency")
+    if "https://cdn.jsdelivr.net/npm/onnxruntime-web@" in worker:
+        fail("worker retains an ONNX Runtime CDN dependency")
+
+    final_tf_count = (
+        len(list(local_patterns[1].finditer(worker)))
+        + worker.count(WORKER_LOCAL_TF_DIST)
+    )
+    final_ort_count = (
+        len(list(local_patterns[2].finditer(worker)))
+        + worker.count(WORKER_REPLACEMENTS[1][1])
+    )
+    if final_tf_count != 1 or final_ort_count != 1:
+        fail(
+            "worker local Transformers/ONNX runtime declarations are not unique "
+            f"(TF={final_tf_count}, ORT={final_ort_count})"
         )
 
     return worker
@@ -372,27 +546,14 @@ def apply_connect_native_oom_bridge(document):
         "batch transcription 503 mapping",
     )
     replace_once(
-        'if(!resp.ok){const t=await resp.text(); throw new Error(resp.status+" "+t.slice(0,200));}',
-        'if(!resp.ok){\n'
-        '         const t=await resp.text();\n'
-        '         if(rdtIsNativeServerOutOfMemory(resp.status,t)) {\n'
-        '           throw new Error("RDT_NATIVE_SERVER_OUT_OF_MEMORY");\n'
-        '         }\n'
-        '         throw new Error(resp.status+" "+t.slice(0,200));\n'
-        '       }',
-        "live response mapping",
+        '      if(!resp.ok){\n        const t=await resp.text();\n        if(!isCurrent()) return;\n        throw new Error(resp.status+" "+t.slice(0,200));\n      }',
+        '      if(!resp.ok){\n        const t=await resp.text();\n        if(!isCurrent()) return;\n        if(rdtIsNativeServerOutOfMemory(resp.status,t)) {\n          throw new Error("RDT_NATIVE_SERVER_OUT_OF_MEMORY");\n        }\n        throw new Error(resp.status+" "+t.slice(0,200));\n      }',
+        'live response mapping',
     )
     replace_once(
-        '}catch(e){ setError("LIVE chunk failed: "+(e.message||"").slice(0,80)); setTimeout(()=>setError(""),2500); }',
-        '}catch(e){\n'
-        '       if(e && e.message === "RDT_NATIVE_SERVER_OUT_OF_MEMORY") {\n'
-        '         setError(rdtNativeServerOutOfMemoryMessage());\n'
-        '       } else {\n'
-        '         setError("LIVE chunk failed: "+(e.message||"").slice(0,80));\n'
-        '         setTimeout(()=>setError(""),2500);\n'
-        '       }\n'
-        '     }',
-        "live catch mapping",
+        '    }catch(e){\n      if(isCurrent() && e && e.name!=="AbortError"){\n        setError("LIVE chunk failed: "+(e.message||"").slice(0,80));\n        setTimeout(()=>setError(""),2500);\n      }\n    }',
+        '    }catch(e){\n      if(isCurrent() && e && e.name!=="AbortError"){\n        if(e.message === "RDT_NATIVE_SERVER_OUT_OF_MEMORY") {\n          setError(rdtNativeServerOutOfMemoryMessage());\n        } else {\n          setError("LIVE chunk failed: "+(e.message||"").slice(0,80));\n          setTimeout(()=>setError(""),2500);\n        }\n      }\n    }',
+        'live catch mapping',
     )
 
     required = (
@@ -469,8 +630,13 @@ def main():
     if not isinstance(source_index_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_index_sha256):
         fail("embedded manifest has no valid original Alpha index.html SHA-256")
     index_path = web / "index.html"
-    if sha256(index_path) != source_index_sha256:
-        fail("staged index.html does not match the verified Alpha source before transformation")
+    actual_index_sha256 = sha256(index_path)
+    if actual_index_sha256 != source_index_sha256:
+        fail(
+            "staged index.html does not match the verified Alpha source before transformation; "
+            f"path={index_path}; expected manifest SHA-256={source_index_sha256}; "
+            f"actual staged SHA-256={actual_index_sha256}"
+        )
 
     # Apply the Connect-only offline marker to the hash-verified staged Alpha
     # index. Never substitute an older checked-in embedded HTML copy.

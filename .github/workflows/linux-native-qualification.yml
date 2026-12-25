@@ -218,13 +218,13 @@ jobs:
           set -euo pipefail
           case "${TARGET_ARCH:-both}" in
             both)
-              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L002"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L002"}]}'
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L003"},{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L003"}]}'
               ;;
             x64)
-              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L002"}]}'
+              matrix='{"include":[{"arch":"x64","runner":"ubuntu-24.04","marker":"5L003"}]}'
               ;;
             ARM64)
-              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L002"}]}'
+              matrix='{"include":[{"arch":"ARM64","runner":"ubuntu-24.04-arm","marker":"4L003"}]}'
               ;;
             *)
               echo "Unsupported target_arch: ${TARGET_ARCH}" >&2
@@ -838,8 +838,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/cpu
           key: ${{ steps.worker-component-keys.outputs.cpu_key }}
-          restore-keys: |
-            ${{ steps.worker-component-keys.outputs.cpu_restore_prefix }}
+          restore-keys: ${{ steps.worker-component-keys.outputs.cpu_key }}-
       - name: Derive Linux CPU CMake build-tree checkpoint key
         id: linux-cpu-build-tree-key
         continue-on-error: true
@@ -867,8 +866,6 @@ jobs:
             ${{ runner.temp }}/rdt-linux-component-build/cpu/cpu
             ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/cpu
           key: ${{ steps.linux-cpu-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.linux-cpu-build-tree-key.outputs.cache_key_prefix }}-
       - name: Verify restored Linux CPU CMake build tree
         id: linux-cpu-build-tree-verify
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-cpu-build-tree-key.outputs.enabled == 'true' && steps.linux-cpu-build-tree-key.outputs.worker_cache_hit != 'true' }}
@@ -943,8 +940,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/cuda
           key: ${{ steps.worker-component-keys.outputs.cuda_key }}
-          restore-keys: |
-            ${{ steps.worker-component-keys.outputs.cuda_restore_prefix }}
+          restore-keys: ${{ steps.worker-component-keys.outputs.cuda_key }}-
       - name: Derive Linux CUDA CMake build-tree checkpoint key
         id: linux-cuda-build-tree-key
         continue-on-error: true
@@ -972,8 +968,6 @@ jobs:
             ${{ runner.temp }}/rdt-linux-component-build/cuda/cmake-cuda
             ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/cuda
           key: ${{ steps.linux-cuda-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.linux-cuda-build-tree-key.outputs.cache_key_prefix }}-
       - name: Verify restored Linux CUDA CMake build tree
         id: linux-cuda-build-tree-verify
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-cuda-build-tree-key.outputs.enabled == 'true' && steps.linux-cuda-build-tree-key.outputs.worker_cache_hit != 'true' }}
@@ -1049,8 +1043,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/vulkan
           key: ${{ steps.worker-component-keys.outputs.vulkan_key }}
-          restore-keys: |
-            ${{ steps.worker-component-keys.outputs.vulkan_restore_prefix }}
+          restore-keys: ${{ steps.worker-component-keys.outputs.vulkan_key }}-
       - name: Derive Linux VULKAN CMake build-tree checkpoint key
         id: linux-vulkan-build-tree-key
         continue-on-error: true
@@ -1078,8 +1071,6 @@ jobs:
             ${{ runner.temp }}/rdt-linux-component-build/vulkan/cmake-vulkan
             ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/vulkan
           key: ${{ steps.linux-vulkan-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.linux-vulkan-build-tree-key.outputs.cache_key_prefix }}-
       - name: Verify restored Linux VULKAN CMake build tree
         id: linux-vulkan-build-tree-verify
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.linux-vulkan-build-tree-key.outputs.enabled == 'true' && steps.linux-vulkan-build-tree-key.outputs.worker_cache_hit != 'true' }}
@@ -1155,8 +1146,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/dotprod
           key: ${{ steps.worker-component-keys.outputs.dotprod_key }}
-          restore-keys: |
-            ${{ steps.worker-component-keys.outputs.dotprod_restore_prefix }}
+          restore-keys: ${{ steps.worker-component-keys.outputs.dotprod_key }}-
       - name: Derive Linux DOTPROD CMake build-tree checkpoint key
         id: linux-dotprod-build-tree-key
         continue-on-error: true
@@ -1184,8 +1174,6 @@ jobs:
             ${{ runner.temp }}/rdt-linux-component-build/dotprod/cmake-dotprod
             ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/dotprod
           key: ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-
       - name: Verify restored Linux DOTPROD CMake build tree
         id: linux-dotprod-build-tree-verify
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' && steps.linux-dotprod-build-tree-key.outputs.enabled == 'true' && steps.linux-dotprod-build-tree-key.outputs.worker_cache_hit != 'true' }}

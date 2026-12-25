@@ -55,6 +55,7 @@ jobs:
     uses: ./.github/workflows/windows-arm64-installer.yml
     with:
       allow_arm64_cuda_worker_build: ${{ inputs.allow_arm64_cuda_worker_build == true }}
+      require_worker_component_cache_hits: true
       reuse_only: ${{ github.event_name != 'workflow_dispatch' || inputs.reuse_only }}
     secrets: inherit
   required-targets:

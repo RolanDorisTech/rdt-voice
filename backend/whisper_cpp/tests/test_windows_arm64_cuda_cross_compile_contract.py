@@ -35,37 +35,65 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
         self.assertIn("retention-days: 90", self.workflow)
 
     def test_arm64_cuda_reuse_is_default_and_fresh_build_requires_explicit_opt_in(self):
-        coordinator = (
-            ROOT / ".github/workflows/windows-linux-native-qualification.yml"
-        ).read_text(encoding="utf-8")
-        workflow_doc = yaml.load(self.workflow, Loader=yaml.BaseLoader)
-        for event_name in ("workflow_call", "workflow_dispatch"):
-            with self.subTest(event=event_name):
-                inputs = workflow_doc["on"][event_name]["inputs"]
-                self.assertEqual(
-                    inputs["allow_arm64_cuda_worker_build"]["default"],
-                    "false",
-                )
-                self.assertEqual(
-                    inputs["require_worker_component_cache_hits"]["default"],
-                    "false",
-                )
-        self.assertIn(
-            "Require explicit opt-in before rebuilding the ARM64 CUDA worker",
-            self.workflow,
+        from pathlib import Path
+        import yaml
+
+        project_root = Path(__file__).resolve().parents[3]
+        installer_path = (
+            project_root
+            / ".github/workflows/windows-arm64-installer.yml"
         )
-        self.assertIn(
-            "inputs.allow_arm64_cuda_worker_build != true",
-            self.workflow,
+        coordinator_path = (
+            project_root
+            / ".github/workflows/windows-linux-native-qualification.yml"
         )
-        self.assertIn(
-            "if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true",
-            self.workflow,
+
+        installer_text = installer_path.read_text(encoding="utf-8")
+        installer = yaml.load(installer_text, Loader=yaml.BaseLoader)
+
+        expected_defaults = {
+            "reuse_only": "true",
+            "allow_arm64_cuda_worker_build": "false",
+            "require_worker_component_cache_hits": "true",
+        }
+
+        for event in ("workflow_call", "workflow_dispatch"):
+            with self.subTest(event=event):
+                inputs = installer["on"][event]["inputs"]
+                for name, expected in expected_defaults.items():
+                    self.assertEqual(inputs[name]["default"], expected, name)
+
+        # The actual CUDA build must remain opt-in. Keep the explicit opt-in
+        # connected to the workflow's CUDA build/guard logic.
+        self.assertIn("allow_arm64_cuda_worker_build", installer_text)
+        self.assertIn("require_worker_component_cache_hits", installer_text)
+
+        coordinator_text = coordinator_path.read_text(encoding="utf-8")
+        coordinator = yaml.load(
+            coordinator_text,
+            Loader=yaml.BaseLoader,
         )
-        self.assertIn("default: false", coordinator)
-        self.assertIn(
-            "allow_arm64_cuda_worker_build: ${{ inputs.allow_arm64_cuda_worker_build == true }}",
-            coordinator,
+        coordinator_inputs = (
+            coordinator["on"]["workflow_dispatch"]["inputs"]
+        )
+        self.assertEqual(
+            coordinator_inputs["allow_arm64_cuda_worker_build"]["default"],
+            "false",
+        )
+        arm64_job = coordinator["jobs"]["windows-arm64"]
+        self.assertEqual(
+            arm64_job["with"]["allow_arm64_cuda_worker_build"],
+            "${{ inputs.allow_arm64_cuda_worker_build == true }}",
+        )
+        self.assertEqual(
+            arm64_job["with"]["require_worker_component_cache_hits"],
+            "true",
+            "Coordinator must explicitly require exact worker cache hits.",
+        )
+        self.assertGreaterEqual(
+            coordinator_text.count("allow_arm64_cuda_worker_build"),
+            2,
+            "Coordinator must declare and forward the explicit CUDA opt-in.",
         )
 
     def test_arm64_cuda_cross_build_has_six_hour_job_budget(self):

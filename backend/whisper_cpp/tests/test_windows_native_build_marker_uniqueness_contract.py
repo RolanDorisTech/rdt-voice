@@ -42,15 +42,15 @@ def assert_workflow_marker(
 
 def test_windows_x64_uses_next_unique_marker_in_all_declarations() -> None:
     assert_workflow_marker(
-        "windows-x64-installer.yml", "x64", "3A04", "3A03"
+        "windows-x64-installer.yml", "x64", "3A05", "3A03"
     )
 
 
 def test_windows_arm64_uses_next_unique_marker_in_all_declarations() -> None:
     assert_workflow_marker(
-        "windows-arm64-installer.yml", "ARM64", "2A08", "2A07"
+        "windows-arm64-installer.yml", "ARM64", "2A09", "2A07"
     )
 
 
 def test_windows_architecture_markers_are_distinct() -> None:
-    assert "3A04" != "2A08"
+    assert "3A05" != "2A09"

@@ -729,8 +729,38 @@ if (-not (Test-Path -LiteralPath $fixtureSource -PathType Leaf)) { throw "Mandat
 $fixtureActualSha256 = (Get-FileHash -LiteralPath $fixtureSource -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($fixtureActualSha256 -ne $fixtureExpectedSha256) { throw "Benchmark fixture SHA-256 mismatch: $fixtureActualSha256" }
 Copy-Item -LiteralPath $fixtureSource -Destination (Join-Path $backendStage 'rdt_benchmark_fixture.wav') -Force
+# Establish PyInstaller's PE architecture baseline before MSVC runtime injection.
+# Emit bounded Windows runner/toolchain identity into the Actions log.
+Write-Host "RDT_WINDOWS_TARGET_ARCH=$TargetArch"
+Write-Host "RDT_WINDOWS_PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE"
+Write-Host "RDT_WINDOWS_PROCESSOR_ARCHITEW6432=$env:PROCESSOR_ARCHITEW6432"
+Write-Host "RDT_WINDOWS_OS_VERSION=$([Environment]::OSVersion.Version)"
+Write-Host "RDT_WINDOWS_POWERSHELL_VERSION=$($PSVersionTable.PSVersion)"
+Write-Host "RDT_WINDOWS_PYTHON_EXE=$pythonExe"
+& $pythonExe -c 'import platform, struct; print("RDT_WINDOWS_PYTHON_MACHINE=" + platform.machine()); print("RDT_WINDOWS_PYTHON_BITS=" + str(8 * struct.calcsize("P"))); print("RDT_WINDOWS_PYTHON_VERSION=" + platform.python_version())'
+if ($LASTEXITCODE -ne 0) { throw 'Could not read Windows runner Python architecture.' }
+# Require the Python interpreter used by PyInstaller to match the target PE architecture.
+$pythonMachine = (& $pythonExe -c 'import platform; print(platform.machine().lower())').Trim()
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($pythonMachine)) {
+    throw 'Could not determine the Windows Python interpreter architecture.'
+}
+$allowedPythonMachines = @('amd64', 'x86_64')
+if ($TargetArch -eq 'ARM64') { $allowedPythonMachines = @('arm64', 'aarch64') }
+if ($pythonMachine -notin $allowedPythonMachines) {
+    throw (
+        'Python architecture mismatch: target {0}, interpreter {1}. Refusing to package.' -f
+        $TargetArch, $pythonMachine
+    )
+}
+Write-Host "RDT_WINDOWS_PYTHON_TARGET_ARCH_MATCH=$TargetArch|$pythonMachine"
+
+& $pythonExe (Join-Path $RepoRoot 'rdt_connect/scripts/verify_windows_pe_tree.py') --root $backendStage --target-arch $TargetArch
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller output contains a malformed or wrong-architecture PE binary before MSVC runtime staging.' }
 & (Join-Path $RepoRoot 'rdt_connect/scripts/copy-msvc-runtime.ps1') -TargetArch $TargetArch -DestinationDir $backendStage
-foreach ($variant in $workers) {
+
+# Attribute any new PE mismatch to the MSVC runtime-copy phase.
+& $pythonExe (Join-Path $RepoRoot 'rdt_connect/scripts/verify_windows_pe_tree.py') --root $backendStage --target-arch $TargetArch
+if ($LASTEXITCODE -ne 0) { throw 'MSVC runtime staging introduced a malformed or wrong-architecture PE binary.' }foreach ($variant in $workers) {
   $workerSourcePath = [string]$variant.Path
   if ([string]::IsNullOrWhiteSpace($workerSourcePath)) {
     throw "Worker path for $($variant.Name) is empty; native build output must not contaminate the worker path."
@@ -809,6 +839,9 @@ if ($EnableCuda) {
 }
 
 # Promote only after all required inputs and build outputs exist. Keep one rollback copy.
+# Reject malformed or foreign-architecture PE files before resource promotion.
+& $pythonExe (Join-Path $RepoRoot 'rdt_connect/scripts/verify_windows_pe_tree.py') --root $backendStage --target-arch $TargetArch
+if ($LASTEXITCODE -ne 0) { throw 'Staged Windows backend contains a malformed or wrong-architecture PE binary.' }
 $promote = @('rdt_voice_backend','windows-third-party-notices','windows_installation_guide')
 $rollback = Join-Path $buildRoot 'rollback-resources'
 Remove-Item -Recurse -Force $rollback -ErrorAction SilentlyContinue

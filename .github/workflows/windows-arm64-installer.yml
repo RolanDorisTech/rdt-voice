@@ -17,7 +17,7 @@ on:
         description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
         required: false
         type: boolean
-        default: false
+        default: true
   push:
     branches:
       - "windows-port-*"
@@ -44,7 +44,7 @@ on:
         description: "Require exact CPU, ARM64 dotprod, and Vulkan worker cache hits; do not build a missing component."
         required: false
         type: boolean
-        default: false
+        default: true
 permissions:
   actions: read
   contents: read
@@ -227,9 +227,6 @@ jobs:
             ${{ runner.temp }}/rdt-arm64-cuda-worker-build
             ${{ runner.temp }}/rdt-arm64-cuda-ninja-checkpoint.json
           key: ${{ steps.cuda-checkpoint-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.cuda-checkpoint-key.outputs.cache_key_prefix }}-
-
       - name: Validate ARM64 CUDA builder PowerShell syntax
         if: steps.stage-cuda-worker.outcome != 'success' && inputs.allow_arm64_cuda_worker_build == true
         shell: pwsh
@@ -654,9 +651,6 @@ jobs:
             \            ${{ runner.temp }}/rdt-ARM64-worker-vulkan\n            ${{ runner.temp }}/rdt-windows-arm64-cmake-checkpoint.json"
           key: ${{ steps.native_build_checkpoint_key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt
             }}
-          restore-keys: '${{ steps.native_build_checkpoint_key.outputs.cache_key_prefix }}-
-
-            '
       - name: Verify restored Windows ARM64 CMake build trees; quarantine invalid state
         id: native_build_checkpoint_verify
         continue-on-error: true
@@ -1241,12 +1235,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'rdt-prebuilt-worker-components'
           $checks = @(
-          [pscustomobject]@{ Component='cpu'; CacheRestore='${{ steps.worker_arm64_cpu_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_cpu_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_arm64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_cpu_build.outcome }}' }
-          [pscustomobject]@{ Component='dotprod'; CacheRestore='${{ steps.worker_arm64_dotprod_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_dotprod_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker_dotprod.exe'; StageVerify='${{ steps.worker_arm64_dotprod_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_dotprod_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_dotprod_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_dotprod_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_dotprod_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_dotprod_build.outcome }}' }
-          [pscustomobject]@{ Component='vulkan'; CacheRestore='${{ steps.worker_arm64_vulkan_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_vulkan_cache_restore.outputs.cache-hit }}'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_arm64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_vulkan_build.outcome }}' }
+          [pscustomobject]@{ Component='cpu'; CacheRestore='${{ steps.worker_arm64_cpu_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_cpu_cache_restore.outputs.cache-hit }}'; CacheKey='${{ steps.worker_arm64_cpu_cache_restore.outputs.cache-primary-key }}'; MatchedKey='${{ steps.worker_arm64_cpu_cache_restore.outputs.cache-matched-key }}'; Worker='rdt_whisper_worker.exe'; StageVerify='${{ steps.worker_arm64_cpu_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_cpu_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_cpu_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_cpu_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_cpu_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_cpu_build.outcome }}' }
+          [pscustomobject]@{ Component='dotprod'; CacheRestore='${{ steps.worker_arm64_dotprod_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_dotprod_cache_restore.outputs.cache-hit }}'; CacheKey='${{ steps.worker_arm64_dotprod_cache_restore.outputs.cache-primary-key }}'; MatchedKey='${{ steps.worker_arm64_dotprod_cache_restore.outputs.cache-matched-key }}'; Worker='rdt_whisper_worker_dotprod.exe'; StageVerify='${{ steps.worker_arm64_dotprod_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_dotprod_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_dotprod_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_dotprod_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_dotprod_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_dotprod_build.outcome }}' }
+          [pscustomobject]@{ Component='vulkan'; CacheRestore='${{ steps.worker_arm64_vulkan_cache_restore.outcome }}'; CacheHit='${{ steps.worker_arm64_vulkan_cache_restore.outputs.cache-hit }}'; CacheKey='${{ steps.worker_arm64_vulkan_cache_restore.outputs.cache-primary-key }}'; MatchedKey='${{ steps.worker_arm64_vulkan_cache_restore.outputs.cache-matched-key }}'; Worker='rdt_whisper_worker_vulkan.exe'; StageVerify='${{ steps.worker_arm64_vulkan_stage_verify.outcome }}'; CacheVerify='${{ steps.worker_arm64_vulkan_cache_verify.outcome }}'; CacheSave='${{ steps.worker_arm64_vulkan_cache_save.outcome }}'; CacheSaveRecovery='${{ steps.worker_arm64_vulkan_cache_save_recovery.outcome }}'; ArtifactFallback='${{ steps.worker_arm64_vulkan_artifact_fallback.outcome }}'; Build='${{ steps.worker_arm64_vulkan_build.outcome }}' }
           )
           Write-Host 'WINDOWS_ARM64_COMPONENT_OUTCOMES_BEGIN'
-          $checks | Format-Table Component, CacheRestore, CacheHit, StageVerify, CacheVerify, CacheSave, CacheSaveRecovery, ArtifactFallback, Build -AutoSize | Out-String | Write-Host
+          $checks | Format-Table Component, CacheRestore, CacheHit, CacheKey, MatchedKey, StageVerify, CacheVerify, CacheSave, CacheSaveRecovery, ArtifactFallback, Build -AutoSize | Out-String | Write-Host
           Write-Host 'WINDOWS_ARM64_COMPONENT_OUTCOMES_END'
           $requireComponentCacheHits = '${{ inputs.require_worker_component_cache_hits }}' -eq 'true'
           foreach ($check in $checks) {
@@ -1366,11 +1360,11 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { throw 'Windows frontend dependency installation failed.' }
-      - name: Stamp isolated Windows build version (2A08 namespace)
+      - name: Stamp isolated Windows build version (2A09 namespace)
         working-directory: rdt_connect
         shell: pwsh
         run: |
-          node scripts/stamp-platform-build.cjs windows 2A08
+          node scripts/stamp-platform-build.cjs windows 2A09
           if ($LASTEXITCODE -ne 0) { throw 'Windows build marker/version stamping failed.' }
           node scripts/test-platform-build-stamping.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Platform build marker stamping tests failed.' }
@@ -1652,7 +1646,7 @@ jobs:
           foreach ($item in $installers) { $assets += @($item.FullName, ($item.FullName + '.sha256'), ($item.FullName + '.sig'), ($item.FullName + '.sig.sha256')) }
           $arguments = @(
             'rdt_connect/scripts/release_artifact_manifest.py',
-            '--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A08',
+            '--platform', 'windows', '--architecture', 'ARM64', '--marker', '2A09',
             '--tauri-config', 'rdt_connect/src-tauri/tauri.conf.json',
             '--repository', $env:GITHUB_REPOSITORY, '--source-sha', $env:GITHUB_SHA,
             '--source-ref', $env:GITHUB_REF, '--run-id', $env:GITHUB_RUN_ID,

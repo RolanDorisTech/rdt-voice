@@ -1894,6 +1894,7 @@ def health(
             "engine_ready":bool(engine_status.get("ready")),
             "features":{"concurrent":True,"concurrent_requests":True,"parallel_inference":False,
                         "active_endpoint":True,"inference_serialized":True,
+                        "private_mode_no_save":True,
                         "engine_ready":bool(engine_status.get("ready")),"formats":SUPPORTED_HINTS}}
 
 # RDT Connect browser handoff: one-time codes, never bearer tokens in a URL.
@@ -1996,6 +1997,7 @@ async def trans(
     audio_cache_dir: str = Form(default=None),
     language: str = Form(default="auto"),
     job_id: Optional[str] = Form(default=None),
+    private_mode: bool = Form(default=False),
     authorization: Optional[str] = Header(None),
     host: Optional[str] = Header(None),
     origin: Optional[str] = Header(None),
@@ -2013,6 +2015,7 @@ async def trans(
         audio_cache_dir=audio_cache_dir,
         language=language,
         job_id=stable_job_id,
+        private_mode=private_mode,
         authorization=authorization,
         host=host,
         origin=origin,
@@ -2064,6 +2067,7 @@ def _transcribe_sync(
     audio_cache_dir: Optional[str] = None,
     language: str = "auto",
     job_id: Optional[str] = None,
+    private_mode: bool = False,
     authorization: Optional[str] = None,
     host: Optional[str] = None,
     origin: Optional[str] = None,
@@ -2114,17 +2118,23 @@ def _transcribe_sync(
             return {"text":"","reason":"empty","job_id":job_id}
         set_progress(job_id, 8, "received", label=f"Received {total / (1024*1024):.1f} MB")
 
-        timestamp=datetime.datetime.now().strftime("%Y%m%d_%H%M%S"); short_id=uuid.uuid4().hex[:6]
-        save_name=f"{timestamp}_{short_id}_{original_name}"
-        saved_path=cache_dir/save_name
-        try:
-            shutil.copyfile(inp, saved_path)
-            _set_posix_private_mode(pathlib.Path(saved_path), 0o600)
-            print(f"[CACHE] saved {saved_path.name}")
-        except Exception as e:
-            print(f"[CACHE ERROR] {type(e).__name__}")
-            saved_path=None
-        set_progress(job_id, 15, "saved", label="Recording saved")
+        if private_mode:
+            # Hush/private requests are processed from temporary files only. Never
+            # copy the uploaded audio into the persistent Recordings cache.
+            saved_path = None
+            set_progress(job_id, 15, "private_no_save", label="Private audio not saved")
+        else:
+            timestamp=datetime.datetime.now().strftime("%Y%m%d_%H%M%S"); short_id=uuid.uuid4().hex[:6]
+            save_name=f"{timestamp}_{short_id}_{original_name}"
+            saved_path=cache_dir/save_name
+            try:
+                shutil.copyfile(inp, saved_path)
+                _set_posix_private_mode(pathlib.Path(saved_path), 0o600)
+                print(f"[CACHE] saved {saved_path.name}")
+            except Exception as e:
+                print(f"[CACHE ERROR] {type(e).__name__}")
+                saved_path=None
+            set_progress(job_id, 15, "saved", label="Recording saved")
 
         w1=inp+".1.wav"; w2=inp+".2.wav"
         cmd=[FFMPEG,"-hide_banner","-loglevel","error","-y","-i",inp,"-vn","-sn","-dn","-ar","16000","-ac","1","-f","wav",w1]

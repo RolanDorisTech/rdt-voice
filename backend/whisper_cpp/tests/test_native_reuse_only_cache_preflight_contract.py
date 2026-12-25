@@ -37,7 +37,7 @@ class NativeReuseOnlyCachePreflightContractTests(unittest.TestCase):
         arm64 = read_yaml("windows-arm64-installer.yml")
         for event in ("workflow_call", "workflow_dispatch"):
             cache_only = arm64["on"][event]["inputs"]["require_worker_component_cache_hits"]
-            self.assertEqual(cache_only["default"], "false")
+            self.assertEqual(cache_only["default"], "true")
             self.assertEqual(cache_only["type"], "boolean")
 
         items = steps(arm64, "package")

@@ -2080,6 +2080,7 @@ def health(host: Optional[str]=Header(None)):
             "engine_ready":bool(engine_status.get("ready")),
             "features":{"concurrent":True,"concurrent_requests":True,"parallel_inference":False,
                         "active_endpoint":True,"inference_serialized":True,
+                        "private_mode_no_save":True,
                         "engine_ready":bool(engine_status.get("ready")),"formats":SUPPORTED_HINTS}}
 
 # RDT Connect browser handoff: one-time codes, never bearer tokens in a URL.
@@ -2302,6 +2303,7 @@ def _transcribe_sync(
     audio_cache_dir: Optional[str] = None,
     language: str = "auto",
     job_id: Optional[str] = None,
+    private_mode: bool = False,
     authorization: Optional[str] = None,
     host: Optional[str] = None,
     origin: Optional[str] = None,
@@ -2389,30 +2391,35 @@ def _transcribe_sync(
             set_progress(job_id, 100, "empty", label="No audio samples found")
             return {"text":"","reason":"empty","job_id":job_id}
 
-        # Cache only media that FFmpeg decoded and whose normalized PCM passed the
-        # worker contract checks. A per-cache lock makes the quota check and copy one
-        # operation across the bounded set of concurrent transcription requests.
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        short_id = uuid.uuid4().hex[:8]
-        save_name = f"{timestamp}_{short_id}_{original_name}"
-        candidate_path = cache_dir / save_name
-        try:
-            with _RECORDING_CACHE_LOCK:
-                if _recording_quota_allows(cache_dir, pathlib.Path(inp).stat().st_size):
-                    shutil.copyfile(inp, candidate_path)
-                    _set_posix_private_mode(candidate_path, 0o600)
-                    saved_path = candidate_path
-                    print(f"[CACHE] saved {saved_path.name}")
-                else:
-                    print("[CACHE] retention quota reached; recording copy skipped")
-        except Exception as exc:
-            try:
-                candidate_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            print(f"[CACHE ERROR] {type(exc).__name__}")
+        if private_mode:
+            # Hush/private requests are processed from temporary files only. Never
+            # copy the uploaded audio into the persistent Recordings cache.
             saved_path = None
-        set_progress(job_id, 15, "saved", label=("Recording saved" if saved_path else "Recording decoded; cache retention limit reached"))
+            set_progress(job_id, 15, "private_no_save", label="Private audio not saved")
+        else:
+            # Cache only media that FFmpeg decoded and whose normalized PCM passed
+            # the worker contract checks. Keep legacy retention for ordinary requests.
+            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            short_id = uuid.uuid4().hex[:8]
+            save_name = f"{timestamp}_{short_id}_{original_name}"
+            candidate_path = cache_dir / save_name
+            try:
+                with _RECORDING_CACHE_LOCK:
+                    if _recording_quota_allows(cache_dir, pathlib.Path(inp).stat().st_size):
+                        shutil.copyfile(inp, candidate_path)
+                        _set_posix_private_mode(candidate_path, 0o600)
+                        saved_path = candidate_path
+                        print(f"[CACHE] saved {saved_path.name}")
+                    else:
+                        print("[CACHE] retention quota reached; recording copy skipped")
+            except Exception as exc:
+                try:
+                    candidate_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                print(f"[CACHE ERROR] {type(exc).__name__}")
+                saved_path = None
+            set_progress(job_id, 15, "saved", label=("Recording saved" if saved_path else "Recording decoded; cache retention limit reached"))
         set_progress(job_id, 42, "analyzing", label="Checking speech and silence")
 
         _check_transcription_cancelled(job_id, cancel_event)
@@ -2538,6 +2545,7 @@ async def trans(
     audio_cache_dir: str = Form(default=None),
     language: str = Form(default="auto"),
     job_id: Optional[str] = Form(default=None),
+    private_mode: bool = Form(default=False),
     authorization: Optional[str] = Header(None),
     host: Optional[str] = Header(None),
     origin: Optional[str] = Header(None),
@@ -2555,6 +2563,7 @@ async def trans(
         audio_cache_dir=audio_cache_dir,
         language=language,
         job_id=stable_job_id,
+        private_mode=private_mode,
         authorization=authorization,
         host=host,
         origin=origin,

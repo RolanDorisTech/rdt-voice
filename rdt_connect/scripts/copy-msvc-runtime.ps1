@@ -34,6 +34,7 @@ if (-not $redistRoots) {
 }
 
 $archRoot = $null
+$selectedVersion = $null
 $ompDll = $null
 $crtDll = $null
 
@@ -41,7 +42,6 @@ foreach ($root in $redistRoots) {
     $versions = Get-ChildItem -LiteralPath $root.FullName -Directory |
         Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
         Sort-Object { [version]$_.Name } -Descending
-
     foreach ($version in $versions) {
         $candidateRoot = Join-Path $version.FullName $arch
         if (-not (Test-Path $candidateRoot)) { continue }
@@ -57,6 +57,7 @@ foreach ($root in $redistRoots) {
 
         if ($candidateOmp -and $candidateCrt) {
             $archRoot = $candidateRoot
+            $selectedVersion = $version.Name
             $ompDll = $candidateOmp
             $crtDll = $candidateCrt
             break
@@ -77,6 +78,72 @@ $runtimeDirs = @(
     $ompDll.Directory.FullName
 ) | Select-Object -Unique
 
+# Verify selected CRT/OpenMP DLL PE headers before copying any runtime files.
+function Get-RdtPeMachine([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $reader = [System.IO.BinaryReader]::new($stream)
+    try {
+        if ($stream.Length -lt 0x40) { throw "Truncated DOS header: $Path" }
+        if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid DOS header: $Path" }
+        $stream.Position = 0x3C
+        $peOffset = $reader.ReadInt32()
+        if ($peOffset -lt 0x40 -or $peOffset -gt ($stream.Length - 6)) {
+            throw "Invalid PE header offset: $Path"
+        }
+        $stream.Position = $peOffset
+        if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE signature: $Path" }
+        return [int]$reader.ReadUInt16()
+    } finally {
+        $reader.Dispose()
+        $stream.Dispose()
+    }
+}
+
+$expectedMachine = if ($TargetArch -eq 'ARM64') { 0xAA64 } else { 0x8664 }
+foreach ($runtimeDir in $runtimeDirs) {
+    if (-not (Test-Path -LiteralPath $runtimeDir -PathType Container)) {
+        throw "Selected MSVC runtime directory is missing: $runtimeDir"
+    }
+    $runtimeDlls = @(Get-ChildItem -LiteralPath $runtimeDir -File -Filter '*.dll')
+    if ($runtimeDlls.Count -eq 0) {
+        throw "Selected MSVC runtime directory contains no DLLs: $runtimeDir"
+    }
+    foreach ($runtimeDll in $runtimeDlls) {
+        # Emit source evidence before PE parsing or mismatch rejection.
+        $runtimeHash = (Get-FileHash -LiteralPath $runtimeDll.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        Write-Host ("MSVC_RUNTIME_CANDIDATE_SOURCE={0}|{1}|{2}" -f $runtimeDll.Name, $runtimeDll.FullName, $runtimeHash)
+        $machine = Get-RdtPeMachine $runtimeDll.FullName
+        Write-Host ("MSVC_RUNTIME_CANDIDATE_MACHINE={0}|0x{1:X4}" -f $runtimeDll.Name, $machine)
+        if ($machine -ne $expectedMachine) {
+            throw (
+                "Refusing to copy wrong-architecture MSVC runtime: {0}; " +
+                "expected {1} PE 0x{2:X4}, found 0x{3:X4}." -f
+                $runtimeDll.FullName, $TargetArch, $expectedMachine, $machine
+            )
+        }
+    }
+}
+Write-Host "Verified selected MSVC runtime DLL architecture: $TargetArch"
+Write-Host "MSVC_RUNTIME_TARGET_ARCH=$TargetArch"
+Write-Host "MSVC_RUNTIME_SELECTED_ROOT=$archRoot"
+Write-Host "MSVC_RUNTIME_SELECTED_VERSION=$selectedVersion"
+Write-Host "MSVC_RUNTIME_CRT_DIRECTORY=$($crtDll.Directory.FullName)"
+Write-Host "MSVC_RUNTIME_OPENMP_DIRECTORY=$($ompDll.Directory.FullName)"
+$sourceRuntimeNames = @('vcruntime140.dll', 'vcruntime140_1.dll', 'vcomp140.dll')
+foreach ($runtimeName in $sourceRuntimeNames) {
+    $sourceFound = $false
+    foreach ($runtimeDir in $runtimeDirs) {
+        $runtimePath = Join-Path $runtimeDir $runtimeName
+        if (Test-Path -LiteralPath $runtimePath -PathType Leaf) {
+            $sourceFound = $true
+            $runtimeHash = (Get-FileHash -LiteralPath $runtimePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "MSVC_RUNTIME_SOURCE=$runtimeName|$runtimePath|$runtimeHash"
+        }
+    }
+    if (-not $sourceFound) {
+        Write-Host "MSVC_RUNTIME_SOURCE_NOT_PRESENT=$runtimeName"
+    }
+}
 foreach ($runtimeDir in $runtimeDirs) {
     Get-ChildItem -LiteralPath $runtimeDir -File |
         ForEach-Object {

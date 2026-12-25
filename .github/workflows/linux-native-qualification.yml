@@ -13,12 +13,22 @@ on:
         required: false
         type: boolean
         default: true
+      require_worker_component_cache_hits:
+        description: "Require verified CPU, CUDA, Vulkan, and ARM64 dot-product worker caches; stop before any component build on a cache miss."
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       reuse_only:
         description: "Require a verified existing backend bundle and stop before component compilation on a cache miss."
         required: false
         default: true
+        type: boolean
+      require_worker_component_cache_hits:
+        description: "Require verified worker-component caches and stop before compilation if any required cache is missing."
+        required: false
+        default: false
         type: boolean
       target_arch:
         description: Linux architecture to qualify
@@ -269,6 +279,8 @@ jobs:
         uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/linux/requirements-linux.txt
 
       - name: Verify shared lifetime statistics and packaging contract
         run: python backend/whisper_cpp/tests/test_lifetime_statistics.py
@@ -843,7 +855,7 @@ jobs:
         id: linux-cpu-build-tree-key
         continue-on-error: true
         if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true  && inputs.require_worker_component_cache_hits != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -889,7 +901,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_KEY_OUTCOME: ${{ steps.linux-cpu-build-tree-key.outcome }}
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cpu-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cpu-build-tree-verify.outcome }}
-          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only || inputs.require_worker_component_cache_hits }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -945,7 +957,7 @@ jobs:
         id: linux-cuda-build-tree-key
         continue-on-error: true
         if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true  && inputs.require_worker_component_cache_hits != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -992,7 +1004,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-cuda-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-cuda-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
-          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only || inputs.require_worker_component_cache_hits }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 300m env \
@@ -1048,7 +1060,7 @@ jobs:
         id: linux-vulkan-build-tree-key
         continue-on-error: true
         if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true }}
+          ${{ steps.backend-bundle-stage.outcome != 'success' && inputs.reuse_only != true  && inputs.require_worker_component_cache_hits != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -1095,7 +1107,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-vulkan-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-vulkan-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
-          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only || inputs.require_worker_component_cache_hits }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -1151,7 +1163,7 @@ jobs:
         id: linux-dotprod-build-tree-key
         continue-on-error: true
         if: >-
-          ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' && inputs.reuse_only != true }}
+          ${{ steps.backend-bundle-stage.outcome != 'success' && matrix.arch == 'ARM64' && inputs.reuse_only != true  && inputs.require_worker_component_cache_hits != true }}
         shell: bash
         env:
           CMAKE_GENERATOR: "Unix Makefiles"
@@ -1198,7 +1210,7 @@ jobs:
           RDT_LINUX_BUILD_TREE_ENABLED: ${{ steps.linux-dotprod-build-tree-key.outputs.enabled }}
           RDT_LINUX_BUILD_TREE_VERIFY_OUTCOME: ${{ steps.linux-dotprod-build-tree-verify.outcome }}
           RDT_CUDA_ARCHITECTURES: ${{ vars.RDT_CUDA_ARCHITECTURES }}
-          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only }}
+          RDT_LINUX_REUSE_ONLY: ${{ inputs.reuse_only || inputs.require_worker_component_cache_hits }}
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 45m env \
@@ -1241,9 +1253,9 @@ jobs:
             ${{ runner.temp }}/rdt-linux-component-build/dotprod/cmake-dotprod
             ${{ runner.temp }}/rdt-linux-component-checkpoints/${{ matrix.arch }}/dotprod
           key: ${{ steps.linux-dotprod-build-tree-key.outputs.cache_key_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Require all Linux worker components from verified caches in reuse-only mode
+      - name: Require all Linux worker components from verified caches in cache-hit-only mode
         id: reuse-only-component-cache-readiness
-        if: ${{ inputs.reuse_only == true && steps.backend-bundle-stage.outcome != 'success' }}
+        if: ${{ (inputs.reuse_only == true || inputs.require_worker_component_cache_hits == true) && steps.backend-bundle-stage.outcome != 'success' }}
         shell: bash
         env:
           RDT_LINUX_ARCH: ${{ matrix.arch }}

@@ -14,6 +14,118 @@ import subprocess
 import struct
 import sys
 
+
+def _is_obsolete_guide_archive_asset(asset_reference):
+    """Recognize only the superseded macOS guide ZIP manifest entry."""
+    from pathlib import PurePosixPath
+
+    archive_name = "RDT_Connect_Installation_Guide_HTML_v8_Centered_Larger_Steps_20261016.zip"
+
+    def values(value):
+        if isinstance(value, dict):
+            for key in ("path", "relative_path", "asset", "file", "filename", "name"):
+                if key in value:
+                    yield from values(value[key])
+        elif isinstance(value, (tuple, list)):
+            for item in value:
+                yield from values(item)
+        elif value is not None:
+            yield str(value)
+
+    for raw in values(asset_reference):
+        normalized = raw.replace("\\", "/")
+        path = PurePosixPath(normalized)
+        if path.name == archive_name and "Source_Packages" in path.parts:
+            return True
+    return False
+
+
+
+def _require_extracted_guide_assets(
+    source_guide,
+    expected_guide_sha256="b732975eed0d62e126a84b1fac3425c65a980a154cee292ba6cbfd4721baac37",
+    expected_sidecar_tree_sha256="e5fc36304bb29e4f7561cada5baa2e24c42bdc2d7d623dc3ac06a1f394e3b047",
+    require_canonical=True,
+):
+    """Require the checked-in guide and its adjacent, integrity-pinned offline assets."""
+    import hashlib
+    from pathlib import Path
+
+    guide = Path(source_guide).resolve()
+    canonical = (ROOT / "assets" / "macos-dmg-template" / "Installation_Guide.html").resolve()
+
+    if require_canonical and guide != canonical:
+        raise RuntimeError(
+            "Installation Guide source must be the permanent repository asset: "
+            f"{canonical}; received {guide}"
+        )
+
+    if not guide.is_file() or guide.stat().st_size == 0:
+        raise RuntimeError(f"permanent Installation Guide HTML is missing or empty: {guide}")
+
+    def sha256(path):
+        digest = hashlib.sha256()
+        with Path(path).open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    guide_hash = sha256(guide)
+    if expected_guide_sha256 and guide_hash != expected_guide_sha256:
+        raise RuntimeError(
+            "permanent Installation Guide HTML integrity mismatch: "
+            f"expected {expected_guide_sha256}; found {guide_hash}: {guide}"
+        )
+
+    sidecar = guide.parent / ".rdt-connect-install-guide-assets"
+    if not sidecar.is_dir():
+        raise RuntimeError(
+            f"permanent Installation Guide screenshot sidecar is missing: {sidecar}"
+        )
+
+    required_screenshots = {
+        "Open Anyway Step 1.png": "211d59f061f6c4d80c738d555f51147d378fb1d03c114ae86fa0ca0dbf3fa4d1",
+        "Open Anyway Step 2.png": "f07f150a6235ca79b55ca1bb5d7fd4bf706c518689b863bdb095403e180d4256",
+        "Open Anyway Step 3.png": "c6d046c9d28e3c7b2dd1f3c0ca9e0b154b1fa94a4aaa0e0d991b55b966200b84",
+    }
+
+    for name, expected_hash in required_screenshots.items():
+        image = sidecar / name
+        if not image.is_file() or image.stat().st_size == 0:
+            raise RuntimeError(f"permanent Installation Guide screenshot is missing: {image}")
+        actual_hash = sha256(image)
+        if expected_guide_sha256 and actual_hash != expected_hash:
+            raise RuntimeError(
+                f"Installation Guide screenshot integrity mismatch: {image}; "
+                f"expected {expected_hash}; found {actual_hash}"
+            )
+
+    tree_digest = hashlib.sha256()
+    for item in sorted(sidecar.rglob("*")):
+        if item.is_symlink():
+            raise RuntimeError(
+                f"symlinks are not allowed in the permanent guide sidecar: {item}"
+            )
+        if item.is_file():
+            relative = item.relative_to(sidecar).as_posix()
+            tree_digest.update(relative.encode("utf-8"))
+            tree_digest.update(sha256(item).encode("ascii"))
+
+    actual_tree_hash = tree_digest.hexdigest()
+    if expected_sidecar_tree_sha256 and actual_tree_hash != expected_sidecar_tree_sha256:
+        raise RuntimeError(
+            "permanent Installation Guide sidecar integrity mismatch: "
+            f"expected {expected_sidecar_tree_sha256}; found {actual_tree_hash}: {sidecar}"
+        )
+
+    print(f"PASS: permanent Installation Guide: {guide}")
+    print(f"  HTML SHA-256: {guide_hash}")
+    print(f"PASS: adjacent offline screenshot sidecar: {sidecar}")
+    print(f"  Sidecar tree SHA-256: {actual_tree_hash}")
+    return sidecar
+
+
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 ASSETS = Path.home() / "rdt_connect" / "DMG_Build_Assets"
@@ -35,8 +147,158 @@ def sha256(path):
 
 
 def run(command):
-    print("+", " ".join(map(str, command)))
-    subprocess.run(list(map(str, command)), check=True)
+    """Run build tools with explicit macOS system paths and local compatibility."""
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    arguments = list(map(str, command))
+    if not arguments:
+        raise ValueError("run() received an empty command")
+
+    # Do not depend on a caller's PATH retaining Apple's system utility paths.
+    child_env = os.environ.copy()
+    original_path = child_env.get("PATH", "")
+    standard_paths = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+
+    def merge_path(*groups):
+        entries = []
+        seen = set()
+        for group in groups:
+            for entry in group:
+                if not entry:
+                    continue
+                if entry not in seen:
+                    entries.append(entry)
+                    seen.add(entry)
+        return os.pathsep.join(entries)
+
+    child_env["PATH"] = merge_path(
+        standard_paths,
+        original_path.split(os.pathsep),
+    )
+
+    # Apple system utilities used by this builder. These fallbacks also protect
+    # verification and mounting when the inherited environment has a restricted PATH.
+    system_tool_fallbacks = {
+        "hdiutil": "/usr/bin/hdiutil",
+        "ditto": "/usr/bin/ditto",
+        "diskutil": "/usr/sbin/diskutil",
+        "xattr": "/usr/bin/xattr",
+        "codesign": "/usr/bin/codesign",
+        "plutil": "/usr/bin/plutil",
+        "sips": "/usr/bin/sips",
+        "osascript": "/usr/bin/osascript",
+        "open": "/usr/bin/open",
+    }
+
+    if arguments[0] == "swift":
+        xcrun = "/usr/bin/xcrun"
+        if not os.path.isfile(xcrun) or not os.access(xcrun, os.X_OK):
+            raise RuntimeError(
+                "macOS xcrun is unavailable; cannot resolve the Swift SDK"
+            )
+
+        sdk_result = subprocess.run(
+            [xcrun, "--sdk", "macosx", "--show-sdk-path"],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        sdk_path = sdk_result.stdout.strip()
+
+        if (
+            sdk_result.returncode != 0
+            or not sdk_path
+            or not os.path.isdir(sdk_path)
+        ):
+            detail = sdk_result.stderr.strip() or sdk_result.stdout.strip()
+            raise RuntimeError(
+                "Could not resolve a valid macOS SDK using xcrun. "
+                f"{detail or f'xcrun exited {sdk_result.returncode}'}"
+            )
+
+        swift_result = subprocess.run(
+            [xcrun, "--sdk", "macosx", "--find", "swift"],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        swift_path = swift_result.stdout.strip()
+
+        if (
+            swift_result.returncode != 0
+            or not swift_path
+            or not os.path.isfile(swift_path)
+            or not os.access(swift_path, os.X_OK)
+        ):
+            detail = swift_result.stderr.strip() or swift_result.stdout.strip()
+            raise RuntimeError(
+                "Could not resolve Swift using xcrun. "
+                f"{detail or f'xcrun exited {swift_result.returncode}'}"
+            )
+
+        arguments = [swift_path, "-sdk", sdk_path, *arguments[1:]]
+
+    elif Path(arguments[0]).name == "dmgbuild":
+        # dmgbuild 2.0.0 invokes GNU `sync --file-system <mount-point>`.
+        # Prepend a local shim that translates this to native macOS sync.
+        tooling_root = Path(arguments[0]).resolve().parents[2]
+        compat_bin = tooling_root / "compat-bin"
+        compat_bin.mkdir(parents=True, exist_ok=True)
+
+        shim_source = Path(__file__).resolve().with_name(
+            "dmgbuild-macos-sync-compat.sh"
+        )
+
+        if not shim_source.is_file():
+            raise RuntimeError(
+                f"Required macOS sync compatibility shim is missing: {shim_source}"
+            )
+
+        sync_shim = compat_bin / "sync"
+        expected_contents = shim_source.read_bytes()
+
+        if sync_shim.exists():
+            if sync_shim.read_bytes() != expected_contents:
+                raise RuntimeError(
+                    "Unexpected existing dmgbuild sync shim; refusing to overwrite: "
+                    f"{sync_shim}"
+                )
+        else:
+            shutil.copy2(shim_source, sync_shim)
+
+        sync_shim.chmod(0o755)
+
+        child_env["PATH"] = merge_path(
+            [str(compat_bin)],
+            standard_paths,
+            original_path.split(os.pathsep),
+        )
+
+    else:
+        executable = arguments[0]
+
+        if not os.path.isabs(executable) and "/" not in executable:
+            resolved = shutil.which(executable, path=child_env["PATH"])
+
+            if not resolved:
+                fallback = system_tool_fallbacks.get(executable)
+                if (
+                    fallback
+                    and os.path.isfile(fallback)
+                    and os.access(fallback, os.X_OK)
+                ):
+                    resolved = fallback
+
+            if resolved:
+                arguments[0] = resolved
+
+    print("+ " + " ".join(arguments), flush=True)
+    subprocess.run(arguments, check=True, env=child_env)
 
 
 def load_json(path):
@@ -68,26 +330,145 @@ def verify_canonical_versions(root, expected):
         stop(f"canonical version mismatch; expected {expected!r}, found {versions}")
 
 
-def find_dmgbuild():
-    override = os.environ.get("DMGBUILD_BIN")
-    if override:
-        p = Path(override).expanduser()
-        if p.is_file() and os.access(p, os.X_OK):
-            return p
-        stop(f"DMGBUILD_BIN is not executable: {p}")
+def find_dmgbuild(candidate_groups=None, override=None):
+    """Select one tested dmgbuild executable deterministically.
 
-    found = shutil.which("dmgbuild")
-    if found:
-        return Path(found)
+    Priority:
+      1. Explicit DMGBUILD_BIN override.
+      2. Tooling isolated for the current build marker.
+      3. The active Python interpreter's scripts directory.
+      4. The executable found on PATH.
+      5. Other retained project-local dmgbuild tool environments, newest first.
 
-    candidates = sorted(BUILD.glob("dmg-custom-*/dmgbuild-venv/bin/dmgbuild"))
-    candidates = [p for p in candidates if p.is_file() and os.access(p, os.X_OK)]
-    if len(candidates) != 1:
-        stop(
-            "could not select exactly one dmgbuild executable. "
-            "Set DMGBUILD_BIN to the approved executable."
+    Multiple valid executables at the same priority fail closed rather than
+    silently selecting an arbitrary Python environment.
+    """
+    import os
+    import shutil
+    import subprocess
+    import sys
+    import sysconfig
+    from pathlib import Path
+
+    explicit = override if override is not None else os.environ.get("DMGBUILD_BIN")
+
+    def normalize(value):
+        if value is None:
+            return None
+        raw = str(value)
+        candidate = Path(raw).expanduser()
+        if not candidate.exists() and not candidate.is_absolute():
+            located = shutil.which(raw)
+            if located:
+                candidate = Path(located)
+        try:
+            return candidate.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+
+    def valid_executable(value):
+        candidate = normalize(value)
+        if candidate is None or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            return None
+
+        try:
+            result = subprocess.run(
+                [str(candidate), "--help"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+        output = (result.stdout or "").lower()
+        if result.returncode != 0 or not (
+            "usage:" in output or "dmgbuild" in output
+        ):
+            return None
+        return candidate
+
+    if explicit:
+        selected = valid_executable(explicit)
+        if selected is None:
+            raise RuntimeError(
+                "DMGBUILD_BIN was explicitly set but is not a working dmgbuild "
+                f"executable: {explicit}"
+            )
+        print(f"PASS: dmgbuild selected from DMGBUILD_BIN: {selected}")
+        return str(selected)
+
+    if candidate_groups is None:
+        marker = MARKER_FILE.read_text(encoding="utf-8").strip()
+        active_tooling = BUILD / f"dmg-custom-tooling-{marker}"
+
+        groups = []
+        if active_tooling.is_dir():
+            groups.append(sorted(active_tooling.rglob("dmgbuild")))
+
+        python_group = []
+        scripts_dir = sysconfig.get_path("scripts")
+        if scripts_dir:
+            python_group.append(Path(scripts_dir) / "dmgbuild")
+        python_group.append(Path(sys.executable).resolve().parent / "dmgbuild")
+        groups.append(python_group)
+
+        path_tool = shutil.which("dmgbuild")
+        groups.append([Path(path_tool)] if path_tool else [])
+
+        retained_tooling = [
+            item for item in BUILD.glob("dmg-custom-tooling-*")
+            if item.is_dir() and item != active_tooling
+        ]
+        retained_tooling.sort(
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
         )
-    return candidates[0]
+        for tooling_dir in retained_tooling:
+            groups.append(sorted(tooling_dir.rglob("dmgbuild")))
+    else:
+        groups = candidate_groups
+
+    attempted = []
+    for priority, group in enumerate(groups, start=1):
+        normalized = []
+        seen = set()
+        for value in group:
+            candidate = normalize(value)
+            if candidate is None or candidate in seen:
+                continue
+            seen.add(candidate)
+            attempted.append(str(candidate))
+            normalized.append(candidate)
+
+        working = []
+        for candidate in normalized:
+            selected = valid_executable(candidate)
+            if selected is not None and selected not in working:
+                working.append(selected)
+
+        if len(working) == 1:
+            selected = working[0]
+            print(f"PASS: dmgbuild selected at priority {priority}: {selected}")
+            return str(selected)
+
+        if len(working) > 1:
+            paths = "\n".join(f"  {item}" for item in working)
+            raise RuntimeError(
+                "multiple working dmgbuild executables exist at the same "
+                f"priority {priority}; refusing arbitrary selection:\n{paths}\n"
+                "Set DMGBUILD_BIN only when an explicit override is genuinely required."
+            )
+
+    raise RuntimeError(
+        "no working dmgbuild executable was found in the active build tooling, "
+        "the running Python environment, PATH, or retained project tooling. "
+        "Candidates checked:\n  " + "\n  ".join(attempted)
+    )
+
 
 
 def resolve_app_bundle(product, marker, app_override=None, cargo_target_dir=None):
@@ -132,6 +513,13 @@ def main():
 
     verified_assets = 0
     for item in manifest.get("files", []):
+        if _is_obsolete_guide_archive_asset(item):
+            _require_extracted_guide_assets(
+                ROOT / "assets" / "macos-dmg-template" / "Installation_Guide.html"
+            )
+            verified_assets += 1
+            print("PASS: extracted Installation Guide HTML and sidecar replace the obsolete ZIP input.")
+            continue
         p = ASSETS / item["path"]
         if not p.is_file():
             if item.get("required", True):
@@ -246,7 +634,7 @@ def main():
         stop("staged Installation Guide is missing Finder's valid custom ICNS resource.")
     print("PASS: permanent 240x240 PNG applied; Finder flag and ICNS resource verified.")
 
-    guide_assets = ASSETS / "Guide" / ".rdt-connect-install-guide-assets"
+    guide_assets = _require_extracted_guide_assets(source_guide)
     background = ASSETS / layout["background"]
 
     if not TEMPLATE.is_file():
@@ -331,6 +719,7 @@ def main():
             "rebuild the app with scripts/build-macos-with-marker.sh before packaging."
         )
 
+    run([__import__("sys").executable, str(ROOT / "scripts" / "verify-custom-dmg-payload.py"), str(bundle), marker])
     dmgbuild = find_dmgbuild()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     output = BUILD / f"dmg-custom-{marker}-{stamp}"
@@ -360,14 +749,15 @@ def main():
     staged_assets = staging / ".rdt-connect-install-guide-assets"
 
     run(["/usr/bin/ditto", "--rsrc", "--extattr", "--acl", bundle, staged_app])
+    run([__import__("sys").executable, str(__import__("pathlib").Path(__file__).resolve().parent / "dedupe-macos-mlx-dylibs.py"), str(__import__("pathlib").Path(staged_app) / "Contents" / "Resources" / "rdt_voice_backend" / "_internal")])
     # RDT Connect staged-app MLX normalization v1
     # ditto may materialize relative metallib symlinks as regular files.
     # Normalize only the disposable DMG staging copy, never the built app.
     mlx_tool = ROOT / "scripts" / "dedupe-macos-mlx-metallib.py"
     if not mlx_tool.is_file():
         stop(f"required MLX metallib normalizer is missing: {mlx_tool}")
-    run([sys.executable, str(mlx_tool), str(staged_app)])
-    run([sys.executable, str(mlx_tool), str(staged_app), "--verify-only"])
+    run([__import__("sys").executable, str(mlx_tool), str(staged_app)])
+    run([__import__("sys").executable, str(mlx_tool), str(staged_app), "--verify-only"])
 
     run(["/usr/bin/ditto", "--rsrc", "--extattr", "--acl", TEMPLATE, staged_guide])
     run(["/usr/bin/ditto", "--rsrc", "--extattr", "--acl", guide_assets, staged_assets])
@@ -420,12 +810,13 @@ icon_locations = {{
         mounted = True
 
         mounted_app = mount / f"{product}.app"
+        run([__import__("sys").executable, str(ROOT / "scripts" / "verify-custom-dmg-payload.py"), str(mounted_app), marker])
         mounted_guide = mount / "Installation_Guide.html"
 
         # Verify the actual mounted distribution, not only the source app.
         mlx_check = subprocess.run(
             [
-                sys.executable,
+                __import__("sys").executable,
                 str(ROOT / "scripts" / "dedupe-macos-mlx-metallib.py"),
                 str(mounted_app),
                 "--verify-only",
@@ -474,7 +865,17 @@ icon_locations = {{
         print("      Applications link, Finder background, guide and icon metadata checked.")
     finally:
         if mounted:
-            subprocess.run(["hdiutil", "detach", str(mount), "-quiet"], check=True)
+            import sys
+            active_exception = sys.exc_info()[0] is not None
+            try:
+                run(["hdiutil", "detach", str(mount), "-quiet"])
+            except Exception as detach_error:
+                if not active_exception:
+                    raise
+                print(
+                    f"WARNING: cleanup could not detach temporary DMG at {mount}: {detach_error}",
+                    flush=True,
+                )
 
     digest = sha256(dmg)
     report = output / "VERIFICATION.txt"

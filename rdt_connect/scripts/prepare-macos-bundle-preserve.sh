@@ -126,12 +126,16 @@ if [[ ! -s "$RESOURCES/rdt_voice_web_manifest.json" ]]; then
   echo "ERROR: required Voice web manifest is missing: $RESOURCES/rdt_voice_web_manifest.json" >&2
   exit 4
 fi
-if [[ ! -d "$RESOURCES/rdt_voice_web/assets" ]]; then
-  echo "ERROR: required Voice web reference assets are missing: $RESOURCES/rdt_voice_web/assets" >&2
+if [[ ! -d "$REPO_ROOT/assets" || -L "$REPO_ROOT/assets" ]]; then
+  echo "ERROR: canonical Connect source assets are missing or unsafe: $REPO_ROOT/assets" >&2
+  exit 4
+fi
+if [[ ! -s "$REPO_ROOT/assets/rdt_logo_BIG_yellow_halo_trans_bg.png" || -L "$REPO_ROOT/assets/rdt_logo_BIG_yellow_halo_trans_bg.png" ]]; then
+  echo "ERROR: canonical Connect source logo is missing or unsafe: $REPO_ROOT/assets/rdt_logo_BIG_yellow_halo_trans_bg.png" >&2
   exit 4
 fi
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-RUN_ROOT="$PROJECT_DIR/build/macos-bundle-preserve-$RUN_ID"
+RUN_ROOT="${RDT_MACOS_BUILD_STAGING_ROOT:-$PROJECT_DIR/build/macos-bundle-preserve-$RUN_ID}"
 NEXT_RESOURCES="$RUN_ROOT/desktop-resources-new"
 WEB="$NEXT_RESOURCES/rdt_voice_web"; BACKEND="$NEXT_RESOURCES/rdt_voice_backend"; NOTICES="$NEXT_RESOURCES/third_party_notices"
 STAGE="$RUN_ROOT/desktop-backend-stage"; WORK="$RUN_ROOT/pyinstaller-work"; SPEC="$RUN_ROOT/pyinstaller-spec"
@@ -141,12 +145,12 @@ if [[ -e "$RUN_ROOT" ]]; then
   exit 3
 fi
 mkdir -p "$WEB" "$BACKEND" "$NOTICES" "$STAGE" "$WORK" "$SPEC" "$PROJECT_DIR/build"
-cp -p "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
+"$PY" "$SCRIPT_DIR/refresh-macos-voice-manifest.py" "$VOICE_WEB_SOURCE" "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
 find "$VOICE_WEB_SOURCE" -maxdepth 1 -type f ! -name '.DS_Store' ! -name '*.bak' ! -name '*.bak.*' -exec cp -p {} "$WEB/" ';'
 cp -R "$VOICE_WEB_SOURCE/locales" "$WEB/locales"
 find "$WEB/locales" -type f \( -name "*.bak" -o -name "*.bak.*" \) -delete
-mkdir -p "$WEB/assets"
-cp -R "$REPO_ROOT/assets/." "$WEB/assets/"
+"$PY" "$SCRIPT_DIR/stage-macos-voice-assets.py" \
+  "$REPO_ROOT" "$VOICE_WEB_SOURCE" "$WEB" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"
 
 "$PY" "$SCRIPT_DIR/prepare-offline-runtime.py" --repo-root "$REPO_ROOT" --web-root "$WEB" --notices "$NOTICES"
 LOGO_SOURCE="$REPO_ROOT/assets/rdt_logo_BIG_yellow_halo_trans_bg.png"
@@ -154,8 +158,7 @@ if [[ ! -s "$PROJECT_DIR/public/rdt-brand-icon.png" ]] || ! cmp -s "$LOGO_SOURCE
   echo "ERROR: existing public logo is missing or differs from the source; refusing to overwrite it." >&2
   exit 4
 fi
-TAURI_CLI="$PROJECT_DIR/node_modules/.bin/tauri"
-if [[ ! -x "$TAURI_CLI" ]]; then echo "ERROR: Tauri CLI missing. Run npm install once from the desktop folder." >&2; exit 4; fi
+
 ICON_DIR="$PROJECT_DIR/src-tauri/icons"
 for icon_file in icon.png icon.icns 32x32.png 128x128.png 128x128@2x.png; do
   if [[ ! -s "$ICON_DIR/$icon_file" ]]; then
@@ -168,6 +171,7 @@ if ! grep -Fq '@app.get("/assets/{asset_path:path}")' "$STAGE/server.py"; then
   echo "ERROR: staged canonical backend is missing the Connect same-origin asset route." >&2
   exit 4
 fi
+"$PY" "$SCRIPT_DIR/test-hush-private-mode-contract.py" --staged-server "$STAGE/server.py"
 echo "PASS: canonical Voice backend staged with Connect desktop adaptations."
 ARGS=(--runtime-hook "$SCRIPT_DIR/pyi_rth_rdt_resource_tracker.py" --noconfirm --onedir --add-data "$REPO_ROOT/backend/rdt_model_lock.json:." --name rdt_voice_backend --distpath "$NEXT_RESOURCES" --workpath "$WORK" --specpath "$SPEC" --collect-all mlx --collect-data mlx_whisper --collect-all fastapi --collect-all uvicorn --collect-all huggingface_hub --collect-all qrcode --collect-all multipart --hidden-import qrcode.image.svg --exclude-module torch)
 if "$PY" -c 'import importlib.util,sys; sys.exit(0 if importlib.util.find_spec("mlx_metal") else 1)'; then ARGS+=(--collect-all mlx_metal); fi

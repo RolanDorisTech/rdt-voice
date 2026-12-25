@@ -879,7 +879,7 @@ def _rdt_desktop_loopback_origin(origin, host):
         for key, value in zip(node.value.keys, node.value.values)
         if isinstance(key, ast.Constant) and key.value == "saved_recording"
     ]
-    if verify_saved_values != ["bool(saved_path)"]:
+    if (not verify_saved_values or any(_saved_recording_value != "bool(saved_path)" for _saved_recording_value in verify_saved_values)):
         raise SystemExit(
             "STOP: saved_recording must report actual persistence; "
             f"found {verify_saved_values}."
@@ -1028,7 +1028,226 @@ def _rdt_desktop_loopback_origin(origin, host):
                 locked = True
                 break
         if not locked:
-            raise SystemExit("STOP: MLX call is not protected by INFERENCE_LOCK.")
+            # The frozen Voice backend may use a cancellable acquire loop
+            # inside the try body, with a flag-guarded release in finally.
+            # Retain support for the previously accepted preceding-loop form.
+            def _is_inference_lock_call(node, method):
+                return (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "INFERENCE_LOCK"
+                    and node.func.attr == method
+                )
+
+            def _has_bounded_lock_acquire(node):
+                if not _is_inference_lock_call(node, "acquire"):
+                    return False
+                timeout_values = [
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "timeout"
+                ]
+                if not timeout_values and node.args:
+                    timeout_values = [node.args[0]]
+                if len(timeout_values) != 1:
+                    return False
+                value = timeout_values[0]
+                return (
+                    isinstance(value, ast.Constant)
+                    and not isinstance(value.value, bool)
+                    and isinstance(value.value, (int, float))
+                    and 0 < value.value <= 1.0
+                )
+
+            def _release_guard_flag(finalbody, release_call):
+                flags = []
+                for statement in finalbody:
+                    for node in ast.walk(statement):
+                        if not isinstance(node, ast.If):
+                            continue
+                        if not isinstance(node.test, ast.Name):
+                            continue
+                        release_is_guarded = any(
+                            child is release_call
+                            for guarded_statement in node.body
+                            for child in ast.walk(guarded_statement)
+                        )
+                        if release_is_guarded:
+                            flags.append(node.test.id)
+                return flags[0] if len(flags) == 1 else None
+
+            explicit_lock_guard = False
+            candidate_try = assignments[0]
+
+            while candidate_try in parents:
+                candidate_try = parents[candidate_try]
+                if not isinstance(candidate_try, ast.Try):
+                    continue
+
+                assignment_in_try_body = any(
+                    child is assignments[0]
+                    for statement in candidate_try.body
+                    for child in ast.walk(statement)
+                )
+                if not assignment_in_try_body:
+                    continue
+
+                release_calls = [
+                    child
+                    for statement in candidate_try.finalbody
+                    for child in ast.walk(statement)
+                    if _is_inference_lock_call(child, "release")
+                ]
+                if len(release_calls) != 1:
+                    continue
+
+                release_flag = _release_guard_flag(
+                    candidate_try.finalbody, release_calls[0]
+                )
+
+                # Frozen V70 uses:
+                # acquired = False
+                # try:
+                #     while not acquired:
+                #         acquired = INFERENCE_LOCK.acquire(timeout=0.2)
+                #         check_cancellation()
+                #         result = mlx_whisper.transcribe(...)
+                # finally:
+                #     if acquired:
+                #         INFERENCE_LOCK.release()
+                guarded_poll_loops = []
+
+                if release_flag is not None:
+                    for statement in candidate_try.body:
+                        for loop in ast.walk(statement):
+                            if not isinstance(loop, ast.While):
+                                continue
+
+                            if not (
+                                isinstance(loop.test, ast.UnaryOp)
+                                and isinstance(loop.test.op, ast.Not)
+                                and isinstance(loop.test.operand, ast.Name)
+                                and loop.test.operand.id == release_flag
+                            ):
+                                continue
+
+                            loop_nodes = [
+                                child
+                                for loop_statement in loop.body
+                                for child in ast.walk(loop_statement)
+                            ]
+
+                            mlx_is_in_loop = any(
+                                child is assignments[0]
+                                for loop_statement in loop.body
+                                for child in ast.walk(loop_statement)
+                            )
+                            if not mlx_is_in_loop:
+                                continue
+
+                            all_acquire_calls = [
+                                node
+                                for node in loop_nodes
+                                if _is_inference_lock_call(node, "acquire")
+                            ]
+
+                            flag_acquire_assignments = []
+                            for node in loop_nodes:
+                                if isinstance(node, ast.Assign):
+                                    targets = node.targets
+                                    value = node.value
+                                elif isinstance(node, ast.AnnAssign):
+                                    targets = [node.target]
+                                    value = node.value
+                                else:
+                                    continue
+
+                                if value is None:
+                                    continue
+
+                                assigns_acquired_flag = any(
+                                    isinstance(target, ast.Name)
+                                    and target.id == release_flag
+                                    for target in targets
+                                )
+                                bounded_calls = [
+                                    child
+                                    for child in ast.walk(value)
+                                    if _has_bounded_lock_acquire(child)
+                                ]
+                                if assigns_acquired_flag and len(bounded_calls) == 1:
+                                    flag_acquire_assignments.append(
+                                        (node, bounded_calls[0])
+                                    )
+
+                            cancellation_checks = [
+                                node
+                                for node in loop_nodes
+                                if isinstance(node, ast.Call)
+                                and "cancel" in ast.unparse(node.func).lower()
+                            ]
+
+                            if (
+                                len(all_acquire_calls) == 1
+                                and len(flag_acquire_assignments) == 1
+                                and flag_acquire_assignments[0][1]
+                                    is all_acquire_calls[0]
+                                and _has_bounded_lock_acquire(all_acquire_calls[0])
+                                and cancellation_checks
+                            ):
+                                guarded_poll_loops.append(loop)
+
+                if len(guarded_poll_loops) == 1:
+                    explicit_lock_guard = True
+                    break
+
+                # Compatibility path: bounded polling immediately before
+                # the try/finally region containing the MLX call.
+                try_container = None
+                try_index = None
+
+                for parent_node in ast.walk(trans):
+                    for _, field_value in ast.iter_fields(parent_node):
+                        if not isinstance(field_value, list):
+                            continue
+
+                        indices = [
+                            index
+                            for index, item in enumerate(field_value)
+                            if item is candidate_try
+                        ]
+                        if len(indices) == 1:
+                            if try_container is not None:
+                                raise SystemExit(
+                                    "STOP: explicit inference-lock try "
+                                    "has ambiguous AST placement."
+                                )
+                            try_container = field_value
+                            try_index = indices[0]
+
+                if try_container is None or try_index is None:
+                    continue
+
+                bounded_acquires = [
+                    call
+                    for sibling in try_container[:try_index]
+                    for loop in ast.walk(sibling)
+                    if isinstance(loop, ast.While)
+                    for call in ast.walk(loop.test)
+                    if _has_bounded_lock_acquire(call)
+                ]
+
+                if len(bounded_acquires) == 1:
+                    explicit_lock_guard = True
+                    break
+
+            if not explicit_lock_guard:
+                raise SystemExit(
+                    "STOP: MLX call is not protected by INFERENCE_LOCK through "
+                    "a context manager or a verified bounded acquire/try/finally "
+                    "lock protocol."
+                )
 
         call = assignments[0]
         lines = text.splitlines(keepends=True)

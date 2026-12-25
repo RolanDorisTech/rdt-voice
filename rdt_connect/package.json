@@ -1,7 +1,7 @@
 {
   "name": "rdt-connect-desktop",
   "private": true,
-  "version": "0.2.0-dev.12.1D54",
+  "version": "0.2.0-dev.13.1D55",
   "type": "module",
   "scripts": {
     "prebuild": "node scripts/check-embedded-rdt-voice.mjs",
@@ -11,13 +11,13 @@
     "prepare:desktop-resources": "bash scripts/prepare-macos-bundle.sh ..",
     "build:desktop:macos": "bash scripts/build-macos-with-marker.sh",
     "build:custom-dmg": "bash scripts/run-release-contracts.sh && python3 scripts/build-custom-dmg.py",
-    "build:desktop:custom-dmg:macos": "RDT_SKIP_UPDATER_ARTIFACTS=1 RDT_BUILD_APP_ONLY=1 bash scripts/build-macos-with-marker.sh && python3 scripts/build-custom-dmg.py",
+    "build:desktop:custom-dmg:macos": "python3 scripts/sync-voice-source-build-label.py --source-root \"$HOME/dev/rdt-voice/alpha_testing\" --manifest src-tauri/resources/rdt_voice_web_manifest.json && RDT_CUSTOM_DMG_BUILD=1 RDT_SKIP_UPDATER_ARTIFACTS=1 RDT_BUILD_APP_ONLY=1 bash scripts/build-macos-with-marker.sh && python3 scripts/build-custom-dmg.py",
     "test:versioning": "node scripts/test-build-versioning.cjs",
     "test:release-contracts": "bash scripts/run-release-contracts.sh",
     "sync:build-version": "node scripts/sync-build-version.cjs ."
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.8.0",
+    "@tauri-apps/api": "2.12.5",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.0"
   },

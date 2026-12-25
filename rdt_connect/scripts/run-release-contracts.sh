@@ -38,6 +38,9 @@ for script in "${SHELL_SCRIPTS[@]}"; do
 done
 
 PYTHON_TESTS=(
+  test-offline-worker-v70-compat-contract.py
+  test-native-oom-bridge-v70-contract.py
+  test-hush-private-mode-contract.py
   test_release_contract_gate.py
   test_connect_socket_first_startup.py
   test_connect_single_process_runtime_contract.py
@@ -55,6 +58,7 @@ PYTHON_TESTS=(
   test_macos_backend_app_provenance.py
   test_macos_release_identity.py
   test-dmg-guide-source-contract.py
+  test-custom-dmg-fresh-resources-contract.py
   test-benchmark-mandatory-budget-contract.py
   test-benchmark-manual-options-contract.py
   test-hardware-offline-preference-contract.py

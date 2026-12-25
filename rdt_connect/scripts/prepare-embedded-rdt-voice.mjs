@@ -297,12 +297,14 @@ if (batchOom < 0 || batchGeneric < 0 || batchOom >= batchGeneric) {
   fail("native 503 OOM batch mapping must precede generic HTTP 500 mapping");
 }
 
+const checkerEnv = { ...process.env };
+delete checkerEnv.RDT_VOICE_WEB_SOURCE;
 const checker = spawnSync(
   process.execPath,
   [path.join(scriptDir, "check-embedded-rdt-voice.mjs")],
   {
     cwd: connectRoot,
-    env: { ...process.env, RDT_VOICE_WEB_SOURCE: sourceRoot },
+    env: checkerEnv,
     stdio: "inherit"
   }
 );

@@ -54,6 +54,9 @@ required_gate_tests = (
     "test_preserve_packager_resource_tracker_contract.py",
     "test-connect-benchmark-response-contract.py",
     "test-connect-benchmark-api.py",
+    "test-offline-worker-v70-compat-contract.py",
+    "test-native-oom-bridge-v70-contract.py",
+    "test-hush-private-mode-contract.py",
 )
 for test in required_gate_tests:
     count = gate.count(test)

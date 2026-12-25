@@ -2,12 +2,13 @@
   "schema": "rdt-voice-embedded-source-provenance-v1",
   "source_repository": "RolanDorisTech/rdt-voice",
   "source_commit": "05bf58ef329f4dbdd43e77d38c0459724a327778",
-  "source_site_tree": "226a0e11b1cf70cc1daa5c74f131387f262476aa",
+  "source_site_tree": "5330d5b85343819634b9d249c1b983199085f93d",
   "source_subdirectory": "site",
   "snapshot_path": "rdt_connect/vendor/rdt-voice-embedded-source",
-  "source_build_label": "dev13-alpha-r99-v63-settings-privacy-i18n-20261207-041340-0b9940a492",
+  "source_build_label": "dev13-alpha-r99-v70-settings-modal-scroll-hush-flicker-20261225-015246-babb97ec0b",
   "product_version": "0.2.0-dev.13",
   "file_count": 65,
   "locale_file_count": 52,
-  "source_inventory_sha256": "2394ea2fdcf135df7277534f8088731b2a68f23b73ab2a56bce8a2fdb1069d8b"
+  "source_inventory_sha256": "6de02c00c8203dd785383ab069c6e496d29beebe37cfa1cad10a9ef9182d5806",
+  "source_commit_scope": "originating-upstream-revision-only; current working tree identity is source_site_tree"
 }

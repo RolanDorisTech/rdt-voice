@@ -745,12 +745,33 @@ class ModelCacheValidationTests(unittest.TestCase):
         from pathlib import Path
         script = Path(__file__).with_name("prepare-macos-bundle-preserve.sh").read_text()
         self.assertIn('if [[ ! -s "$RESOURCES/rdt_voice_web_manifest.json" ]]; then', script)
-        self.assertIn('if [[ ! -d "$RESOURCES/rdt_voice_web/assets" ]]; then', script)
-        self.assertIn('cp -p "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"', script)
+        self.assertIn('"$PY" "$SCRIPT_DIR/refresh-macos-voice-manifest.py"', script)
+        self.assertIn('"$PY" "$SCRIPT_DIR/stage-macos-voice-assets.py"', script)
+        self.assertIn('"$PY" "$SCRIPT_DIR/prepare-offline-runtime.py"', script)
+        self.assertLess(
+            script.index("refresh-macos-voice-manifest.py"),
+            script.index("stage-macos-voice-assets.py"),
+        )
+        self.assertLess(
+            script.index("stage-macos-voice-assets.py"),
+            script.index("prepare-offline-runtime.py"),
+        )
+        self.assertNotIn(
+            'cp -p "$RESOURCES/rdt_voice_web_manifest.json" "$NEXT_RESOURCES/rdt_voice_web_manifest.json"',
+            script,
+            "the stale V63 manifest must be refreshed into the candidate, not copied verbatim",
+        )
         self.assertIn("verify-alpha-r99-staging.py", script)
-        self.assertIn('"$RESOURCES/rdt_voice_web/assets"', script)
+        self.assertIn('"$WEB/assets"', script)
         self.assertIn('"$NEXT_RESOURCES/rdt_voice_web_manifest.json"', script)
-        self.assertLess(script.index("cp -p \"$RESOURCES/rdt_voice_web_manifest.json\""), script.index("prepare-offline-runtime.py"))
+        stage_start = script.index('"$PY" "$SCRIPT_DIR/stage-macos-voice-assets.py"')
+        offline_start = script.index('"$PY" "$SCRIPT_DIR/prepare-offline-runtime.py"')
+        stage_command = script[stage_start:offline_start]
+        self.assertIn(
+            '"$NEXT_RESOURCES/rdt_voice_web_manifest.json"',
+            stage_command,
+            "asset staging must consume the refreshed candidate manifest",
+        )
         self.assertLess(script.rindex("\nRDT_RUNTIME_FINAL_CHECK\n"), script.index("verify-alpha-r99-staging.py"))
 
 

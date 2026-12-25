@@ -6,11 +6,13 @@ import hashlib
 import json
 import shutil
 import subprocess
+import os
 import sys
 import tempfile
 from pathlib import Path
 
 from macos_release_identity import derive_from_project
+import importlib.util
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,9 +37,46 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def resolve_tool_command(command):
+    """Resolve bare Cargo using an explicit override, Cargo home, then PATH."""
+    resolved = list(command)
+
+    if not resolved or str(resolved[0]) != "cargo":
+        return resolved
+
+    cargo_home = os.path.expanduser(
+        os.environ.get("CARGO_HOME") or os.path.join("~", ".cargo")
+    )
+
+    candidates = (
+        os.environ.get("RDT_CARGO_BIN"),
+        os.path.join(cargo_home, "bin", "cargo"),
+        shutil.which("cargo"),
+    )
+
+    for candidate in candidates:
+        if not candidate:
+            continue
+
+        candidate = os.path.abspath(os.path.expanduser(candidate))
+
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            # Do not call realpath(): a Cargo/rustup proxy may depend on its
+            # invoked path and basename for toolchain dispatch.
+            resolved[0] = candidate
+            return resolved
+
+    raise RuntimeError(
+        "Cargo executable not found. Set RDT_CARGO_BIN to an executable "
+        "Cargo path, install Cargo, or expose CARGO_HOME/bin on PATH."
+    )
+
+
+
+
 def run_visible(command, cwd):
     print("+", " ".join(map(str, command)), flush=True)
-    subprocess.run(command, cwd=cwd, check=True)
+    subprocess.run(resolve_tool_command(command), cwd=cwd, check=True)
 
 
 def main():
@@ -77,23 +116,63 @@ def main():
         ROOT,
     )
 
-    config = json.loads(
-        (CONNECT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8")
-    )
-    configured_key = (
-        config.get("plugins", {}).get("updater", {}).get("pubkey", "").strip()
-    )
-    encoded_key = KEY.read_text(encoding="utf-8").strip()
-    encoded_signature = signature.read_text(encoding="utf-8").strip()
+    config_path = CONNECT / "src-tauri/tauri.conf.json"
+    key_helper_path = CONNECT / "scripts/tauri-updater-public-key.py"
 
-    require(bool(configured_key), "Tauri updater public key missing")
-    require(encoded_key == configured_key, "public key file differs from Tauri config")
+    key_spec = importlib.util.spec_from_file_location(
+        "rdt_tauri_updater_public_key_runtime",
+        key_helper_path,
+    )
+    if key_spec is None or key_spec.loader is None:
+        raise SystemExit("FAIL: cannot load the Tauri updater public-key helper.")
+
+    public_key_helper = importlib.util.module_from_spec(key_spec)
+    key_spec.loader.exec_module(public_key_helper)
 
     try:
-        decoded_key = base64.b64decode(encoded_key, validate=True)
-        decoded_signature = base64.b64decode(encoded_signature, validate=True)
+        # Tauri configuration is the canonical source. Its Base64 value decodes
+        # to the complete Minisign public-key file consumed by minisign -p.
+        decoded_key = public_key_helper.configured_public_key_bytes(config_path)
     except Exception as exc:
-        raise SystemExit(f"FAIL: Base64 decoding failed: {exc}") from exc
+        raise SystemExit(
+            f"FAIL: configured Tauri updater public key is invalid: {exc}"
+        ) from exc
+
+    # The user's local .pub copy is useful for diagnostics only. Never make
+    # release acceptance depend on it: it can be stale or textually different.
+    try:
+        local_key_status = public_key_helper.compare_configured_key_to_file(
+            config_path,
+            KEY,
+        )
+        if not local_key_status["exists"]:
+            print(
+                "INFO: local updater .pub file is absent; "
+                "verifying with the Tauri-configured key."
+            )
+        elif local_key_status["key_match"]:
+            print(
+                "PASS: local updater .pub has the same public-key packet "
+                "as Tauri configuration."
+            )
+        else:
+            print(
+                "INFO: local updater .pub differs from Tauri configuration; "
+                "ignoring that local copy and using the configured key."
+            )
+    except Exception:
+        print(
+            "INFO: local updater .pub diagnostic unavailable; "
+            "using the Tauri-configured key."
+        )
+
+    encoded_signature = signature.read_text(encoding="utf-8").strip()
+    try:
+        decoded_signature = public_key_helper.decode_minisign_signature(encoded_signature)
+    except ValueError as exc:
+        raise SystemExit(
+            f"FAIL: detached updater signature is invalid: {exc}"
+        ) from exc
 
     require(
         decoded_key.startswith(b"untrusted comment:"),
@@ -165,7 +244,7 @@ def main():
 
     print("PASS: app version and marker resolve consistently")
     print("PASS: both feeds match derived version, URL, and detached signature")
-    print("PASS: public key matches Tauri configuration")
+    print("PASS: Tauri-configured public key is authoritative")
     print("PASS: archive signature verified by minisign")
     print("PASS: updater archive is readable")
     print("PASS: DMG integrity verified")

@@ -75,6 +75,24 @@ def inventory(directory):
     return result
 
 
+def copy_repository_assets(root_assets, destination):
+    """Copy shared assets without embedding the Windows-only product badge."""
+    windows_badges = (root_assets / "badges").resolve()
+
+    def ignore_windows_badge(directory, names):
+        current = pathlib.Path(directory)
+        if current.resolve() == windows_badges and "windows.svg" in names:
+            return ["windows.svg"]
+        return []
+
+    shutil.copytree(
+        root_assets,
+        destination,
+        dirs_exist_ok=True,
+        ignore=ignore_windows_badge,
+    )
+
+
 def copy_file_verified(source, destination, expected, label):
     if source.is_symlink() or not source.is_file():
         fail(f"{label} is missing or is a symlink: {source}")
@@ -356,7 +374,7 @@ def main():
         shutil.copy2(expected_manifest_path, staged_manifest)
 
         # Established packager order: repository assets, Alpha source, support assets.
-        shutil.copytree(root_assets, web / "assets", dirs_exist_ok=True)
+        copy_repository_assets(root_assets, web / "assets")
 
         for name in alpha:
             relative = safe_relative(name)
@@ -492,7 +510,8 @@ Platform-specific backend and worker notices are collected separately by each na
                 changed.append((target, backup, existed))
 
             post_env = os.environ.copy()
-            post_env["RDT_VOICE_WEB_SOURCE"] = str(source)
+            # Final check validates the tracked vendor snapshot.
+            post_env.pop("RDT_VOICE_WEB_SOURCE", None)
             run(["node", str(checker)], cwd=connect, env=post_env)
             run(["node", str(preflight)], cwd=connect, env=post_env)
 

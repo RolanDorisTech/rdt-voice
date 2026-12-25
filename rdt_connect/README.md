@@ -6,9 +6,11 @@ RDT Connect is an optional desktop companion for [RDT Voice](https://rolandorist
 
 | Platform | Installer | Version | Build | File size |
 | --- | --- | --- | --- | --- |
-| macOS (Apple Silicon) | [**Download (.dmg)**](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.12-1d47/RDT_Connect_0.2.0-dev.12.1D47_aarch64.dmg) · [Release notes](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-connect-v0.2.0-dev.12-1d47) | `0.2.0-dev.12.1D47` | `1D47` | 227,755,520 bytes |
+| macOS (Apple Silicon) | [Download DMG](https://github.com/RolanDorisTech/rdt-voice/releases/download/rdt-connect-v0.2.0-dev.13-1d55/RDT_Connect_0.2.0-dev.13.1D55_aarch64.dmg) · [Release](https://github.com/RolanDorisTech/rdt-voice/releases/tag/rdt-connect-v0.2.0-dev.13-1d55) · [Release notes](../docs/releases/0.2.0-dev.13.1D55.md) · SHA-256: `38af731f01591b6255a8019870fc49ca572729821874d1256c374b593bc87ee1` | 0.2.0-dev.13.1D55 | 1D55 | 229.0 MB (229,027,328 bytes) |
 | Windows (ARM64) | [**Download (.exe)**](https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-2a07/RDT.Connect_0.2.0-dev.11.2A07_arm64-setup.exe) | `0.2.0-dev.11.2A07` | `2A07` | 101979239 bytes |
 | Windows (x64) | [**Download (.exe)**](https://github.com/RolanDorisTech/rdt-voice/releases/download/connect-v0.2.0-dev.11-3a03/RDT.Connect_0.2.0-dev.11.3A03_x64-setup.exe) | `0.2.0-dev.11.3A03` | `3A03` | 137365296 bytes |
+
+**Languages:** RDT Connect includes translations for 26 languages. We’ve made our best effort to make the application accessible and easy to use across them. We’ll continue refining clarity and consistency, and some wording may vary between languages.
 
 **SHA-256 (Build 1D47):** `7c762950ca8641e1ffd0c1efbf08677fc14cf405acf88d3317f165ba64d38018`
 

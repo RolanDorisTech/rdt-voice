@@ -9848,12 +9848,14 @@ const FIRST_START_NATIVE_CLEANUP_RESERVE: Duration = Duration::from_secs(20);
 
 const FIRST_START_CLEANUP_UNCONFIRMED_MARKER: &str = "startup_process_cleanup_unconfirmed";
 
+#[cfg(any(windows, target_os = "linux", test))]
 fn first_start_path_is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|metadata| metadata.file_type().is_symlink())
         .unwrap_or(false)
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
 fn first_start_report_is_usable(report_path: &Path, model: &str) -> bool {
     let Ok(bytes) = fs::read(report_path) else {
         return false;
@@ -13112,6 +13114,7 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 // consumed by backend/whisper_cpp/hardware/first_start.py. This helper is
 // called only after the native process is known not to have started, or after
 // its suspended process has been confirmed stopped.
+#[cfg(any(windows, target_os = "linux", test))]
 fn first_start_native_retry_state_path(profile_path: &Path) -> Result<PathBuf, String> {
     let profile_name = profile_path
         .file_name()
@@ -13121,6 +13124,7 @@ fn first_start_native_retry_state_path(profile_path: &Path) -> Result<PathBuf, S
     Ok(profile_path.with_file_name(state_name))
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
 fn record_first_start_native_launch_failure(
     profile_path: &Path,
     run_id: &str,
@@ -20564,10 +20568,12 @@ mod pairing_qr_expiry_validation_tests {
     }
 }
 
+#[cfg(test)]
 mod windows_linux_first_start_profile_tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[cfg(test)]
     fn write_report(report: Value) -> (PathBuf, PathBuf) {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -20587,6 +20593,7 @@ mod windows_linux_first_start_profile_tests {
         (directory, report_path)
     }
 
+    #[cfg(test)]
     fn valid_report() -> Value {
         serde_json::json!({
             "completed": true,

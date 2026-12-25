@@ -69,7 +69,7 @@ def verify_privacy_contract(code, label):
         for key, value in zip(node.value.keys, node.value.values)
         if isinstance(key, ast.Constant) and key.value == "saved_recording"
     ]
-    assert saved_values == ["bool(saved_path)"], (
+    assert saved_values and all(value == "bool(saved_path)" for value in saved_values), (
         f"{label}: response must report actual persistent save state"
     )
     assert "# RDT Connect benchmark no-save enforcement v1." in code

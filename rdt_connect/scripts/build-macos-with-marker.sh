@@ -243,7 +243,12 @@ if [[ "${RDT_SKIP_RESOURCE_PREPARATION:-0}" == "1" ]]; then
     "$ROOT/src-tauri/resources/rdt_voice_backend/_internal" --verify-only
   echo "PASS: promoted RDT Voice Alpha and Connect benchmark resources verified."
 else
-  npm run prepare:desktop-resources
+  if [[ "${RDT_CUSTOM_DMG_BUILD:-0}" == "1" ]]; then
+    echo "Build mode: approved custom DMG with fresh V70 resources and guarded promotion."
+    RDT_BUILD_ID="$RDT_BUILD_ID" bash "$ROOT/scripts/prepare-custom-dmg-resources.sh" "$ROOT/.."
+  else
+    npm run prepare:desktop-resources
+  fi
   STAGED_INTERNAL="$ROOT/src-tauri/resources/rdt_voice_backend/_internal"
   python3 "$ROOT/scripts/dedupe-macos-mlx-dylibs.py" "$STAGED_INTERNAL" || exit 4
   python3 "$ROOT/scripts/dedupe-macos-mlx-dylibs.py" --verify-only "$STAGED_INTERNAL" || exit 4

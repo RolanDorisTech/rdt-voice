@@ -155,11 +155,161 @@ reject_symlinks(source, "R99 source")
 reject_symlinks(staged, "staged frontend")
 reject_symlinks(assets, "staged assets")
 
-source_actual = exact_inventory(source)
+# The Alpha workspace contains non-deployable working files in addition
+# to the exact application source. Connect embeds only the 65 manifest-
+# pinned application paths. Its offline runtime is staged independently
+# from Connect's own pinned runtime vendor.
+source_inventory = exact_inventory(source)
+# Classify non-application files by durable category, not by repeatedly
+# enumerating every new workspace or runtime file.
+#
+# The application itself remains an exact manifest-pinned inventory.
+# Any new application source file not present in that manifest still fails.
+source_only_excluded_roots = {
+    ".git",
+    ".wrangler",
+    "build",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+}
+
+source_only_metadata_files = {
+    ".assetsignore",
+}
+
+source_only_backup_suffixes = (
+    ".orig",
+    ".bak",
+    ".backup",
+    ".swp",
+    ".swo",
+    "~",
+)
+
+def source_only_reason(name):
+    parts = name.split("/")
+    basename = parts[-1] if parts else ""
+    basename_lower = basename.lower()
+
+    # Voice site/deployment metadata is not part of the embedded app.
+    # Keep models.manifest.json unaffected: only the runtime-assets
+    # manifest family is classified here.
+    if (
+        name in source_only_metadata_files
+        or basename == ".DS_Store"
+        or basename.startswith("._")
+    ):
+        return "source/deployment metadata"
+
+    if (
+        len(parts) == 1
+        and basename_lower.startswith("runtime-assets.manifest")
+        and basename_lower.endswith(".json")
+    ):
+        return "standalone Voice runtime deployment manifest"
+
+    # Editor backups and swap files must never become application inputs.
+    if (
+        basename_lower.endswith(source_only_backup_suffixes)
+        or basename.startswith(".#")
+        or (
+            basename.startswith("#")
+            and basename.endswith("#")
+            and len(basename) > 2
+        )
+    ):
+        return "editor/backup artifact"
+
+    # Generated workspace material is outside the Alpha application root.
+    if parts and parts[0] in source_only_excluded_roots:
+        return "generated workspace material"
+
+    # Connect supplies its separately pinned runtime. The Voice-side
+    # runtime tree is not copied into the embedded app and is validated
+    # independently by prepare-offline-runtime.py.
+    if (
+        len(parts) >= 2
+        and parts[0] == "assets"
+        and parts[1] == "rdt-offline-runtime"
+    ):
+        return "separately-owned Voice runtime input"
+
+    return None
+
+# Permanent in-verifier policy regression checks. These run whenever
+# the normal staging verifier runs; no separate discovery step is needed.
+policy_probes = {
+    ".assetsignore": "source/deployment metadata",
+    ".DS_Store": "source/deployment metadata",
+    "nested/.DS_Store": "source/deployment metadata",
+    "runtime-assets.manifest.json":
+        "standalone Voice runtime deployment manifest",
+    "runtime-assets.manifest.v2.json":
+        "standalone Voice runtime deployment manifest",
+    "index.html.orig": "editor/backup artifact",
+    "worker.js.swp": "editor/backup artifact",
+    ".#index.html": "editor/backup artifact",
+    "build/future-snapshot/index.html":
+        "generated workspace material",
+    "assets/rdt-offline-runtime/modern/future-runtime.mjs":
+        "separately-owned Voice runtime input",
+    "new-feature.js": None,
+    "locales/new-locale.json": None,
+    "models.manifest.json": None,
+}
+
+for probe_path, expected_reason in policy_probes.items():
+    actual_reason = source_only_reason(probe_path)
+    if actual_reason != expected_reason:
+        fail(
+            "source inventory policy regression for "
+            + repr(probe_path)
+            + ": expected "
+            + repr(expected_reason)
+            + ", got "
+            + repr(actual_reason)
+        )
+
+# Never allow a pinned application file to be hidden by an exclusion rule.
+for pinned_name in alpha:
+    reason = source_only_reason(pinned_name)
+    if reason is not None:
+        fail(
+            "manifest-pinned application file is classified as source-only: "
+            + pinned_name
+            + " ("
+            + reason
+            + ")"
+        )
+
+source_actual = {}
+excluded_source_paths = []
+excluded_source_categories = {}
+
+for name, digest in source_inventory.items():
+    reason = source_only_reason(name)
+    if reason is not None:
+        excluded_source_paths.append(name)
+        excluded_source_categories[reason] = (
+            excluded_source_categories.get(reason, 0) + 1
+        )
+        continue
+    source_actual[name] = digest
+
 if set(source_actual) != set(alpha):
     missing = sorted(set(alpha) - set(source_actual))
     extra = sorted(set(source_actual) - set(alpha))
-    fail(f"R99 source path inventory mismatch; missing={missing[:5]}, extra={extra[:5]}")
+    fail(
+        "R99 application source inventory mismatch; "
+        f"missing_pinned={missing[:5]}, extra_application_files={extra[:5]}"
+    )
+print(f"PASS: exact {len(alpha)} pinned application source paths match.")
+print(f"PASS: excluded {len(excluded_source_paths)} classified source-only entries.")
+for category, count in sorted(excluded_source_categories.items()):
+    print(f"  {category}: {count}")
 
 locale_count = sum(
     name.startswith("locales/") and name.lower().endswith(".json")

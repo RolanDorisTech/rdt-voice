@@ -109,7 +109,7 @@ class NativeReuseOnlyCachePreflightContractTests(unittest.TestCase):
         for step_id in ready_ids:
             item = step_by_id(items, step_id)
             self.assertEqual(item.get("continue-on-error"), "true")
-            self.assertEqual(item["env"]["RDT_LINUX_REUSE_ONLY"], "${{ inputs.reuse_only }}")
+            self.assertEqual(item["env"]["RDT_LINUX_REUSE_ONLY"], "${{ inputs.reuse_only || inputs.require_worker_component_cache_hits }}")
             ready_indices.append(items.index(item))
         gate_index = next(i for i, item in enumerate(items) if item.get("id") == "reuse-only-component-cache-readiness")
         bundle_index = next(i for i, item in enumerate(items) if item.get("id") == "backend-bundle-create-build")

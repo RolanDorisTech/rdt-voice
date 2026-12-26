@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -120,6 +121,25 @@ class FourTargetDispatcherContractTests(unittest.TestCase):
                 {"jobs": {}},
                 fresh_builds_authorized=True,
             )
+
+    def test_github_cli_child_environment_disables_terminal_forcing(self):
+        parent_values = {
+            "PATH": "/usr/bin:/bin",
+            "FORCE_COLOR": "1",
+            "CLICOLOR_FORCE": "1",
+            "CLICOLOR": "1",
+            "GH_FORCE_TTY": "1",
+            "KEEP_ME": "present",
+        }
+        with unittest.mock.patch.dict(dispatch.os.environ, parent_values, clear=True):
+            child_env = dispatch._gh_env()
+            self.assertEqual(child_env["NO_COLOR"], "1")
+            self.assertEqual(child_env["KEEP_ME"], "present")
+            for name in (
+                "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "GH_FORCE_TTY"
+            ):
+                self.assertNotIn(name, child_env)
+            self.assertNotIn("NO_COLOR", dispatch.os.environ)
 
     def test_github_expression_resolves_input_before_fallback(self):
         schemas = {

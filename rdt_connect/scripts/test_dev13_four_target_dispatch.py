@@ -65,6 +65,62 @@ class FourTargetDispatcherContractTests(unittest.TestCase):
         self.assertEqual(values["allow_arm64_cuda_worker_build"], "false")
         self.assertEqual(values["require_worker_component_cache_hits"], "true")
 
+    def test_explicit_fresh_build_mode_enables_missing_worker_builds(self):
+        schema = {
+            "reuse_only": {"type": "boolean", "default": "true"},
+            "allow_arm64_cuda_worker_build": {
+                "type": "boolean", "default": "false"
+            },
+            "require_worker_component_cache_hits": {
+                "type": "boolean", "default": "true"
+            },
+        }
+        values = dispatch.build_dispatch_values(
+            schema,
+            "windows-arm64",
+            None,
+            None,
+            fresh_builds_authorized=True,
+        )
+        self.assertEqual(values["reuse_only"], "false")
+        self.assertEqual(values["allow_arm64_cuda_worker_build"], "true")
+        self.assertEqual(
+            values["require_worker_component_cache_hits"], "false"
+        )
+        dispatch.validate_policy(
+            "windows-arm64",
+            values,
+            schema,
+            {},
+            {"jobs": {}},
+            fresh_builds_authorized=True,
+        )
+
+    def test_fresh_build_policy_rejects_a_reuse_only_plan(self):
+        schema = {
+            "reuse_only": {"type": "boolean", "default": "true"},
+            "require_worker_component_cache_hits": {
+                "type": "boolean", "default": "true"
+            },
+            "allow_arm64_cuda_worker_build": {
+                "type": "boolean", "default": "false"
+            },
+        }
+        values = {
+            "reuse_only": "true",
+            "require_worker_component_cache_hits": "true",
+            "allow_arm64_cuda_worker_build": "false",
+        }
+        with self.assertRaises(dispatch.DispatchError):
+            dispatch.validate_policy(
+                "windows-arm64",
+                values,
+                schema,
+                {},
+                {"jobs": {}},
+                fresh_builds_authorized=True,
+            )
+
     def test_github_expression_resolves_input_before_fallback(self):
         schemas = {
             "allow_arm64_cuda_worker_build": {"default": "true"}

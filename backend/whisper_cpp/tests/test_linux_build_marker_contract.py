@@ -21,8 +21,8 @@ class TestLinuxBuildMarkerContract(unittest.TestCase):
             for entry in matrix["include"]:
                 values[entry["arch"]].append(entry["marker"])
 
-        self.assertEqual(values["x64"], ["5L002", "5L002"])
-        self.assertEqual(values["ARM64"], ["4L002", "4L002"])
+        self.assertEqual(values["x64"], ["5L003", "5L003"])
+        self.assertEqual(values["ARM64"], ["4L003", "4L003"])
 
 
 if __name__ == "__main__":

@@ -194,6 +194,7 @@ def build_dispatch_values(
     target: str,
     architecture: str | None,
     selector: dict[str, Any] | None,
+    fresh_builds_authorized: bool = False,
 ) -> dict[str, str]:
     values: dict[str, str] = {}
     selector_values: dict[str, str] = {}
@@ -213,15 +214,15 @@ def build_dispatch_values(
         if name in selector_values:
             value = selector_values[name]
         elif key == "reuseonly":
-            value = "true"
+            value = "false" if fresh_builds_authorized else "true"
         elif "require" in key and "cache" in key and (
             "hit" in key or "component" in key
         ):
-            value = "true"
+            value = "false" if fresh_builds_authorized else "true"
         elif "allow" in key and any(
             item in key for item in ("build", "compile", "rebuild")
         ):
-            value = "false"
+            value = "true" if fresh_builds_authorized else "false"
         elif any(item in key for item in ("publish", "release", "deploy", "promote")):
             value = "false"
         elif "default" in spec:
@@ -314,67 +315,92 @@ def validate_policy(
     dispatch_schema: dict[str, Any],
     call_schema: dict[str, Any],
     doc: dict[str, Any],
+    fresh_builds_authorized: bool = False,
 ) -> None:
-    reuse = gate_values("reuse_only", values, dispatch_schema, call_schema, doc)
-    if not reuse or any(not truth(x) for x in reuse):
+    expected_reuse = not fresh_builds_authorized
+    reuse = gate_values(
+        "reuse_only", values, dispatch_schema, call_schema, doc
+    )
+    if not reuse or any(truth(value) != expected_reuse for value in reuse):
+        expected = "false" if fresh_builds_authorized else "true"
         raise DispatchError(
-            f"{target}: cannot prove reuse_only=true across the workflow."
+            f"{target}: reuse_only must resolve to {expected}."
         )
 
-    # Any exposed fresh-build/compile permission must be explicitly false.
+    # Every exposed fresh worker-build permission must agree with the
+    # explicit invocation mode. Defaults and reusable-workflow inputs count.
     for schema in (dispatch_schema, call_schema):
         for name, spec in schema.items():
             key = norm(name)
-            if "allow" in key and any(
+            if "allow" not in key or not any(
                 token in key for token in ("build", "compile", "rebuild")
             ):
-                effective = values.get(name, spec.get("default"))
-                if effective is not None and truth(effective):
-                    raise DispatchError(
-                        f"{target}: {name} resolves to true; refusing fresh build."
-                    )
+                continue
+            effective = values.get(name, spec.get("default"))
+            if effective is not None and truth(effective) != fresh_builds_authorized:
+                raise DispatchError(
+                    f"{target}: {name} does not match the authorized build mode."
+                )
 
+    combined_schema = dict(call_schema)
+    combined_schema.update(dispatch_schema)
     for job in doc.get("jobs", {}).values():
         if not isinstance(job, dict):
             continue
         with_values = job.get("with", {})
         if not isinstance(with_values, dict):
             continue
-        schema = dict(call_schema)
-        schema.update(dispatch_schema)
         for name, raw in with_values.items():
             key = norm(name)
-            if "allow" in key and any(
+            if "allow" not in key or not any(
                 token in key for token in ("build", "compile", "rebuild")
             ):
-                effective = resolve_expression(raw, values, schema)
-                if effective is None or truth(effective):
-                    raise DispatchError(
-                        f"{target}: job input {name} does not resolve to false."
-                    )
+                continue
+            effective = resolve_expression(raw, values, combined_schema)
+            if (
+                effective is None
+                or truth(effective) != fresh_builds_authorized
+            ):
+                raise DispatchError(
+                    f"{target}: job input {name} does not match "
+                    "the authorized build mode."
+                )
+
+    cache = gate_values(
+        "require_worker_component_cache_hits",
+        values, dispatch_schema, call_schema, doc,
+    )
+    expected_cache = not fresh_builds_authorized
+    if target == "windows-arm64" and not cache:
+        raise DispatchError(
+            "Windows ARM64: worker-component cache policy is not exposed."
+        )
+    if cache and any(truth(value) != expected_cache for value in cache):
+        expected = "false" if fresh_builds_authorized else "true"
+        raise DispatchError(
+            f"{target}: require_worker_component_cache_hits must resolve "
+            f"to {expected}."
+        )
 
     if target == "windows-arm64":
-        cache = gate_values(
-            "require_worker_component_cache_hits",
-            values, dispatch_schema, call_schema, doc,
-        )
-        if not cache or any(not truth(x) for x in cache):
-            raise DispatchError(
-                "Windows ARM64: cannot prove exact worker-component cache hits "
-                "are required."
-            )
-
         cuda = gate_values(
             "allow_arm64_cuda_worker_build",
             values, dispatch_schema, call_schema, doc,
         )
-        if not cuda or any(truth(x) for x in cuda):
+        if (
+            not cuda
+            or any(truth(value) != fresh_builds_authorized for value in cuda)
+        ):
+            expected = "true" if fresh_builds_authorized else "false"
             raise DispatchError(
-                "Windows ARM64: fresh CUDA worker build is not provably disabled."
+                "Windows ARM64: allow_arm64_cuda_worker_build must resolve "
+                f"to {expected}."
             )
 
 
-def discover(root: Path) -> list[dict[str, Any]]:
+def discover(
+    root: Path, *, fresh_builds_authorized: bool = False
+) -> list[dict[str, Any]]:
     plans: list[dict[str, Any]] = []
     linux_selector = None
     linux_doc = None
@@ -398,16 +424,19 @@ def discover(root: Path) -> list[dict[str, Any]]:
             selector = None
 
         values = build_dispatch_values(
-            dispatch_schema, target, architecture, selector
+            dispatch_schema, target, architecture, selector,
+            fresh_builds_authorized=fresh_builds_authorized,
         )
         validate_policy(
-            target, values, dispatch_schema, call_schema, doc
+            target, values, dispatch_schema, call_schema, doc,
+            fresh_builds_authorized=fresh_builds_authorized,
         )
 
         plans.append({
             "target": target,
             "workflow": relative,
             "architecture": architecture,
+            "fresh_builds_authorized": fresh_builds_authorized,
             "inputs": values,
             "linux_selector": selector if architecture else None,
         })
@@ -425,9 +454,17 @@ def strip_terminal_escapes(value: str) -> str:
     return ANSI_ESCAPE_RE.sub("", value)
 
 
+def _gh_env() -> dict[str, str]:
+    child_env = os.environ.copy()
+    for key in ("FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "GH_FORCE_TTY"):
+        child_env.pop(key, None)
+    child_env["NO_COLOR"] = "1"
+    return child_env
+
+
 def run_json(gh: str, root: Path, args: list[str]) -> Any:
     result = subprocess.run(
-        [gh, *args], cwd=root, text=True, capture_output=True
+        [gh, *args], cwd=root, text=True, capture_output=True, env=_gh_env()
     )
     if result.returncode:
         raise DispatchError(
@@ -457,22 +494,38 @@ def filter_workflow_runs(
             "Actions API response is missing its workflow_runs array."
         )
 
-    result = []
+    result: list[dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if row.get("path") != workflow:
+
+        row_path = row.get("path")
+        row_branch = row.get("head_branch") or row.get("head_branch")
+        row_event = row.get("event")
+        if row_path != workflow or row_branch != branch:
             continue
-        if row.get("head_branch") != branch:
+        if row_event != "workflow_dispatch":
             continue
-        if row.get("event") != "workflow_dispatch":
-            continue
-        result.append(row)
+
+        run_id = row.get("id", row.get("id"))
+        if run_id is None:
+            raise DispatchError(
+                "Matching Actions run has neither REST 'id' nor CLI 'id'."
+            )
+
+        normalized = dict(row)
+        normalized["id"] = run_id
+        normalized["head_sha"] = row.get("head_sha") or row.get("head_sha")
+        normalized["head_branch"] = row_branch
+        normalized["url"] = row.get("html_url") or row.get("url") or ""
+        normalized["created_at"] = row.get("created_at") or row.get("created_at")
+        result.append(normalized)
+
     return result
 
 def gh_text(gh: str, root: Path, args: list[str]) -> str:
     result = subprocess.run(
-        [gh, *args], cwd=root, text=True, capture_output=True
+        [gh, *args], cwd=root, text=True, capture_output=True, env=_gh_env()
     )
     if result.returncode:
         raise DispatchError(
@@ -497,6 +550,49 @@ def run_rows(
     ])
     return filter_workflow_runs(payload, workflow, branch)
 
+def find_recent_recoverable_run(
+    rows: list[dict[str, Any]],
+    target: str,
+    branch: str,
+    commit: str,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    if target != "windows-arm64":
+        return None
+
+    current_time = now or datetime.now(timezone.utc)
+    cutoff = current_time.timestamp() - 2 * 60 * 60
+    candidates = []
+
+    for row in rows:
+        if row.get("head_sha") != commit or row.get("head_branch") != branch:
+            continue
+        if row.get("event") != "workflow_dispatch":
+            continue
+
+        created = row.get("created_at")
+        if not created:
+            continue
+        try:
+            created_at = datetime.fromisoformat(
+                str(created).replace("Z", "+00:00")
+            )
+            if created_at.timestamp() < cutoff:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+        if row.get("id") is not None:
+            candidates.append(row)
+
+    if len(candidates) > 1:
+        raise DispatchError(
+            "Multiple recent Windows ARM64 runs match this exact branch and "
+            "commit. Refusing to guess which run belongs to the previous dispatch."
+        )
+    return candidates[0] if candidates else None
+
+
 def register_run(
     gh: str,
     root: Path,
@@ -505,6 +601,38 @@ def register_run(
     commit: str,
     seen: set[str],
 ) -> dict[str, Any]:
+    existing_rows = run_rows(gh, root, plan["workflow"], branch)
+    recovered = find_recent_recoverable_run(
+        existing_rows, plan["target"], branch, commit
+    )
+    if recovered is not None:
+        recovered_id = str(recovered["id"])
+        seen.add(recovered_id)
+        print(
+            f"\\nRECOVERED previously accepted {plan['target']} run "
+            f"{recovered_id}: {recovered.get('url', '')}"
+        )
+        return {
+            "target": plan["target"],
+            "workflow": plan["workflow"],
+            "architecture": plan["architecture"],
+            "inputs": plan["inputs"],
+            "run_id": recovered_id,
+            "url": recovered.get("url", ""),
+            "commit": commit,
+            "branch": branch,
+            "recovered_previous_dispatch": True,
+        }
+
+    if (
+        plan["target"] == "windows-arm64"
+        and os.environ.get("RDT_RECOVER_WINDOWS_ARM64") == "1"
+    ):
+        raise DispatchError(
+            "The previous Windows ARM64 dispatch was accepted by gh, but no "
+            "matching recent run is visible yet. Refusing to submit a duplicate."
+        )
+
     args = [
         "workflow", "run", plan["workflow"],
         "--repo", REPO, "--ref", branch,
@@ -519,20 +647,20 @@ def register_run(
         rows = run_rows(gh, root, plan["workflow"], branch)
         matches = [
             row for row in rows
-            if str(row["databaseId"]) not in seen
-            and row.get("headSha") == commit
-            and row.get("headBranch") == branch
+            if str(row["id"]) not in seen
+            and row.get("head_sha") == commit
+            and row.get("head_branch") == branch
             and row.get("event") == "workflow_dispatch"
         ]
         if len(matches) == 1:
             row = matches[0]
-            seen.add(str(row["databaseId"]))
+            seen.add(str(row["id"]))
             return {
                 "target": plan["target"],
                 "workflow": plan["workflow"],
                 "architecture": plan["architecture"],
                 "inputs": plan["inputs"],
-                "run_id": str(row["databaseId"]),
+                "run_id": str(row["id"]),
                 "url": row.get("url", ""),
                 "commit": commit,
                 "branch": branch,
@@ -659,6 +787,14 @@ def main() -> int:
     parser.add_argument("--ref", required=True)
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     parser.add_argument("--audit", type=Path)
+    parser.add_argument(
+        "--fresh-builds-authorized",
+        action="store_true",
+        help=(
+            "Explicitly authorize fresh native worker and installer builds; "
+            "disables reuse-only and cache-hit-only gates."
+        ),
+    )
     args = parser.parse_args()
 
     root = args.repo_root.resolve()
@@ -677,7 +813,17 @@ def main() -> int:
     if not gh:
         raise DispatchError("GitHub CLI (gh) is unavailable.")
 
-    plans = discover(root)
+    plans = discover(
+        root,
+        fresh_builds_authorized=args.fresh_builds_authorized,
+    )
+    print(
+        "Build mode: " + (
+            "FRESH NATIVE BUILDS EXPLICITLY AUTHORIZED"
+            if args.fresh_builds_authorized
+            else "CACHE-ONLY REUSE"
+        )
+    )
     print("Verified four separate workflow_dispatch plans:")
     for item in plans:
         arch = f" ({item['architecture']})" if item["architecture"] else ""
@@ -740,6 +886,7 @@ def main() -> int:
         "branch": branch,
         "commit": local_commit,
         "dispatches": plans,
+        "fresh_builds_authorized": args.fresh_builds_authorized,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     (audit / "discovery-and-dispatch-plan.json").write_text(
@@ -753,7 +900,7 @@ def main() -> int:
         seen = seen_by_workflow.setdefault(
             workflow,
             {
-                str(row["databaseId"])
+                str(row["id"])
                 for row in run_rows(gh, root, workflow, branch)
             },
         )
@@ -761,6 +908,10 @@ def main() -> int:
             gh, root, plan, branch, local_commit, seen
         )
         records.append(record)
+        (audit / "four-target-runs.json").write_text(
+            json.dumps(records, indent=2) + "\\n",
+            encoding="utf-8",
+        )
         print(
             f"\nDISPATCHED {record['target']}: "
             f"run={record['run_id']} | {record['url']}"

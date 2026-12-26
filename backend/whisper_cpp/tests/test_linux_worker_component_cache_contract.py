@@ -148,14 +148,14 @@ class LinuxWorkerComponentCacheWorkflowTests(unittest.TestCase):
             matrices,
             [
                 [
-                    {"arch": "x64", "runner": "ubuntu-24.04", "marker": "5L002"},
-                    {"arch": "ARM64", "runner": "ubuntu-24.04-arm", "marker": "4L002"},
+                    {"arch": "x64", "runner": "ubuntu-24.04", "marker": "5L003"},
+                    {"arch": "ARM64", "runner": "ubuntu-24.04-arm", "marker": "4L003"},
                 ],
                 [
-                    {"arch": "x64", "runner": "ubuntu-24.04", "marker": "5L002"},
+                    {"arch": "x64", "runner": "ubuntu-24.04", "marker": "5L003"},
                 ],
                 [
-                    {"arch": "ARM64", "runner": "ubuntu-24.04-arm", "marker": "4L002"},
+                    {"arch": "ARM64", "runner": "ubuntu-24.04-arm", "marker": "4L003"},
                 ],
             ],
         )

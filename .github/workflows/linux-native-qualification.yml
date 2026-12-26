@@ -850,7 +850,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/cpu
           key: ${{ steps.worker-component-keys.outputs.cpu_key }}
-          restore-keys: ${{ steps.worker-component-keys.outputs.cpu_key }}-
+          restore-keys: ${{ steps.worker-component-keys.outputs.cpu_restore_prefix }}
       - name: Derive Linux CPU CMake build-tree checkpoint key
         id: linux-cpu-build-tree-key
         continue-on-error: true
@@ -952,7 +952,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/cuda
           key: ${{ steps.worker-component-keys.outputs.cuda_key }}
-          restore-keys: ${{ steps.worker-component-keys.outputs.cuda_key }}-
+          restore-keys: ${{ steps.worker-component-keys.outputs.cuda_restore_prefix }}
       - name: Derive Linux CUDA CMake build-tree checkpoint key
         id: linux-cuda-build-tree-key
         continue-on-error: true
@@ -1055,7 +1055,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/vulkan
           key: ${{ steps.worker-component-keys.outputs.vulkan_key }}
-          restore-keys: ${{ steps.worker-component-keys.outputs.vulkan_key }}-
+          restore-keys: ${{ steps.worker-component-keys.outputs.vulkan_restore_prefix }}
       - name: Derive Linux VULKAN CMake build-tree checkpoint key
         id: linux-vulkan-build-tree-key
         continue-on-error: true
@@ -1158,7 +1158,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/rdt-linux-worker-cache/dotprod
           key: ${{ steps.worker-component-keys.outputs.dotprod_key }}
-          restore-keys: ${{ steps.worker-component-keys.outputs.dotprod_key }}-
+          restore-keys: ${{ steps.worker-component-keys.outputs.dotprod_restore_prefix }}
       - name: Derive Linux DOTPROD CMake build-tree checkpoint key
         id: linux-dotprod-build-tree-key
         continue-on-error: true

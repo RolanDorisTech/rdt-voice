@@ -95,8 +95,14 @@ class NativeCacheExactRestoreContractTests(unittest.TestCase):
                             f"${{{{ steps.{input_id}.outputs.worker_restore_prefix }}}}",
                         )
                     else:
-                        self.assertEqual(restore_prefix, f"{key}-")
-
+                        if platform == "linux":
+                            self.assertEqual(key.count("_key }}"), 1)
+                            expected_restore_prefix = key.replace(
+                                "_key }}", "_restore_prefix }}", 1
+                            )
+                        else:
+                            expected_restore_prefix = f"{key}-"
+                        self.assertEqual(restore_prefix, expected_restore_prefix)
                 self.assertGreater(worker_count, 0)
 
     def test_windows_reuse_only_defaults_and_component_build_gates_remain_fail_closed(self):
@@ -170,7 +176,7 @@ class NativeCacheExactRestoreContractTests(unittest.TestCase):
             step = step_by_id(linux, f"cache-linux-{component}-ready")
             self.assertEqual(
                 step["env"]["RDT_LINUX_REUSE_ONLY"],
-                "${{ inputs.reuse_only }}",
+                "${{ inputs.reuse_only || inputs.require_worker_component_cache_hits }}",
             )
 
         helper = (

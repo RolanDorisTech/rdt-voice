@@ -180,7 +180,24 @@ class WindowsArm64CudaCrossCompileContractTests(unittest.TestCase):
             "rdt_whisper_worker_cuda.exe",
         ):
             self.assertIn(value, self.bundle)
-        self.assertIn("if ($EnableCuda -and -not $hasPrebuiltCudaWorker", self.bundle)
+        # A cached CUDA component is reusable only after its provenance,
+        # architecture, and SHA-256 have been verified. The compiler is
+        # required only when neither verified prebuilt source is available.
+        self.assertIn("windows_native_worker_component_artifact.py", self.bundle)
+        self.assertIn("--expected-component $component", self.bundle)
+        self.assertIn(
+            "$verifiedPrebuiltWorkerPaths[$component] = $workerPath",
+            self.bundle,
+        )
+        self.assertIn(
+            "$hasVerifiedPrebuiltCudaWorker = $hasPrebuiltCudaWorker -or "
+            "$verifiedPrebuiltWorkerPaths.ContainsKey('cuda')",
+            self.bundle,
+        )
+        self.assertIn(
+            "if ($EnableCuda -and -not $hasVerifiedPrebuiltCudaWorker)",
+            self.bundle,
+        )
         self.assertIn("Build-WorkerVariant -Variant 'cuda'", self.bundle)
         self.assertIn("0xAA64", self.artifact_helper)
         self.assertIn("cuda_architecture_policy.py", self.artifact_helper)

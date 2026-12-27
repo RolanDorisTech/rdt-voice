@@ -494,3 +494,16 @@ has not yet been executed. See the status document for the platform matrix and
 the Linux older-AppImage baseline limitation.
 
 <!-- END PUBLISHED UPDATER QUALIFICATION STATUS -->
+
+<!-- RDT-WINDOWS-QA-ARTIFACTS:START -->
+## Windows installer downloads for testing
+
+These are successful Windows qualification-run artifacts for hands-on testing. Open the linked GitHub Actions run and download its `TEST-INSTALLER`, `DISTRIBUTION`, and `INSTALLATION-GUIDE` artifacts. GitHub sign-in and repository access are required. These are temporary Actions artifacts, not permanent GitHub Release URLs.
+
+| Architecture | Build marker | Download artifacts | Installer filename |
+|---|---|---|---|
+| Windows x64 | `3A05` | [Open successful run and download artifacts](https://github.com/RolanDorisTech/rdt-voice/actions/runs/52184995858) | `RDT.Connect_0.2.0-dev.12.3A05_x64-setup.exe` |
+| Windows ARM64 | `2A09` | [Open successful run and download artifacts](https://github.com/RolanDorisTech/rdt-voice/actions/runs/52184978117) | `RDT.Connect_0.2.0-dev.12.2A09_arm64-setup.exe` |
+
+The installed-qualification and release-manifest artifacts are also available from each linked run.
+<!-- RDT-WINDOWS-QA-ARTIFACTS:END -->

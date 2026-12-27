@@ -71,6 +71,48 @@ class WindowsDependencyLockTests(unittest.TestCase):
             lock_validator.check_process_architecture("x64", "ARM64")
 
 
+    def test_architecture_locks_include_hash_pinned_fastapi_transitive_dependency(self) -> None:
+        expected = {
+            "annotated-doc": (
+                "0.0.5",
+                "117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101",
+            ),
+            "opentelemetry-api": (
+                "1.45.1",
+                "b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb",
+            ),
+        }
+        for arch in ("x64", "arm64"):
+            with self.subTest(arch=arch):
+                lock_path = ROOT / "backend" / "windows" / f"requirements-windows-{arch}.txt"
+                parsed = lock_validator.parse_lock(
+                    lock_path.read_text(encoding="utf-8")
+                )
+                self.assertEqual(parsed["fastapi"]["version"], "0.168.3")
+                for package, (version, sha256) in expected.items():
+                    self.assertEqual(parsed[package]["version"], version)
+                    self.assertIn(sha256, parsed[package]["hashes"])
+
+
+
+    def test_windows_architecture_locks_exclude_macos_only_macholib(self):
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[3]
+        for architecture in ("x64", "arm64"):
+            lock_path = (
+                repo / "backend" / "windows"
+                / f"requirements-windows-{architecture}.txt"
+            )
+            with self.subTest(architecture=architecture):
+                lock_text = lock_path.read_text(encoding="utf-8")
+                self.assertNotRegex(
+                    lock_text,
+                    r"(?im)^\s*macholib\s*==",
+                    "macholib is a macOS-only PyInstaller dependency.",
+                )
+
+
 class WindowsNoticeCollectionTests(unittest.TestCase):
     PIN = "d1be6fde11ac6e0407606b4e42fe72d34add8037"
     WIN_MARKERS = {

@@ -100,6 +100,8 @@ function Get-RdtPeMachine([string]$Path) {
 }
 
 $expectedMachine = if ($TargetArch -eq 'ARM64') { 0xAA64 } else { 0x8664 }
+$requiredRuntimeNames = @('vcruntime140.dll', 'vcomp140.dll')
+$verifiedRuntimeDlls = @{}
 foreach ($runtimeDir in $runtimeDirs) {
     if (-not (Test-Path -LiteralPath $runtimeDir -PathType Container)) {
         throw "Selected MSVC runtime directory is missing: $runtimeDir"
@@ -109,18 +111,37 @@ foreach ($runtimeDir in $runtimeDirs) {
         throw "Selected MSVC runtime directory contains no DLLs: $runtimeDir"
     }
     foreach ($runtimeDll in $runtimeDlls) {
-        # Emit source evidence before PE parsing or mismatch rejection.
+        # Emit source evidence before PE parsing or mismatch handling.
         $runtimeHash = (Get-FileHash -LiteralPath $runtimeDll.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         Write-Host ("MSVC_RUNTIME_CANDIDATE_SOURCE={0}|{1}|{2}" -f $runtimeDll.Name, $runtimeDll.FullName, $runtimeHash)
-        $machine = Get-RdtPeMachine $runtimeDll.FullName
+        try {
+            $machine = Get-RdtPeMachine $runtimeDll.FullName
+        } catch {
+            if ($requiredRuntimeNames -contains $runtimeDll.Name) {
+                throw "Required MSVC runtime has an invalid PE header: $($runtimeDll.FullName): $($_.Exception.Message)"
+            }
+            Write-Warning ("MSVC_RUNTIME_OPTIONAL_DLL_EXCLUDED={0}|PE_PARSE_FAILED|{1}" -f $runtimeDll.Name, $runtimeDll.FullName)
+            continue
+        }
         Write-Host ("MSVC_RUNTIME_CANDIDATE_MACHINE={0}|0x{1:X4}" -f $runtimeDll.Name, $machine)
         if ($machine -ne $expectedMachine) {
-            throw (
-                "Refusing to copy wrong-architecture MSVC runtime: {0}; " +
-                "expected {1} PE 0x{2:X4}, found 0x{3:X4}." -f
-                $runtimeDll.FullName, $TargetArch, $expectedMachine, $machine
-            )
+            if ($requiredRuntimeNames -contains $runtimeDll.Name) {
+                throw (
+                    "Refusing to copy wrong-architecture MSVC runtime: {0}; " +
+                    "expected {1} PE 0x{2:X4}, found 0x{3:X4}." -f
+                    $runtimeDll.FullName, $TargetArch, $expectedMachine, $machine
+                )
+            }
+            Write-Warning ("MSVC_RUNTIME_OPTIONAL_DLL_EXCLUDED={0}|WRONG_PE_MACHINE|0x{1:X4}|expected=0x{2:X4}|{3}" -f $runtimeDll.Name, $machine, $expectedMachine, $runtimeDll.FullName)
+            continue
         }
+        $verifiedRuntimeDlls[$runtimeDll.FullName] = $runtimeDll
+    }
+}
+foreach ($required in $requiredRuntimeNames) {
+    $verifiedRequired = @($verifiedRuntimeDlls.Values | Where-Object { $_.Name -ieq $required })
+    if ($verifiedRequired.Count -eq 0) {
+        throw "Required $TargetArch MSVC runtime DLL is missing or has the wrong PE architecture: $required"
     }
 }
 Write-Host "Verified selected MSVC runtime DLL architecture: $TargetArch"
@@ -147,13 +168,22 @@ foreach ($runtimeName in $sourceRuntimeNames) {
 foreach ($runtimeDir in $runtimeDirs) {
     Get-ChildItem -LiteralPath $runtimeDir -File |
         ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination $DestinationDir -Force
+            if ($_.Extension -ieq '.dll' -and -not $verifiedRuntimeDlls.ContainsKey($_.FullName)) {
+                Write-Host "MSVC_RUNTIME_DLL_NOT_STAGED=$($_.Name)|$($_.FullName)"
+            } else {
+                Copy-Item -LiteralPath $_.FullName -Destination $DestinationDir -Force
+            }
         }
 }
 
-foreach ($required in @('vcruntime140.dll', 'vcomp140.dll')) {
-    if (-not (Test-Path (Join-Path $DestinationDir $required))) {
+foreach ($required in $requiredRuntimeNames) {
+    $stagedPath = Join-Path $DestinationDir $required
+    if (-not (Test-Path -LiteralPath $stagedPath -PathType Leaf)) {
         throw "Runtime staging failed: $required was not copied."
+    }
+    $stagedMachine = Get-RdtPeMachine $stagedPath
+    if ($stagedMachine -ne $expectedMachine) {
+        throw "Runtime staging produced wrong-architecture required DLL: $stagedPath"
     }
 }
 

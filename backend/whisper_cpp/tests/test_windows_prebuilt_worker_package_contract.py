@@ -51,5 +51,35 @@ class WindowsPrebuiltWorkerPackageContractTests(unittest.TestCase):
         self.assertIn("rdt_whisper_worker_vulkan.exe", self.source)
 
 
+    def test_verified_cached_cuda_worker_skips_nvcc_but_requires_runtime_staging(self) -> None:
+        cache_verified = self.source.index("$verifiedPrebuiltWorkerPaths[$component] = $workerPath")
+        guard = self.source.index(
+            "$hasVerifiedPrebuiltCudaWorker = $hasPrebuiltCudaWorker -or $verifiedPrebuiltWorkerPaths.ContainsKey('cuda')"
+        )
+        worker_selection = self.source.index("$workers = @()", guard)
+        self.assertLess(cache_verified, guard)
+        self.assertLess(guard, worker_selection)
+        self.assertIn("if ($EnableCuda -and -not $hasVerifiedPrebuiltCudaWorker)", self.source)
+        self.assertIn("Get-Command nvcc", self.source[guard:worker_selection])
+
+        runtime_start = self.source.index("if ($EnableCuda) {", self.source.index("Copy-Item -LiteralPath $workerSourcePath"))
+        runtime_end = self.source.index("Copy-Item (Join-Path $FfmpegDir", runtime_start)
+        runtime_block = self.source[runtime_start:runtime_end]
+        self.assertIn("CUDA_PATH", runtime_block)
+        self.assertIn("stage_cuda_runtime.py", runtime_block)
+        self.assertIn("--platform windows", runtime_block)
+        self.assertIn("--binary", runtime_block)
+
+    def test_fresh_cuda_worker_build_still_requires_nvcc(self) -> None:
+        guard = self.source.index(
+            "$hasVerifiedPrebuiltCudaWorker = $hasPrebuiltCudaWorker -or $verifiedPrebuiltWorkerPaths.ContainsKey('cuda')"
+        )
+        worker_selection = self.source.index("$workers = @()", guard)
+        block = self.source[guard:worker_selection]
+        self.assertIn("if ($EnableCuda -and -not $hasVerifiedPrebuiltCudaWorker)", block)
+        self.assertIn("Get-Command nvcc", block)
+        self.assertIn("cuda_architecture_policy.py", block)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

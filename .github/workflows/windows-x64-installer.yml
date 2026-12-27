@@ -183,11 +183,14 @@ jobs:
           $match = [regex]::Match($rows[0].Line, '(?i)\b[0-9a-f]{32}\b')
           if (-not $match.Success) { throw "Could not parse official CUDA MD5 for $cudaFile." }
           $cudaMd5 = $match.Value.ToLowerInvariant()
+          $cudaRedistManifestSha256 = '7268daa3ce4520a92cbb0797b8fb6800db1ed12b2650b8ce09c7907786807bbf'
+          if ($cudaRedistManifestSha256 -cne '7268daa3ce4520a92cbb0797b8fb6800db1ed12b2650b8ce09c7907786807bbf') { throw 'Pinned NVIDIA x64 CUDA runtime redist manifest identity is invalid.' }
           $pins = Get-Content -LiteralPath 'backend/whisper_cpp/engine-pins.json' -Raw | ConvertFrom-Json
           if ([string]$pins.source_commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned whisper.cpp commit is invalid.' }
           "RDT_VULKAN_SDK_VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "RDT_VULKAN_SDK_SHA256=$vulkanSha" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "RDT_CUDA_INSTALLER_MD5=$cudaMd5" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256=$cudaRedistManifestSha256" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "WHISPER_CPP_PIN=$($pins.source_commit)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Pinned backend dependency identities resolved: Vulkan $version; CUDA $cudaFile; whisper.cpp $($pins.source_commit)."
 
@@ -211,6 +214,7 @@ jobs:
             --vulkan-sdk-version $env:RDT_VULKAN_SDK_VERSION `
             --vulkan-sdk-sha256 $env:RDT_VULKAN_SDK_SHA256 `
             --cuda-installer-md5 $env:RDT_CUDA_INSTALLER_MD5 `
+            --cuda-runtime-redist-manifest-sha256 $env:RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256 `
             --ffmpeg-dir $env:RDT_FFMPEG_DIR `
             --requirements-lock backend/windows/requirements-windows-x64.txt `
             --output (Join-Path $bundleDir 'environment.json')
@@ -1325,6 +1329,20 @@ jobs:
           }
           Write-Host 'WINDOWS_X64_WORKER_SET_READY=' ($checks.Component -join ',')
           Write-Host "WINDOWS_WORKER_STAGING_ROOT=$root"
+      - name: Stage pinned native x64 CUDA runtime (no compiler or driver)
+        if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.worker_readiness.outcome == 'success' && inputs.reuse_only == true }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cudaRoot = Join-Path $env:RUNNER_TEMP 'rdt-cuda-x64-redist'
+          python rdt_connect/scripts/stage_windows_x64_cuda_redist.py `
+            --destination $cudaRoot `
+            --expected-manifest-sha256 $env:RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned NVIDIA x64 CUDA runtime redist staging/PE verification failed.' }
+          "CUDA_PATH=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "CUDAToolkit_ROOT=$cudaRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Verified pinned x64 CUDA runtime component tree: $cudaRoot"
+
       - name: Package Windows x64 backend using verified prebuilt worker components
         id: backend-bundle-build
         if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.worker_readiness.outcome == 'success' }}

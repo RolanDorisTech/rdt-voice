@@ -157,17 +157,6 @@ if ($EnableCuda) {
     throw 'RDT_CUDA_ARCHITECTURES requires at least one -real SASS target and exactly one -virtual PTX target.'
   }
 }
-if ($EnableCuda -and -not $hasPrebuiltCudaWorker) {
-  $nvccCommand = Get-Command nvcc -ErrorAction SilentlyContinue
-  if (-not $nvccCommand) {
-    throw 'CUDA was requested, but nvcc is unavailable. Install a compatible CUDA Toolkit.'
-  }
-  & $pythonExe (Join-Path $RepoRoot 'rdt_connect/scripts/cuda_architecture_policy.py') `
-    --value $CudaArchitectures --nvcc $nvccCommand.Source
-  if ($LASTEXITCODE -ne 0) {
-    throw 'Configured CUDA SASS/PTX targets are not supported by the installed nvcc.'
-  }
-}
 function Get-PeMachine([string]$Path) {
   $stream = [IO.File]::OpenRead($Path)
   $reader = [IO.BinaryReader]::new($stream)
@@ -493,6 +482,22 @@ if ($PrebuiltWorkerComponentsDirectory) {
     $workerHash = (Get-FileHash -LiteralPath $workerPath -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Host "WINDOWS_PREBUILT_WORKER_COMPONENT=$component"
     Write-Host "WINDOWS_PREBUILT_WORKER_SHA256=$workerHash"
+  }
+}
+
+# A compiler is needed only when this package must build its CUDA worker.
+# A verified cached x64 component or the verified ARM64 handoff is sufficient;
+# runtime DLL staging remains mandatory later when -EnableCuda is selected.
+$hasVerifiedPrebuiltCudaWorker = $hasPrebuiltCudaWorker -or $verifiedPrebuiltWorkerPaths.ContainsKey('cuda')
+if ($EnableCuda -and -not $hasVerifiedPrebuiltCudaWorker) {
+  $nvccCommand = Get-Command nvcc -ErrorAction SilentlyContinue
+  if (-not $nvccCommand) {
+    throw 'CUDA worker compilation was requested without a verified prebuilt worker, but nvcc is unavailable.'
+  }
+  & $pythonExe (Join-Path $RepoRoot 'rdt_connect/scripts/cuda_architecture_policy.py') `
+    --value $CudaArchitectures --nvcc $nvccCommand.Source
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Configured CUDA SASS/PTX targets are not supported by the installed nvcc.'
   }
 }
 

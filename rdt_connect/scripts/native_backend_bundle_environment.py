@@ -228,20 +228,20 @@ def main() -> int:
         toolchain["msvc_cl"] = msvc_compiler
         toolchain["vulkan_sdk_version"] = args.vulkan_sdk_version or os.environ.get("RDT_VULKAN_SDK_VERSION", "")
         toolchain["vulkan_sdk_sha256"] = args.vulkan_sdk_sha256 or os.environ.get("RDT_VULKAN_SDK_SHA256", "")
-        if args.architecture == "ARM64":
-            redist_sha256 = (
-                args.cuda_runtime_redist_manifest_sha256
-                or os.environ.get("RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256", "")
-            ).lower()
-            expected_redist_sha256 = (
-                "7c397f0ad38368ee3b97f1d9627bd7fc9da2c36d9c0a715b42d53316028bd5d9"
+        redist_sha256 = (
+            args.cuda_runtime_redist_manifest_sha256
+            or os.environ.get("RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256", "")
+        ).lower()
+        expected_redist_sha256 = {
+            "ARM64": "7c397f0ad38368ee3b97f1d9627bd7fc9da2c36d9c0a715b42d53316028bd5d9",
+            "x64": "7268daa3ce4520a92cbb0797b8fb6800db1ed12b2650b8ce09c7907786807bbf",
+        }[args.architecture]
+        if redist_sha256 != expected_redist_sha256:
+            raise SystemExit(
+                f"verified pinned NVIDIA {args.architecture} CUDA runtime redist manifest SHA-256 is required"
             )
-            if redist_sha256 != expected_redist_sha256:
-                raise SystemExit(
-                    "verified pinned NVIDIA ARM64 CUDA runtime redist manifest SHA-256 is required"
-                )
-            toolchain["cuda_runtime_redist_manifest_sha256"] = redist_sha256
-        else:
+        toolchain["cuda_runtime_redist_manifest_sha256"] = redist_sha256
+        if args.architecture == "x64":
             toolchain["cuda_installer_md5"] = (
                 args.cuda_installer_md5 or os.environ.get("RDT_CUDA_INSTALLER_MD5", "")
             )

@@ -89,6 +89,33 @@ class WindowsCudaToolkitInstallContractTests(unittest.TestCase):
         self.assertNotIn("for $FileName: $($process.ExitCode)", script)
 
 
+    def test_x64_reuse_stages_pinned_runtime_without_installing_compiler(self):
+        workflow = (ROOT / ".github/workflows/windows-x64-installer.yml").read_text(encoding="utf-8")
+        stage_name = "- name: Stage pinned native x64 CUDA runtime (no compiler or driver)"
+        package_name = "- name: Package Windows x64 backend using verified prebuilt worker components"
+        readiness_name = "- name: Require complete, independently verified Windows X64 worker set"
+        self.assertLess(workflow.index(readiness_name), workflow.index(stage_name))
+        self.assertLess(workflow.index(stage_name), workflow.index(package_name))
+        step = workflow.split(stage_name, 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("if: ${{ steps.backend-bundle-stage.outcome != 'success' && steps.worker_readiness.outcome == 'success' && inputs.reuse_only == true }}", step)
+        self.assertIn("stage_windows_x64_cuda_redist.py", step)
+        self.assertIn("RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256", step)
+        self.assertNotIn("nvcc.exe", step.lower())
+        self.assertNotIn("cuda_13.5.0_windows_x86_64.exe", step)
+        self.assertIn("CUDA_PATH=$cudaRoot", step)
+
+        pins = workflow.split(
+            "- name: Resolve pinned Windows x64 backend dependencies (metadata only)", 1
+        )[1].split("\n      - name:", 1)[0]
+        self.assertIn("$cudaRedistManifestSha256 = '7268daa3ce4520a92cbb0797b8fb6800db1ed12b2650b8ce09c7907786807bbf'", pins)
+        self.assertIn("RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256=$cudaRedistManifestSha256", pins)
+
+        environment = (ROOT / "rdt_connect/scripts/native_backend_bundle_environment.py").read_text(encoding="utf-8")
+        self.assertIn('"x64": "7268daa3ce4520a92cbb0797b8fb6800db1ed12b2650b8ce09c7907786807bbf"', environment)
+        self.assertIn('toolchain["cuda_runtime_redist_manifest_sha256"] = redist_sha256', environment)
+        self.assertIn("--cuda-runtime-redist-manifest-sha256 $env:RDT_CUDA_RUNTIME_REDIST_MANIFEST_SHA256", workflow)
+
+
 class WindowsCudaInstallerDiagnosticsContractTests(unittest.TestCase):
     def test_cuda_13_5_component_ids_and_diagnostics_capture_are_preserved(self):
         from pathlib import Path
